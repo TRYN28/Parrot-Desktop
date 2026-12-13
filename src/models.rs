@@ -98,7 +98,7 @@ impl Default for PersistedState {
             background_playback_enabled: true,
             developer_mode: false,
             show_default_ext_icon: true,
-            text_zoom: 100,
+            text_zoom: 115,
             block_third_party_cookies: false,
             do_not_track: true,
             rewards_auto_enabled: false,

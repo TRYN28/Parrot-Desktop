@@ -283,7 +283,13 @@ fn create_tab_webview(
 fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect) {
     let size = window.inner_size().to_logical::<f64>(window.scale_factor());
     let top_h = state.top_h.max(84.0);
-    let full_shell = state.overlay != "none" || state.menu_open || state.has_active_media;
+    let is_internal_tab = state
+        .tabs
+        .iter()
+        .find(|t| t.id == state.active_tab_id)
+        .map(|t| t.url == "parrot://settings")
+        .unwrap_or(false);
+    let full_shell = state.overlay != "none" || state.menu_open || state.has_active_media || is_internal_tab;
 
     let shell_rect = Rect {
         position: LogicalPosition::new(0.0, 0.0).into(),
@@ -420,6 +426,7 @@ fn main() {
         let st = state.lock().unwrap();
         let ua = ua_string(&st.persisted.ua_profile, &first_tab.url, false);
         if let Some(wv) = create_tab_webview(&window, &first_tab, ua, &paths, proxy.clone(), tab_rect) {
+            let _ = wv.zoom(st.persisted.text_zoom as f64 / 100.0);
             tab_webviews.insert(first_tab.id.clone(), wv);
         }
         sync_shell(&shell_wv, &st, &paths);
@@ -737,6 +744,17 @@ fn main() {
                             let mut st = state.lock().unwrap();
                             st.persisted.show_default_ext_icon = v["enabled"].as_bool().unwrap_or(true);
                             save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "set_text_zoom" => {
+                            let z = v["zoom"].as_i64().unwrap_or(115).clamp(80, 180) as i32;
+                            {
+                                let mut st = state.lock().unwrap();
+                                st.persisted.text_zoom = z;
+                                save_persisted(&paths.state_file, &st.persisted);
+                            }
+                            for wv in tab_webviews.values() {
+                                let _ = wv.zoom(z as f64 / 100.0);
+                            }
                         }
                         "toggle_ext" => {
                             if let Some(id) = v["id"].as_str() {
