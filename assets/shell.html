@@ -93,17 +93,56 @@
     }
 
     .tab-strip {
-      height: 36px;
+      height: 40px;
       display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px 0 10px;
+      align-items: stretch;
+      padding: 6px 0 0 8px;
       background: var(--surface-muted);
-      overflow-x: auto;
     }
 
-    .tab-strip::-webkit-scrollbar {
+    .tab-list {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+      padding-right: 8px;
+    }
+
+    .tab-list::-webkit-scrollbar {
       height: 0;
+    }
+
+    .win-controls {
+      display: flex;
+      align-items: stretch;
+      flex-shrink: 0;
+      margin-top: -6px;
+    }
+
+    .win-btn {
+      width: 46px;
+      height: 40px;
+      display: grid;
+      place-items: center;
+      color: var(--text);
+      border-radius: 0;
+      transition: background .14s ease, color .14s ease;
+    }
+
+    .win-btn:hover {
+      background: var(--surface-high);
+    }
+
+    .win-btn.close:hover {
+      background: #C43E37;
+      color: #FFFFFF;
+    }
+
+    .win-btn svg {
+      width: 11px;
+      height: 11px;
     }
 
     .tab-pill {
@@ -1038,7 +1077,20 @@
 
 <body>
   <div class="chrome-top" id="chromeTop">
-    <div class="tab-strip" id="tabStrip"></div>
+    <div class="tab-strip" id="tabStrip">
+      <div class="tab-list" id="tabList"></div>
+      <div class="win-controls">
+        <button class="win-btn" id="btnWinMin" title="Minimizar" onclick="sendIpc('win_minimize')">
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.5 6h9"/></svg>
+        </button>
+        <button class="win-btn" id="btnWinMax" title="Maximizar" onclick="sendIpc('win_maximize')">
+          <svg id="icoWinMax" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2" width="8" height="8" rx="1"/></svg>
+        </button>
+        <button class="win-btn close" id="btnWinClose" title="Cerrar" onclick="sendIpc('win_close')">
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.2 2.2l7.6 7.6M9.8 2.2l-7.6 7.6"/></svg>
+        </button>
+      </div>
+    </div>
     <div class="toolbar">
       <button class="icon-btn" id="btnBack" title="Atrás"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
           stroke-width="2">
@@ -1387,6 +1439,19 @@
     document.getElementById('btnAdDockToolbar').onclick = () => toggleMenu('adDockMenu');
     document.getElementById('btnProfile').onclick = () => toggleMenu('profileMenu');
 
+    const tabStripEl = document.getElementById('tabStrip');
+    const tabListEl = document.getElementById('tabList');
+    tabStripEl.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && (e.target === tabStripEl || e.target === tabListEl)) {
+        sendIpc('win_drag');
+      }
+    });
+    tabStripEl.addEventListener('dblclick', (e) => {
+      if (e.target === tabStripEl || e.target === tabListEl) {
+        sendIpc('win_maximize');
+      }
+    });
+
     const omnibox = document.getElementById('omniboxInput');
     const suggestBox = document.getElementById('omniboxSuggest');
     omnibox.addEventListener('focus', () => setTimeout(() => omnibox.select(), 20));
@@ -1526,8 +1591,14 @@
         `;
       }
 
-      // Tab strip: create only new pills, never detach/re-append existing pills
-      const strip = document.getElementById('tabStrip');
+      // Tab strip: create only new pills inside #tabList, keeping .win-controls pinned right
+      const strip = document.getElementById('tabList');
+      const maxIco = document.getElementById('icoWinMax');
+      if (maxIco) {
+        maxIco.innerHTML = S.is_maximized
+          ? '<path d="M3.5 3.5V2h6.5v6.5H8.5"/><rect x="2" y="3.5" width="6.5" height="6.5" rx=".8"/>'
+          : '<rect x="2" y="2" width="8" height="8" rx="1"/>';
+      }
       const prevIds = window.__knownTabIds || new Set();
       const nextIds = new Set(S.tabs.map(t => t.id));
       const existingMap = {};
@@ -1789,7 +1860,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.2.0</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.2.1</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }

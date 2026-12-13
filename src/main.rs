@@ -77,6 +77,7 @@ struct RuntimeState {
     is_default_browser: bool,
     available_update: Option<AppUpdateInfo>,
     pending_cred_prompt: Option<PendingCredentialPrompt>,
+    is_maximized: bool,
     status_message: Option<String>,
 }
 
@@ -512,6 +513,7 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "offer_save_passwords": state.persisted.offer_save_passwords,
         "is_bookmarked": state.persisted.bookmarks.iter().any(|b| b.url == active_tab.url),
         "can_reopen_tab": !state.closed_tabs.is_empty(),
+        "is_maximized": state.is_maximized,
         "tabs": state.tabs,
         "active_tab_id": state.active_tab_id,
         "active_url": active_tab.url,
@@ -559,6 +561,7 @@ fn main() {
         is_default_browser: check_windows_default_browser(),
         available_update: None,
         pending_cred_prompt: None,
+        is_maximized: false,
         status_message: None,
     }));
 
@@ -567,6 +570,8 @@ fn main() {
 
     let mut wb = WindowBuilder::new()
         .with_title("Parrot")
+        .with_decorations(false)
+        .with_resizable(true)
         .with_inner_size(LogicalSize::new(1280.0, 820.0));
     if let Some(icon) = load_window_icon() {
         wb = wb.with_window_icon(Some(icon));
@@ -664,7 +669,8 @@ fn main() {
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
-                let st = state.lock().unwrap();
+                let mut st = state.lock().unwrap();
+                st.is_maximized = window.is_maximized();
                 let (sr, tr, dr) = layout_bounds(&window, &st);
                 let _ = shell_wv.set_bounds(sr);
                 let _ = dock_wv.set_bounds(dr);
@@ -1291,6 +1297,22 @@ fn main() {
                         }
                         "dismiss_pending_cred" => {
                             state.lock().unwrap().pending_cred_prompt = None;
+                        }
+                        "win_minimize" => {
+                            window.set_minimized(true);
+                        }
+                        "win_maximize" => {
+                            let next = !window.is_maximized();
+                            window.set_maximized(next);
+                            state.lock().unwrap().is_maximized = next;
+                        }
+                        "win_close" => {
+                            let st = state.lock().unwrap();
+                            save_persisted(&paths.state_file, &st.persisted);
+                            *control_flow = ControlFlow::Exit;
+                        }
+                        "win_drag" => {
+                            let _ = window.drag_window();
                         }
                         "clear_data" => {
                             let mut st = state.lock().unwrap();
