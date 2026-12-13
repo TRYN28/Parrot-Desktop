@@ -281,10 +281,12 @@
     .overlay-root {
       position: fixed;
       inset: 86px 0 0 0;
+      width: 100%;
       background: var(--bg);
       overflow-y: auto;
       padding: 24px;
       display: none;
+      z-index: 30;
     }
     .overlay-root > * {
       max-width: 680px;
@@ -294,12 +296,42 @@
 
     .overlay-root.open {
       display: block;
-      animation: motionOverlayIn .26s cubic-bezier(.22, 1, .36, 1) forwards;
+    }
+
+    .overlay-root.open > * {
+      animation: motionOverlayIn .24s cubic-bezier(.22, 1, .36, 1) forwards;
     }
 
     .overlay-root.closing {
       display: block;
-      animation: motionOverlayOut .18s cubic-bezier(.4, 0, 1, 1) forwards;
+    }
+
+    .overlay-root.closing > * {
+      animation: motionOverlayOut .16s cubic-bezier(.4, 0, 1, 1) forwards;
+    }
+
+    .find-bar {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px 8px 14px;
+      background: var(--surface);
+      animation: motionMenuIn .16s cubic-bezier(.22, 1, .36, 1) forwards;
+    }
+    .find-bar.open {
+      display: flex;
+    }
+    .find-bar input {
+      flex: 1;
+      max-width: 340px;
+      height: 32px;
+      border: none;
+      outline: none;
+      border-radius: 999px;
+      padding: 0 14px;
+      background: var(--surface-muted);
+      color: var(--text);
+      font-size: 13px;
     }
 
     @keyframes motionOverlayIn {
@@ -381,6 +413,7 @@
     .settings-tab {
       position: fixed;
       inset: 86px 0 0 0;
+      width: 100%;
       background: var(--bg);
       display: none;
       flex-direction: column;
@@ -388,7 +421,9 @@
     }
     .settings-tab.open {
       display: flex;
-      animation: motionOverlayIn .24s cubic-bezier(.22, 1, .36, 1) forwards;
+    }
+    .settings-tab.open .cs-body {
+      animation: motionOverlayIn .22s cubic-bezier(.22, 1, .36, 1) forwards;
     }
     .cs-header {
       height: 58px;
@@ -969,6 +1004,13 @@
         <button class="pill-btn muted" onclick="sendIpc('dismiss_update')">Cerrar</button>
       </div>
     </div>
+    <div class="find-bar" id="findBar">
+      <input id="findBarInput" placeholder="Buscar en la página..." onkeydown="if(event.key==='Enter')runFindBar();if(event.key==='Escape')closeFindBar();" />
+      <button class="pill-btn soft" onclick="runFindBar()">Buscar</button>
+      <button class="icon-btn sq" onclick="closeFindBar()" title="Cerrar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
   </div>
 
   <!-- Backdrop to close dropdowns when clicking outside -->
@@ -1002,7 +1044,7 @@
       <span>Gestor de contraseñas</span>
     </button>
     <div class="menu-sep"></div>
-    <button class="menu-item" onclick="closeMenus();openOverlay('find')">
+    <button class="menu-item" onclick="closeMenus();openFindBar()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>
       <span>Buscar en la página</span>
     </button>
@@ -1086,7 +1128,7 @@
       <div class="card" style="margin:0;background:var(--surface-muted);font-size:12px;">
         <b>Sitios activos</b>
         <span style="color:var(--text-muted);" id="adCurrentDomain">youtube.com · google.com</span>
-        <button class="pill-btn soft" onclick="closeMenus();openOverlay('extensions')">Administrar en
+        <button class="pill-btn soft" onclick="closeMenus();openSettingsSection('extensions')">Administrar en
           Extensiones</button>
       </div>
     </div>
@@ -1241,6 +1283,25 @@
         sendIpc('navigate', { input: omnibox.value });
       }
     });
+
+    function openFindBar() {
+      const fb = document.getElementById('findBar');
+      fb.classList.add('open');
+      reportTopHeight();
+      setTimeout(() => {
+        const inp = document.getElementById('findBarInput');
+        if (inp) { inp.focus(); inp.select(); }
+      }, 40);
+    }
+    function closeFindBar() {
+      const fb = document.getElementById('findBar');
+      fb.classList.remove('open');
+      reportTopHeight();
+    }
+    function runFindBar() {
+      const inp = document.getElementById('findBarInput');
+      if (inp && inp.value.trim()) sendIpc('find_in_page', { q: inp.value.trim() });
+    }
 
     function openOverlay(name) {
       currentOverlay = name;

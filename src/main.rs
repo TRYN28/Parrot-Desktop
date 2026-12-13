@@ -482,13 +482,19 @@ fn main() {
                     let mut st = state.lock().unwrap();
                     let (sr, tr) = layout_bounds(&window, &st);
                     let _ = shell_wv.set_bounds(sr);
-                    let hide_tabs = st.overlay != "none"
-                        || st.tabs.iter().find(|t| t.id == st.active_tab_id).map(|t| t.url == "parrot://settings").unwrap_or(false);
+                    let is_internal_tab = st
+                        .tabs
+                        .iter()
+                        .find(|t| t.id == st.active_tab_id)
+                        .map(|t| t.url == "parrot://settings")
+                        .unwrap_or(false);
+                    let hide_tabs = st.overlay != "none" || is_internal_tab;
                     for (id, wv) in &tab_webviews {
                         let _ = wv.set_bounds(tr);
                         let _ = wv.set_visible(!hide_tabs && id == &st.active_tab_id);
                     }
-                    if (st.menu_open || st.overlay != "none" || st.has_active_media) && !shell_hwnd.is_null() {
+                    let full_shell = st.overlay != "none" || st.menu_open || st.has_active_media || is_internal_tab;
+                    if full_shell && !shell_hwnd.is_null() {
                         unsafe {
                             SetWindowPos(
                                 shell_hwnd,
