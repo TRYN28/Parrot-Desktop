@@ -1,0 +1,861 @@
+#![windows_subsystem = "windows"]
+
+mod extensions;
+mod models;
+mod shell_html;
+mod youtube;
+
+use directories::UserDirs;
+use models::*;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use tao::dpi::{LogicalPosition, LogicalSize};
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::window::{Icon, Window, WindowBuilder};
+use wry::{Rect, WebView, WebViewBuilder};
+
+#[derive(Debug)]
+enum UserEvent {
+    ShellIpc(String),
+    TabNav { tab_id: String, url: String, title: String },
+    TabMedia { tab_id: String, has_media: bool, is_playing: bool },
+    YtFormats(youtube::YouTubeFormatsResult),
+    Toast(String),
+    UpdateAvailable(AppUpdateInfo),
+    SyncUi,
+}
+
+struct AppPaths {
+    data_dir: PathBuf,
+    extensions_dir: PathBuf,
+    downloads_dir: PathBuf,
+    state_file: PathBuf,
+}
+
+impl AppPaths {
+    fn new() -> Self {
+        let base = directories::ProjectDirs::from("com", "parrot", "ParrotBrowser")
+            .map(|p| p.data_local_dir().to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("parrot_data"));
+        let extensions_dir = base.join("extensions");
+        let downloads_dir = UserDirs::new()
+            .and_then(|u| u.download_dir().map(|d| d.join("AdDock")))
+            .unwrap_or_else(|| base.join("downloads"));
+        let _ = fs::create_dir_all(&base);
+        let _ = fs::create_dir_all(&extensions_dir);
+        let _ = fs::create_dir_all(&downloads_dir);
+        Self {
+            state_file: base.join("state.json"),
+            data_dir: base,
+            extensions_dir,
+            downloads_dir,
+        }
+    }
+}
+
+struct RuntimeState {
+    persisted: PersistedState,
+    tabs: Vec<BrowserTab>,
+    active_tab_id: String,
+    overlay: String,
+    menu_open: bool,
+    has_active_media: bool,
+    is_media_playing: bool,
+    is_default_browser: bool,
+    available_update: Option<AppUpdateInfo>,
+    status_message: Option<String>,
+}
+
+fn load_persisted(path: &PathBuf) -> PersistedState {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_persisted(path: &PathBuf, state: &PersistedState) {
+    if let Ok(json) = serde_json::to_string_pretty(state) {
+        let _ = fs::write(path, json);
+    }
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((triple >> 6) & 0x3F) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(triple & 0x3F) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn load_window_icon() -> Option<Icon> {
+    let bytes = include_bytes!("../assets/parrot_logo.png");
+    let img = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    Icon::from_rgba(img.into_raw(), w, h).ok()
+}
+
+fn resolve_input(raw: &str, engine: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return search_home(engine).to_string();
+    }
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") || trimmed.starts_with("about:") {
+        return trimmed.to_string();
+    }
+    if !trimmed.contains(' ') && trimmed.contains('.') {
+        return format!("https://{trimmed}");
+    }
+    let encoded: String = trimmed
+        .chars()
+        .map(|c| match c {
+            ' ' => "+".to_string(),
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' | '.' => c.to_string(),
+            _ => format!("%{:02X}", c as u32),
+        })
+        .collect();
+    match engine {
+        "bing" => format!("https://www.bing.com/search?q={encoded}"),
+        "duckduckgo" => format!("https://duckduckgo.com/?q={encoded}"),
+        "brave" => format!("https://search.brave.com/search?q={encoded}"),
+        "startpage" => format!("https://www.startpage.com/sp/search?query={encoded}"),
+        _ => format!("https://www.google.com/search?q={encoded}"),
+    }
+}
+
+fn search_home(engine: &str) -> &'static str {
+    match engine {
+        "bing" => "https://www.bing.com",
+        "duckduckgo" => "https://duckduckgo.com",
+        "brave" => "https://search.brave.com",
+        "startpage" => "https://www.startpage.com",
+        _ => "https://www.google.com",
+    }
+}
+
+fn ua_string(profile: &str, url: &str, force_desktop: bool) -> &'static str {
+    let lower = url.to_lowercase();
+    if lower.contains("microsoftedge.microsoft.com") {
+        return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+    }
+    if lower.contains("chromewebstore.google.com") || lower.contains("chrome.google.com/webstore") || force_desktop {
+        return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    }
+    match profile {
+        "edge_desktop" => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+        "chrome_mobile" => "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+        "edge_mobile" => "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 EdgA/131.0.0.0",
+        _ => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    }
+}
+
+fn is_media_site(url: &str) -> bool {
+    let l = url.to_lowercase();
+    l.contains("youtube.com") || l.contains("youtu.be") || l.contains("spotify.com") || l.contains("deezer.com") || l.contains("twitch.tv") || l.contains("soundcloud.com")
+}
+
+fn is_yt_watch(url: &str) -> bool {
+    youtube::extract_video_id(url).is_some()
+}
+
+fn check_windows_default_browser() -> bool {
+    let out = Command::new("reg")
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
+            "/v",
+            "ProgId",
+        ])
+        .output();
+    match out {
+        Ok(o) => String::from_utf8_lossy(&o.stdout).contains("ParrotHTML"),
+        Err(_) => false,
+    }
+}
+
+fn create_tab_webview(
+    window: &Window,
+    tab: &BrowserTab,
+    ua: &str,
+    paths: &AppPaths,
+    proxy: EventLoopProxy<UserEvent>,
+    bounds: Rect,
+) -> Option<WebView> {
+    let tab_id = tab.id.clone();
+    let tab_id_nav = tab.id.clone();
+    let tab_id_ipc = tab.id.clone();
+    let proxy_nav = proxy.clone();
+    let proxy_ipc = proxy.clone();
+    let ext_script = extensions::build_content_script_bundle(&paths.extensions_dir, &tab.url);
+    let init_js = format!(
+        r#"
+        (function(){{
+          try {{
+            if (location.hostname.includes('chromewebstore.google.com') || location.hostname.includes('microsoftedge.microsoft.com')) {{
+              Object.defineProperty(navigator, 'platform', {{ get: () => 'Win32', configurable: true }});
+              Object.defineProperty(navigator, 'maxTouchPoints', {{ get: () => 0, configurable: true }});
+            }}
+            window.addEventListener('DOMContentLoaded', function(){{
+              if (window.ipc) window.ipc.postMessage(JSON.stringify({{ type: 'nav', url: location.href, title: document.title || location.href }}));
+            }});
+            setInterval(function(){{
+              var els = Array.from(document.querySelectorAll('video,audio'));
+              var playing = els.some(function(m){{ return !m.paused && !m.ended && m.currentTime > 0; }});
+              var sig = (els.length > 0 && playing) + ':' + playing + ':' + location.href;
+              if (sig !== window.__parrotLastSig && window.ipc) {{
+                window.__parrotLastSig = sig;
+                window.ipc.postMessage(JSON.stringify({{ type: 'tick', url: location.href, title: document.title || location.href, hasMedia: els.length > 0 && playing, isPlaying: playing }}));
+              }}
+            }}, 900);
+          }} catch(e){{}}
+        }})();
+        {ext_script}
+        "#
+    );
+
+    let downloads_dir = paths.downloads_dir.clone();
+    WebViewBuilder::new()
+        .with_url(&tab.url)
+        .with_incognito(tab.is_incognito)
+        .with_user_agent(ua)
+        .with_initialization_script(&init_js)
+        .with_bounds(bounds)
+        .with_navigation_handler(move |url| {
+            let _ = proxy_nav.send_event(UserEvent::TabNav {
+                tab_id: tab_id_nav.clone(),
+                url,
+                title: String::new(),
+            });
+            true
+        })
+        .with_ipc_handler(move |req| {
+            let body = req.body();
+            if let Ok(v) = serde_json::from_str::<Value>(body) {
+                let kind = v["type"].as_str().unwrap_or("");
+                if kind == "nav" || kind == "tick" {
+                    let u = v["url"].as_str().unwrap_or("").to_string();
+                    let t = v["title"].as_str().unwrap_or("").to_string();
+                    let _ = proxy_ipc.send_event(UserEvent::TabNav {
+                        tab_id: tab_id_ipc.clone(),
+                        url: u,
+                        title: t,
+                    });
+                    if kind == "tick" {
+                        let _ = proxy_ipc.send_event(UserEvent::TabMedia {
+                            tab_id: tab_id_ipc.clone(),
+                            has_media: v["hasMedia"].as_bool().unwrap_or(false),
+                            is_playing: v["isPlaying"].as_bool().unwrap_or(false),
+                        });
+                    }
+                }
+            }
+        })
+        .with_download_started_handler(move |_url, dest| {
+            let name = dest.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+            *dest = downloads_dir.join(name);
+            true
+        })
+        .build_as_child(window)
+        .ok()
+        .map(|wv| {
+            let _ = tab_id;
+            wv
+        })
+}
+
+fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect) {
+    let size = window.inner_size().to_logical::<f64>(window.scale_factor());
+    let has_banner = (!state.is_default_browser && !state.persisted.default_browser_prompt_dismissed)
+        || state.available_update.is_some();
+    let top_h = if has_banner { 126.0 } else { 90.0 };
+    let full_shell = state.overlay != "none" || state.menu_open || state.has_active_media;
+
+    let shell_rect = Rect {
+        position: LogicalPosition::new(0.0, 0.0).into(),
+        size: LogicalSize::new(size.width, if full_shell { size.height } else { top_h }).into(),
+    };
+    let tab_rect = Rect {
+        position: LogicalPosition::new(0.0, top_h).into(),
+        size: LogicalSize::new(size.width, (size.height - top_h).max(100.0)).into(),
+    };
+    (shell_rect, tab_rect)
+}
+
+fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
+    let active_tab = state
+        .tabs
+        .iter()
+        .find(|t| t.id == state.active_tab_id)
+        .unwrap_or(&state.tabs[0]);
+    let is_dark = match state.persisted.theme_mode.as_str() {
+        "dark" => true,
+        "light" => false,
+        _ => false,
+    };
+    let exts = extensions::list_extensions(&paths.extensions_dir);
+    let yt_detected_url = state
+        .tabs
+        .iter()
+        .find(|t| is_yt_watch(&t.url))
+        .map(|t| t.url.clone());
+
+    let payload = json!({
+        "is_dark": is_dark,
+        "theme_mode": state.persisted.theme_mode,
+        "search_engine": state.persisted.search_engine,
+        "ua_profile": state.persisted.ua_profile,
+        "adblock_enabled": state.persisted.adblock_enabled,
+        "background_playback_enabled": state.persisted.background_playback_enabled,
+        "developer_mode": state.persisted.developer_mode,
+        "show_default_ext_icon": state.persisted.show_default_ext_icon,
+        "text_zoom": state.persisted.text_zoom,
+        "is_default_browser": state.is_default_browser,
+        "default_browser_prompt_dismissed": state.persisted.default_browser_prompt_dismissed,
+        "available_update": state.available_update,
+        "tabs": state.tabs,
+        "active_tab_id": state.active_tab_id,
+        "active_url": active_tab.url,
+        "active_title": active_tab.title,
+        "is_media_site": is_media_site(&active_tab.url),
+        "is_yt_watch": is_yt_watch(&active_tab.url),
+        "yt_detected_url": yt_detected_url,
+        "has_active_media": state.has_active_media,
+        "is_media_playing": state.is_media_playing,
+        "extensions": exts,
+        "bookmarks": state.persisted.bookmarks,
+        "history": state.persisted.history,
+        "credentials": state.persisted.credentials,
+        "downloads": state.persisted.downloads,
+        "status_message": state.status_message,
+    });
+    let _ = shell.evaluate_script(&format!("if(window.onParrotState)window.onParrotState({payload});"));
+}
+
+fn main() {
+    let paths = AppPaths::new();
+    extensions::install_bundled_addocks(&paths.extensions_dir);
+
+    let persisted = load_persisted(&paths.state_file);
+    let first_url = search_home(&persisted.search_engine).to_string();
+    let first_tab = BrowserTab {
+        id: "tab-1".into(),
+        title: "Inicio".into(),
+        url: first_url,
+        is_incognito: false,
+        is_desktop: false,
+        is_loading: false,
+    };
+
+    let state = Arc::new(Mutex::new(RuntimeState {
+        persisted,
+        tabs: vec![first_tab.clone()],
+        active_tab_id: "tab-1".into(),
+        overlay: "none".into(),
+        menu_open: false,
+        has_active_media: false,
+        is_media_playing: false,
+        is_default_browser: check_windows_default_browser(),
+        available_update: None,
+        status_message: None,
+    }));
+
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let mut wb = WindowBuilder::new()
+        .with_title("Parrot")
+        .with_inner_size(LogicalSize::new(1280.0, 820.0));
+    if let Some(icon) = load_window_icon() {
+        wb = wb.with_window_icon(Some(icon));
+    }
+    let window = wb.build(&event_loop).expect("No se pudo crear la ventana");
+
+    let logo_b64 = base64_encode(include_bytes!("../assets/parrot_logo.png"));
+    let addock_b64 = base64_encode(include_bytes!("../assets/addocks_ext/icons/icon-128.png"));
+    let shell_html = shell_html::build_shell_html(&logo_b64, &addock_b64);
+
+    let (shell_rect, tab_rect) = {
+        let st = state.lock().unwrap();
+        layout_bounds(&window, &st)
+    };
+
+    let proxy_shell = proxy.clone();
+    let shell_wv = WebViewBuilder::new()
+        .with_html(shell_html)
+        .with_bounds(shell_rect)
+        .with_ipc_handler(move |req| {
+            let _ = proxy_shell.send_event(UserEvent::ShellIpc(req.body().to_string()));
+        })
+        .build_as_child(&window)
+        .expect("No se pudo inicializar la interfaz de Parrot");
+
+    let mut tab_webviews: HashMap<String, WebView> = HashMap::new();
+    {
+        let st = state.lock().unwrap();
+        let ua = ua_string(&st.persisted.ua_profile, &first_tab.url, false);
+        if let Some(wv) = create_tab_webview(&window, &first_tab, ua, &paths, proxy.clone(), tab_rect) {
+            tab_webviews.insert(first_tab.id.clone(), wv);
+        }
+        sync_shell(&shell_wv, &st, &paths);
+    }
+
+    // Background GitHub update check
+    let proxy_upd = proxy.clone();
+    std::thread::spawn(move || {
+        if let Ok(resp) = ureq::get("https://api.github.com/repos/TRYN28/Parrot-Desktop/releases/latest")
+            .set("Accept", "application/vnd.github+json")
+            .set("User-Agent", "Parrot-Desktop-Updater")
+            .call()
+        {
+            if let Ok(v) = resp.into_json::<Value>() {
+                let tag = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v');
+                if !tag.is_empty() && tag != env!("CARGO_PKG_VERSION") {
+                    if let Some(url) = v["assets"]
+                        .as_array()
+                        .and_then(|arr| arr.iter().find(|a| a["name"].as_str().unwrap_or("").ends_with(".exe")))
+                        .and_then(|a| a["browser_download_url"].as_str())
+                    {
+                        let _ = proxy_upd.send_event(UserEvent::UpdateAvailable(AppUpdateInfo {
+                            version: tag.to_string(),
+                            notes: v["body"].as_str().unwrap_or("").to_string(),
+                            download_url: url.to_string(),
+                        }));
+                    }
+                }
+            }
+        }
+    });
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                let st = state.lock().unwrap();
+                save_persisted(&paths.state_file, &st.persisted);
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
+                let st = state.lock().unwrap();
+                let (sr, tr) = layout_bounds(&window, &st);
+                let _ = shell_wv.set_bounds(sr);
+                for wv in tab_webviews.values() {
+                    let _ = wv.set_bounds(tr);
+                }
+            }
+            Event::UserEvent(ue) => match ue {
+                UserEvent::SyncUi => {
+                    let mut st = state.lock().unwrap();
+                    let (sr, tr) = layout_bounds(&window, &st);
+                    let _ = shell_wv.set_bounds(sr);
+                    let hide_tabs = st.overlay != "none" || st.menu_open;
+                    for (id, wv) in &tab_webviews {
+                        let _ = wv.set_bounds(tr);
+                        let _ = wv.set_visible(!hide_tabs && id == &st.active_tab_id);
+                    }
+                    sync_shell(&shell_wv, &st, &paths);
+                    st.status_message = None;
+                }
+                UserEvent::Toast(msg) => {
+                    state.lock().unwrap().status_message = Some(msg);
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::UpdateAvailable(info) => {
+                    state.lock().unwrap().available_update = Some(info);
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::TabNav { tab_id, url, title } => {
+                    let mut st = state.lock().unwrap();
+                    if let Some(tab) = st.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        if !url.is_empty() {
+                            tab.url = url.clone();
+                        }
+                        if !title.is_empty() {
+                            tab.title = title.clone();
+                        }
+                        let is_incog = tab.is_incognito;
+                        if !is_incog && !url.is_empty() && !title.is_empty() {
+                            let ts = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0);
+                            st.persisted.history.insert(0, HistoryItem { title, url, timestamp: ts });
+                            st.persisted.history.truncate(200);
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                    }
+                    drop(st);
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::TabMedia { tab_id, has_media, is_playing } => {
+                    let mut st = state.lock().unwrap();
+                    if st.active_tab_id == tab_id {
+                        st.has_active_media = has_media;
+                        st.is_media_playing = is_playing;
+                        drop(st);
+                        let _ = proxy.send_event(UserEvent::SyncUi);
+                    }
+                }
+                UserEvent::YtFormats(res) => {
+                    if let Ok(json) = serde_json::to_string(&res) {
+                        let _ = shell_wv.evaluate_script(&format!("if(window.onYtFormatsLoaded)window.onYtFormatsLoaded({json});"));
+                    }
+                }
+                UserEvent::ShellIpc(raw) => {
+                    let Ok(v) = serde_json::from_str::<Value>(&raw) else { return; };
+                    let cmd = v["cmd"].as_str().unwrap_or("");
+                    match cmd {
+                        "navigate" => {
+                            let input = v["input"].as_str().unwrap_or("");
+                            let (tab_id, resolved) = {
+                                let mut st = state.lock().unwrap();
+                                let resolved = resolve_input(input, &st.persisted.search_engine);
+                                let tid = st.active_tab_id.clone();
+                                if let Some(t) = st.tabs.iter_mut().find(|t| t.id == tid) {
+                                    t.url = resolved.clone();
+                                }
+                                (tid, resolved)
+                            };
+                            if let Some(wv) = tab_webviews.get(&tab_id) {
+                                let _ = wv.load_url(&resolved);
+                            }
+                        }
+                        "new_tab" => {
+                            let incog = v["incognito"].as_bool().unwrap_or(false);
+                            let id = format!(
+                                "tab-{}",
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_millis())
+                                    .unwrap_or(0)
+                            );
+                            let (tab, ua, tr) = {
+                                let mut st = state.lock().unwrap();
+                                let url = search_home(&st.persisted.search_engine).to_string();
+                                let tab = BrowserTab {
+                                    id: id.clone(),
+                                    title: if incog { "Incógnito".into() } else { "Nueva pestaña".into() },
+                                    url: url.clone(),
+                                    is_incognito: incog,
+                                    is_desktop: false,
+                                    is_loading: false,
+                                };
+                                st.tabs.push(tab.clone());
+                                st.active_tab_id = id.clone();
+                                st.overlay = "none".into();
+                                let (_, tr) = layout_bounds(&window, &st);
+                                let ua = ua_string(&st.persisted.ua_profile, &url, false).to_string();
+                                (tab, ua, tr)
+                            };
+                            if let Some(wv) = create_tab_webview(&window, &tab, &ua, &paths, proxy.clone(), tr) {
+                                tab_webviews.insert(id, wv);
+                            }
+                        }
+                        "select_tab" => {
+                            if let Some(id) = v["id"].as_str() {
+                                let mut st = state.lock().unwrap();
+                                st.active_tab_id = id.to_string();
+                                st.overlay = "none".into();
+                            }
+                        }
+                        "close_tab" => {
+                            if let Some(id) = v["id"].as_str() {
+                                tab_webviews.remove(id);
+                                let mut st = state.lock().unwrap();
+                                st.tabs.retain(|t| t.id != id);
+                                if st.tabs.is_empty() {
+                                    let url = search_home(&st.persisted.search_engine).to_string();
+                                    let fresh = BrowserTab {
+                                        id: "tab-fresh".into(),
+                                        title: "Inicio".into(),
+                                        url: url.clone(),
+                                        is_incognito: false,
+                                        is_desktop: false,
+                                        is_loading: false,
+                                    };
+                                    st.tabs.push(fresh.clone());
+                                    st.active_tab_id = fresh.id.clone();
+                                    let (_, tr) = layout_bounds(&window, &st);
+                                    let ua = ua_string(&st.persisted.ua_profile, &url, false);
+                                    if let Some(wv) = create_tab_webview(&window, &fresh, ua, &paths, proxy.clone(), tr) {
+                                        tab_webviews.insert(fresh.id, wv);
+                                    }
+                                } else if st.active_tab_id == id {
+                                    st.active_tab_id = st.tabs.last().unwrap().id.clone();
+                                }
+                            }
+                        }
+                        "go_back" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("history.back()");
+                            }
+                        }
+                        "go_forward" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("history.forward()");
+                            }
+                        }
+                        "reload" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("location.reload()");
+                            }
+                        }
+                        "go_home" => {
+                            let (tid, home) = {
+                                let st = state.lock().unwrap();
+                                (st.active_tab_id.clone(), search_home(&st.persisted.search_engine).to_string())
+                            };
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.load_url(&home);
+                            }
+                        }
+                        "set_overlay" => {
+                            state.lock().unwrap().overlay = v["overlay"].as_str().unwrap_or("none").to_string();
+                        }
+                        "set_menu_open" => {
+                            state.lock().unwrap().menu_open = v["open"].as_bool().unwrap_or(false);
+                        }
+                        "set_theme" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.theme_mode = v["mode"].as_str().unwrap_or("system").to_string();
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "set_search_engine" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.search_engine = v["engine"].as_str().unwrap_or("google").to_string();
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "set_ua" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.ua_profile = v["ua"].as_str().unwrap_or("chrome_desktop").to_string();
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "set_adblock" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.adblock_enabled = v["enabled"].as_bool().unwrap_or(true);
+                            extensions::set_extension_enabled(&paths.extensions_dir, "addocks_ext", st.persisted.adblock_enabled);
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "set_bg_audio" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.background_playback_enabled = v["enabled"].as_bool().unwrap_or(true);
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "set_dev_mode" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.developer_mode = v["enabled"].as_bool().unwrap_or(false);
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "set_show_ext_icon" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.show_default_ext_icon = v["enabled"].as_bool().unwrap_or(true);
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "toggle_ext" => {
+                            if let Some(id) = v["id"].as_str() {
+                                extensions::set_extension_enabled(&paths.extensions_dir, id, v["enabled"].as_bool().unwrap_or(true));
+                            }
+                        }
+                        "remove_ext" => {
+                            if let Some(id) = v["id"].as_str() {
+                                extensions::remove_extension(&paths.extensions_dir, id);
+                            }
+                        }
+                        "import_ext_file" => {
+                            if let Some(path) = rfd::FileDialog::new().add_filter("Extensión", &["zip", "crx"]).pick_file() {
+                                if let Ok(bytes) = fs::read(&path) {
+                                    let msg = match extensions::install_extension_bytes(&paths.extensions_dir, &bytes) {
+                                        Ok(_) => "Extensión instalada correctamente".into(),
+                                        Err(e) => e,
+                                    };
+                                    state.lock().unwrap().status_message = Some(msg);
+                                }
+                            }
+                        }
+                        "import_ext_folder" => {
+                            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                                let msg = match extensions::install_unpacked_dir(&paths.extensions_dir, &dir) {
+                                    Ok(_) => "Extensión descomprimida cargada".into(),
+                                    Err(e) => e,
+                                };
+                                state.lock().unwrap().status_message = Some(msg);
+                            }
+                        }
+                        "save_cred" => {
+                            let mut st = state.lock().unwrap();
+                            let id = format!("c-{}", st.persisted.credentials.len() + 1);
+                            st.persisted.credentials.push(SavedCredential {
+                                id,
+                                site: v["site"].as_str().unwrap_or("").into(),
+                                username: v["username"].as_str().unwrap_or("").into(),
+                                password: v["password"].as_str().unwrap_or("").into(),
+                                note: String::new(),
+                            });
+                            save_persisted(&paths.state_file, &st.persisted);
+                            st.status_message = Some("Credencial guardada en bóveda".into());
+                        }
+                        "delete_cred" => {
+                            if let Some(id) = v["id"].as_str() {
+                                let mut st = state.lock().unwrap();
+                                st.persisted.credentials.retain(|c| c.id != id);
+                                save_persisted(&paths.state_file, &st.persisted);
+                            }
+                        }
+                        "toggle_bookmark" => {
+                            let mut st = state.lock().unwrap();
+                            let tab = st.tabs.iter().find(|t| t.id == st.active_tab_id).cloned();
+                            if let Some(t) = tab {
+                                st.persisted.bookmarks.push(BookmarkItem { title: t.title, url: t.url });
+                                save_persisted(&paths.state_file, &st.persisted);
+                                st.status_message = Some("Marcador guardado".into());
+                            }
+                        }
+                        "clear_data" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.history.clear();
+                            save_persisted(&paths.state_file, &st.persisted);
+                            st.status_message = Some("Historial limpiado".into());
+                        }
+                        "export_backup" => {
+                            let st = state.lock().unwrap();
+                            let out = paths.downloads_dir.join("parrot_backup.json");
+                            if let Ok(txt) = serde_json::to_string_pretty(&st.persisted) {
+                                let _ = fs::write(&out, txt);
+                            }
+                            drop(st);
+                            let _ = proxy.send_event(UserEvent::Toast(format!("Respaldo guardado en {}", out.display())));
+                        }
+                        "find_in_page" => {
+                            let q = v["q"].as_str().unwrap_or("");
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let esc = serde_json::to_string(q).unwrap_or_default();
+                                let _ = wv.evaluate_script(&format!("window.find({esc});"));
+                            }
+                        }
+                        "reader_mode" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("document.body.style.maxWidth='720px';document.body.style.margin='0 auto';document.body.style.lineHeight='1.7';");
+                            }
+                        }
+                        "toggle_desktop" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("location.reload()");
+                            }
+                        }
+                        "fetch_yt_formats" | "fetch_yt_for_addocks" => {
+                            let url = {
+                                let st = state.lock().unwrap();
+                                v["url"]
+                                    .as_str()
+                                    .map(String::from)
+                                    .or_else(|| st.tabs.iter().find(|t| is_yt_watch(&t.url)).map(|t| t.url.clone()))
+                                    .unwrap_or_default()
+                            };
+                            let p = proxy.clone();
+                            std::thread::spawn(move || {
+                                let res = youtube::fetch_youtube_formats(&url);
+                                let _ = p.send_event(UserEvent::YtFormats(res));
+                            });
+                        }
+                        "download_yt" => {
+                            let url = v["url"].as_str().unwrap_or("").to_string();
+                            let option_id = v["option_id"].as_str().unwrap_or("audio_320").to_string();
+                            let dl_dir = paths.downloads_dir.clone();
+                            let st_arc = Arc::clone(&state);
+                            let state_file = paths.state_file.clone();
+                            let p = proxy.clone();
+                            let _ = p.send_event(UserEvent::Toast("Descargando archivo...".into()));
+                            std::thread::spawn(move || {
+                                match youtube::download_youtube_media(&url, &option_id, &dl_dir) {
+                                    Ok((fname, out_path, stream_url)) => {
+                                        let mut st = st_arc.lock().unwrap();
+                                        let dl_id = format!("dl-{}", st.persisted.downloads.len() + 1);
+                                        st.persisted.downloads.insert(
+                                            0,
+                                            DownloadEntry {
+                                                id: dl_id,
+                                                file_name: fname.clone(),
+                                                url: stream_url,
+                                                path: out_path.to_string_lossy().to_string(),
+                                                timestamp: 0,
+                                            },
+                                        );
+                                        save_persisted(&state_file, &st.persisted);
+                                        drop(st);
+                                        let _ = p.send_event(UserEvent::Toast(format!("Descargado: {fname}")));
+                                    }
+                                    Err(e) => {
+                                        let _ = p.send_event(UserEvent::Toast(e));
+                                    }
+                                }
+                            });
+                        }
+                        "media_toggle" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("var m=document.querySelector('video,audio');if(m){if(m.paused)m.play();else m.pause();}");
+                            }
+                        }
+                        "media_prev" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("var b=document.querySelector('.ytp-prev-button,a[aria-label*=\"Anterior\"]');if(b)b.click();else history.back();");
+                            }
+                        }
+                        "media_next" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("var b=document.querySelector('.ytp-next-button,a[aria-label*=\"Siguiente\"]');if(b)b.click();");
+                            }
+                        }
+                        "media_mute" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("document.querySelectorAll('video,audio').forEach(function(m){m.muted=!m.muted;});");
+                            }
+                        }
+                        "set_default_browser" => {
+                            let _ = open::that("ms-settings:defaultapps");
+                        }
+                        "dismiss_default_prompt" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.default_browser_prompt_dismissed = true;
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "open_file" => {
+                            if let Some(p) = v["path"].as_str() {
+                                let _ = open::that(p);
+                            }
+                        }
+                        "start_rewards" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.load_url("https://www.bing.com/search?q=noticias+tecnologia+hoy");
+                            }
+                        }
+                        _ => {}
+                    }
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+            },
+            _ => {}
+        }
+    });
+}

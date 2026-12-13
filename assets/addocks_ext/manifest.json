@@ -1,0 +1,103 @@
+{
+  "manifest_version": 3,
+  "name": "AdDock - Stealth Ad Minimizer & Muter",
+  "version": "1.3.0",
+  "description": "Minimiza y silencia anuncios en YouTube por defecto, personaliza su aspecto, muestra dislikes y bloquea anuncios en webs que actives.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "permissions": [
+    "storage",
+    "activeTab",
+    "tabs",
+    "declarativeNetRequest",
+    "alarms",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "*://*.youtube.com/*",
+    "*://open.spotify.com/*",
+    "<all_urls>"
+  ],
+  "commands": {
+    "toggle-current-site": {
+      "suggested_key": {
+        "default": "Alt+Shift+A"
+      },
+      "description": "Activar o desactivar AdDock en el sitio actual"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.youtube.com/*"
+      ],
+      "css": [
+        "content/ad-dock.css"
+      ],
+      "js": [
+        "content/dock-shared.js",
+        "content/youtube.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "*://open.spotify.com/*"
+      ],
+      "css": [
+        "content/ad-dock.css"
+      ],
+      "js": [
+        "content/dock-shared.js",
+        "content/spotify.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "exclude_matches": [
+        "*://*.youtube.com/*",
+        "*://open.spotify.com/*"
+      ],
+      "js": [
+        "content/popup-guard.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "exclude_matches": [
+        "*://*.youtube.com/*",
+        "*://open.spotify.com/*"
+      ],
+      "css": [
+        "content/ad-dock.css"
+      ],
+      "js": [
+        "content/dock-shared.js",
+        "content/generic.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvfAbc2XL0G9WCwNd1Kq9+bZUhPEUKNX9KUI2Uoa9yZ+RwQjbDONn4gmGxgn9I34zzO8vdaMgwb3O8O8h1PKRwUjLC1tpjhxAL+HKLj+t4YhOStOAGiuE7Cp0mLeYWG4drH1R2BLQxfYi6NLWVWqyPTLD6zxBrL/+Q046E5YL/pSSsMXfmSWjzowl2WRO6gx3dHwxaqY+yBVPkM9z2RcZHB5u4zwQQpYBunKUTvIOe0Y2w2mpWMDs7sp1mANKH+QazCw9/uahj1saK1CLMCZqtg87S0DR17xvSyRcneXJzb2XkKcCtMyD0HoY3mg+F/MnzYK+5vMap/oR1fXddgw48QIDAQAB"
+}

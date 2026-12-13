@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AdDock</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body data-theme="slate" data-accent="sage">
+  <div class="popup-container">
+    <!-- Header -->
+    <header class="header">
+      <div class="logo-group">
+        <div class="logo-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          </svg>
+        </div>
+        <div class="logo-text">
+          <h1>AdDock</h1>
+          <span class="version">v1.3.0 - Stealth</span>
+        </div>
+      </div>
+      <div class="status-indicator" id="statusPill">
+        <span class="status-dot"></span>
+        <span class="status-text" id="statusText">ACTIVO</span>
+      </div>
+    </header>
+
+    <!-- Tabs -->
+    <nav class="tabs-bar" role="tablist">
+      <button class="tab-btn active" id="tabBtnControl" type="button" role="tab" aria-selected="true">Control</button>
+      <button class="tab-btn" id="tabBtnOptions" type="button" role="tab" aria-selected="false">Opciones</button>
+      <button class="tab-btn" id="tabBtnStyle" type="button" role="tab" aria-selected="false">Estética</button>
+      <button class="tab-btn" id="tabBtnSites" type="button" role="tab" aria-selected="false">Sitios</button>
+    </nav>
+
+    <!-- TAB 1: CONTROL -->
+    <section class="tab-panel active" id="panelControl">
+      <!-- Master Switch Card -->
+      <div class="card master-card">
+        <div class="master-info">
+          <span class="master-title">Protección General</span>
+          <span class="master-desc" id="masterDesc">Minimiza, silencia y bloquea en sitios activos</span>
+        </div>
+        <div class="master-controls">
+          <button class="mini-pill-btn" id="btnPause15" type="button" title="Pausar 15 minutos">15m</button>
+          <button class="mini-pill-btn" id="btnPause60" type="button" title="Pausar 1 hora">1h</button>
+          <label class="switch">
+            <input type="checkbox" id="toggleEnabled" checked>
+            <span class="slider round"></span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Current Site Activation Card -->
+      <div class="card site-card" id="siteCard">
+        <div class="site-info">
+          <span class="site-label">Sitio actual</span>
+          <span class="site-domain" id="siteDomain">Cargando...</span>
+        </div>
+        <div class="site-actions">
+          <button class="site-picker-btn" id="btnPickElement" type="button" title="Haz clic en un elemento de la web para ocultarlo" disabled>
+            Ocultar elemento
+          </button>
+          <button class="site-toggle-btn" id="btnToggleSite" type="button" disabled>
+            Cargando
+          </button>
+        </div>
+      </div>
+
+      <!-- Dev-Mode Downloader Mount (Empty in Microsoft Store build) -->
+      <div id="devDownloaderMount"></div>
+
+      <!-- Quick Stats -->
+      <div class="stats-grid">
+        <div class="stat-card">
+          <span class="stat-number" id="statAdsCount">0</span>
+          <span class="stat-label">Anuncios Omitidos</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-number" id="statTimeSaved">0s</span>
+          <span class="stat-label">Tiempo Ahorrado</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: OPCIONES -->
+    <section class="tab-panel" id="panelOptions">
+      <!-- Features / Options List -->
+      <div class="options-group scrollable-options">
+        <div class="option-row">
+          <div class="option-leading">
+            <div class="option-text">
+              <span class="option-title">Modo Rápido (16x)</span>
+              <span class="option-sub">Acelera anuncios de video</span>
+            </div>
+          </div>
+          <label class="switch small"><input type="checkbox" id="toggleHyperSpeed" checked><span class="slider round"></span></label>
+        </div>
+
+        <div class="option-row">
+          <div class="option-leading">
+            <div class="option-text">
+              <span class="option-title">Silenciado Automático</span>
+              <span class="option-sub">Mutea el audio del anuncio al 100%</span>
+            </div>
+          </div>
+          <label class="switch small"><input type="checkbox" id="toggleMuteAds" checked><span class="slider round"></span></label>
+        </div>
+
+        <div class="option-row">
+          <div class="option-leading">
+            <div class="option-text">
+              <span class="option-title">Silenciar Pestaña Completa</span>
+              <span class="option-sub">Mutea la pestaña durante el anuncio</span>
+            </div>
+          </div>
+          <label class="switch small"><input type="checkbox" id="toggleTabMute"><span class="slider round"></span></label>
+        </div>
+
+        <div class="option-row">
+          <div class="option-leading">
+            <div class="option-text">
+              <span class="option-title">Auto-Skip Instantáneo</span>
+              <span class="option-sub">Pulsa 'Saltar' apenas aparece</span>
+            </div>
+          </div>
+          <label class="switch small"><input type="checkbox" id="toggleAutoSkip" checked><span class="slider round"></span></label>
+        </div>
+
+        <div class="option-row">
+          <div class="option-leading">
+            <div class="option-text">
+              <span class="option-title">Ventana Flotante (Mini-Dock)</span>
+              <span class="option-sub">Muestra el estado en la esquina</span>
+            </div>
+          </div>
+          <label class="switch small"><input type="checkbox" id="toggleShowMiniDock" checked><span class="slider round"></span></label>
+        </div>
+
+        <div class="option-row">
+          <div class="option-leading">
+            <div class="option-text">
+              <span class="option-title">Doble Reproductor (YouTube)</span>
+              <span class="option-sub">Extrae el anuncio a ventanita y reproduce el video</span>
+            </div>
+          </div>
+          <label class="switch small"><input type="checkbox" id="toggleParallelPlayback"><span class="slider round"></span></label>
+        </div>
+
+        <div class="option-row">
+          <div class="option-leading">
+            <div class="option-text">
+              <span class="option-title">Return YouTube Dislike</span>
+              <span class="option-sub">Muestra el contador de dislikes en YouTube</span>
+            </div>
+          </div>
+          <label class="switch small"><input type="checkbox" id="toggleReturnDislike" checked><span class="slider round"></span></label>
+        </div>
+
+        <div class="option-row">
+          <div class="option-leading">
+            <div class="option-text">
+              <span class="option-title">Bloqueo de Red por Sitio</span>
+              <span class="option-sub">Bloquea trackers antes de descargar</span>
+            </div>
+          </div>
+          <label class="switch small"><input type="checkbox" id="toggleNetBlocking" checked><span class="slider round"></span></label>
+        </div>
+
+        <div class="option-row">
+          <div class="option-leading">
+            <div class="option-text">
+              <span class="option-title">Bloquear Pop-ups en Video</span>
+              <span class="option-sub">Evita pestañas y capas invisibles</span>
+            </div>
+          </div>
+          <label class="switch small"><input type="checkbox" id="toggleBlockPopups" checked><span class="slider round"></span></label>
+        </div>
+
+        <div class="option-row">
+          <div class="option-leading">
+            <div class="option-text">
+              <span class="option-title">Limpiar Cookies y Scroll</span>
+              <span class="option-sub">Oculta avisos y libera el scroll</span>
+            </div>
+          </div>
+          <label class="switch small"><input type="checkbox" id="toggleCleanCookies" checked><span class="slider round"></span></label>
+        </div>
+
+        <div class="option-row">
+          <div class="option-leading">
+            <div class="option-text">
+              <span class="option-title">Ocultar Shorts en YouTube</span>
+              <span class="option-sub">Limpia estantes de Shorts del feed</span>
+            </div>
+          </div>
+          <label class="switch small"><input type="checkbox" id="toggleHideShorts"><span class="slider round"></span></label>
+        </div>
+
+        <div class="option-row">
+          <div class="option-leading">
+            <div class="option-text">
+              <span class="option-title">Ocultar Tarjetas Finales</span>
+              <span class="option-sub">Quita sugerencias flotantes al final del video</span>
+            </div>
+          </div>
+          <label class="switch small"><input type="checkbox" id="toggleHideEndCards"><span class="slider round"></span></label>
+        </div>
+
+        <div class="option-row">
+          <div class="option-leading">
+            <div class="option-text">
+              <span class="option-title">Limpiar Rastreadores en URL</span>
+              <span class="option-sub">Quita parámetros utm, fbclid, gclid y si</span>
+            </div>
+          </div>
+          <label class="switch small"><input type="checkbox" id="toggleCleanUrls"><span class="slider round"></span></label>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ESTÉTICA -->
+    <section class="tab-panel" id="panelStyle">
+      <div class="section-block">
+        <span class="section-title">Tema Visual</span>
+        <div class="seg-grid-4" id="themeSelector">
+          <button class="seg-btn active" type="button" data-theme="slate">Pizarra</button>
+          <button class="seg-btn" type="button" data-theme="oled">OLED</button>
+          <button class="seg-btn" type="button" data-theme="paper">Claro</button>
+          <button class="seg-btn" type="button" data-theme="pastel">Pastel</button>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <span class="section-title">Color de Acento Sobrio</span>
+        <div class="swatch-row" id="accentSelector">
+          <button class="swatch-btn active" type="button" data-accent="sage" style="background:#4b7c69" title="Salvia"></button>
+          <button class="swatch-btn" type="button" data-accent="steel" style="background:#4f7091" title="Acero"></button>
+          <button class="swatch-btn" type="button" data-accent="terracotta" style="background:#9c6252" title="Terracota"></button>
+          <button class="swatch-btn" type="button" data-accent="graphite" style="background:#646b78" title="Grafito"></button>
+          <button class="swatch-btn" type="button" data-accent="lavender" style="background:#6e658a" title="Lavanda"></button>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="section-header">
+          <span class="section-title">Mini-Dock y Glassmorphism</span>
+          <button class="inline-action-btn" id="btnResetDockPos" type="button">Centrar</button>
+        </div>
+        <div class="option-row compact-row">
+          <span class="option-title">Modo Píldora Minimalista</span>
+          <label class="switch small"><input type="checkbox" id="toggleCompactDock"><span class="slider round"></span></label>
+        </div>
+        <div class="slider-row">
+          <span>Opacidad (<span id="valDockOpacity">94%</span>)</span>
+          <input type="range" id="rangeDockOpacity" min="55" max="98" value="94">
+        </div>
+        <div class="slider-row">
+          <span>Desenfoque (<span id="valDockBlur">14px</span>)</span>
+          <input type="range" id="rangeDockBlur" min="0" max="24" value="14">
+        </div>
+      </div>
+
+      <div class="section-block">
+        <span class="section-title">YouTube Estético y Fondo</span>
+        <div class="option-row compact-row">
+          <span class="option-title">Modo Cine (atenuar entorno)</span>
+          <label class="switch small"><input type="checkbox" id="toggleCinemaMode"><span class="slider round"></span></label>
+        </div>
+        <div class="option-row compact-row">
+          <span class="option-title">Barra y Esquinas Personalizadas</span>
+          <label class="switch small"><input type="checkbox" id="toggleYtCustomPlayer"><span class="slider round"></span></label>
+        </div>
+        <div class="backup-actions">
+          <button class="flat-btn" id="btnPickYtBg" type="button">Fondo YouTube</button>
+          <button class="flat-btn" id="btnClearYtBg" type="button">Quitar fondo</button>
+          <input type="file" id="ytBgFileInput" accept="image/*" hidden>
+        </div>
+        <div class="slider-row">
+          <span>Opacidad Fondo (<span id="valYtBgOpacity">35%</span>)</span>
+          <input type="range" id="rangeYtBgOpacity" min="10" max="90" value="35">
+        </div>
+        <div class="slider-row">
+          <span>Desenfoque Fondo (<span id="valYtBgBlur">4px</span>)</span>
+          <input type="range" id="rangeYtBgBlur" min="0" max="20" value="4">
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SITIOS Y DATOS -->
+    <section class="tab-panel" id="panelSites">
+      <div class="section-block">
+        <div class="section-header">
+          <span class="section-title">Sitios activados</span>
+          <span class="section-meta" id="sitesCountLabel">0 extra</span>
+        </div>
+        <div class="list-box" id="enabledSitesList">
+          <div class="empty-msg">Solo YouTube activo por defecto.</div>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="section-header">
+          <span class="section-title">Elementos ocultados</span>
+          <button class="inline-action-btn" id="btnUndoSelector" type="button">Deshacer último</button>
+        </div>
+        <div class="list-box" id="customSelectorsList">
+          <div class="empty-msg">Sin elementos ocultados manualmente.</div>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="section-header">
+          <span class="section-title">Estadísticas por sitio</span>
+          <button class="inline-action-btn" id="btnResetStats" type="button">Reiniciar</button>
+        </div>
+        <div class="list-box" id="siteStatsList">
+          <div class="empty-msg">Sin actividad registrada aún.</div>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="section-header">
+          <span class="section-title">Respaldo de configuración</span>
+        </div>
+        <div class="backup-actions">
+          <button class="flat-btn" id="btnExportJson" type="button">Exportar JSON</button>
+          <button class="flat-btn" id="btnImportJson" type="button">Importar JSON</button>
+          <input type="file" id="importFileInput" accept=".json,application/json" hidden>
+        </div>
+        <span class="backup-status" id="backupStatus"></span>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <span class="browser-badge" id="activeSitesCount">Atajo: Alt+Shift+A</span>
+      <span class="browser-badge">Solo YouTube por defecto</span>
+    </footer>
+  </div>
+
+  <script src="popup.js"></script>
+  <script src="dev-downloader.js"></script>
+</body>
+</html>

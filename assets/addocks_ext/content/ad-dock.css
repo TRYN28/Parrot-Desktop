@@ -1,0 +1,550 @@
+/* AdDock - Floating Mini Ad Window & Stealth Overlay Styles (Matte Slate, No Neon) */
+
+/* Floating Mini Dock */
+#ad-minimizer-dock {
+  --dock-opacity: 0.94;
+  --dock-blur: 14px;
+  --dock-bg-rgb: 20, 22, 26;
+  --dock-surface: #242830;
+  --dock-text: #e6e9ef;
+  --dock-muted: #9aa4b2;
+  --dock-accent: #4b7c69;
+  position: fixed !important;
+  bottom: 24px !important;
+  right: 24px !important;
+  width: 312px !important;
+  max-width: calc(100vw - 48px) !important;
+  background: rgba(var(--dock-bg-rgb), var(--dock-opacity)) !important;
+  backdrop-filter: blur(var(--dock-blur)) !important;
+  -webkit-backdrop-filter: blur(var(--dock-blur)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45) !important;
+  border-radius: 12px !important;
+  padding: 14px 16px !important;
+  z-index: 2147483647 !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;
+  color: var(--dock-text) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 10px !important;
+  box-sizing: border-box !important;
+  animation: adDockSlideIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+  pointer-events: auto !important;
+  user-select: none !important;
+}
+
+#ad-minimizer-dock[data-theme="oled"] {
+  --dock-bg-rgb: 0, 0, 0;
+  --dock-surface: #141416;
+  --dock-text: #f3f4f6;
+  --dock-muted: #8a919e;
+}
+
+#ad-minimizer-dock[data-theme="paper"] {
+  --dock-bg-rgb: 245, 246, 248;
+  --dock-surface: #e4e7ec;
+  --dock-text: #1c2026;
+  --dock-muted: #5a6472;
+  border: 1px solid rgba(0, 0, 0, 0.08) !important;
+}
+
+#ad-minimizer-dock[data-theme="pastel"] {
+  --dock-bg-rgb: 229, 238, 242;
+  --dock-surface: #d4e3ea;
+  --dock-text: #1e2933;
+  --dock-muted: #526475;
+  border: 1px solid rgba(255, 255, 255, 0.65) !important;
+}
+
+#ad-minimizer-dock[data-accent="steel"] { --dock-accent: #4f7091; }
+#ad-minimizer-dock[data-accent="terracotta"] { --dock-accent: #9c6252; }
+#ad-minimizer-dock[data-accent="graphite"] { --dock-accent: #646b78; }
+#ad-minimizer-dock[data-accent="lavender"] { --dock-accent: #6e658a; }
+
+#ad-minimizer-dock.ad-dock-compact {
+  width: 220px !important;
+  padding: 9px 12px !important;
+  gap: 7px !important;
+  border-radius: 9999px !important;
+}
+
+#ad-minimizer-dock.ad-dock-compact .ad-dock-badges,
+#ad-minimizer-dock.ad-dock-compact .ad-dock-info {
+  display: none !important;
+}
+
+#ad-minimizer-dock.hidden {
+  display: none !important;
+}
+
+#ad-minimizer-dock.ad-dock-skipping {
+  animation: adDockSkipOut 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+  pointer-events: none !important;
+}
+
+@keyframes adDockSkipOut {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(40px) scale(0.92);
+  }
+}
+
+.ad-stealth-cover.ad-dock-cover-exit {
+  animation: adDockCoverFadeOut 0.25s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+
+@keyframes adDockCoverFadeOut {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+video.ad-dock-extracted-ad {
+  animation: adDockSlideIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+
+@keyframes adDockSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Header */
+.ad-dock-header {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  width: 100% !important;
+}
+
+.ad-dock-title-group {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
+.ad-dock-icon {
+  width: 22px !important;
+  height: 22px !important;
+  border-radius: 6px !important;
+  background: var(--dock-surface) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  color: var(--dock-text) !important;
+  flex-shrink: 0 !important;
+}
+
+.ad-dock-title {
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  color: var(--dock-text) !important;
+  letter-spacing: -0.2px !important;
+}
+
+.ad-dock-close {
+  background: transparent !important;
+  border: none !important;
+  color: #9aa4b2 !important;
+  cursor: pointer !important;
+  font-size: 14px !important;
+  line-height: 1 !important;
+  padding: 4px 6px !important;
+  border-radius: 6px !important;
+  transition: color 0.15s, background 0.15s !important;
+}
+
+.ad-dock-close:hover {
+  color: #e6e9ef !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* Badges / Chips */
+.ad-dock-badges {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  flex-wrap: wrap !important;
+}
+
+.ad-dock-badge {
+  font-size: 10px !important;
+  font-weight: 600 !important;
+  padding: 3px 8px !important;
+  border-radius: 6px !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.3px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  border: none !important;
+  background: var(--dock-surface) !important;
+  color: var(--dock-text) !important;
+}
+
+.ad-dock-pulse {
+  width: 6px !important;
+  height: 6px !important;
+  border-radius: 50% !important;
+  background: var(--dock-accent) !important;
+  animation: adDockPulse 1.6s infinite !important;
+}
+
+@keyframes adDockPulse {
+  0% { transform: scale(0.9); opacity: 0.65; }
+  50% { transform: scale(1.25); opacity: 1; }
+  100% { transform: scale(0.9); opacity: 0.65; }
+}
+
+/* Info Row & Progress Bar */
+.ad-dock-info {
+  font-size: 12px !important;
+  color: var(--dock-muted) !important;
+  line-height: 1.4 !important;
+}
+
+.ad-dock-progress-bg {
+  width: 100% !important;
+  height: 4px !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-radius: 9999px !important;
+  overflow: hidden !important;
+  position: relative !important;
+}
+
+.ad-dock-progress-bar {
+  height: 100% !important;
+  width: 100% !important;
+  background: var(--dock-accent) !important;
+  border-radius: 9999px !important;
+  animation: adDockLoading 1s linear infinite !important;
+  transform-origin: left !important;
+}
+
+@keyframes adDockLoading {
+  0% { transform: scaleX(0.1); }
+  50% { transform: scaleX(0.85); }
+  100% { transform: scaleX(1); }
+}
+
+/* Stealth Cover for Main YouTube Player */
+.ad-stealth-cover {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  background: rgba(18, 20, 24, 0.96) !important;
+  z-index: 99999 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  color: #e6e9ef !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;
+  text-align: center !important;
+  padding: 24px !important;
+  box-sizing: border-box !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+  pointer-events: none !important;
+}
+
+.ad-stealth-spinner {
+  width: 40px !important;
+  height: 40px !important;
+  border: 3px solid rgba(255, 255, 255, 0.12) !important;
+  border-top-color: #8896a8 !important;
+  border-radius: 50% !important;
+  animation: adDockSpin 0.8s linear infinite !important;
+  margin-bottom: 16px !important;
+}
+
+@keyframes adDockSpin {
+  to { transform: rotate(360deg); }
+}
+
+.ad-stealth-title {
+  font-size: 15px !important;
+  font-weight: 600 !important;
+  color: #e6e9ef !important;
+  margin-bottom: 6px !important;
+}
+
+.ad-stealth-subtitle {
+  font-size: 13px !important;
+  color: #9aa4b2 !important;
+  max-width: 420px !important;
+  line-height: 1.4 !important;
+}
+
+/* Cosmetic Ad Element Hiding (only applied on user-activated sites) */
+.ad-dock-cosmetic-hidden {
+  display: none !important;
+}
+
+/* Scroll-wall unlock on activated sites */
+html.ad-dock-unlock-scroll,
+body.ad-dock-unlock-scroll {
+  overflow: auto !important;
+  overflow-y: auto !important;
+  position: static !important;
+}
+
+/* Visual Element Picker */
+.ad-dock-picker-highlight {
+  outline: 2px dashed #5c917c !important;
+  outline-offset: 2px !important;
+  background-color: rgba(75, 124, 105, 0.14) !important;
+  cursor: crosshair !important;
+}
+
+#ad-dock-picker-banner {
+  position: fixed !important;
+  top: 16px !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  background: rgba(20, 22, 26, 0.96) !important;
+  color: #e6e9ef !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border-radius: 10px !important;
+  padding: 10px 16px !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  z-index: 2147483647 !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45) !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 12px !important;
+  user-select: none !important;
+}
+
+#ad-dock-picker-banner button {
+  background: #2c313a !important;
+  color: #e6e9ef !important;
+  border: none !important;
+  border-radius: 6px !important;
+  padding: 4px 10px !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  cursor: pointer !important;
+}
+
+#ad-dock-picker-banner button:hover {
+  background: #383f4b !important;
+}
+
+/* Parallel YouTube Player & Extracted Mini Ad Window */
+#ad-dock-parallel-container {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  z-index: 99990 !important;
+  background: #0f1115 !important;
+}
+
+#ad-dock-parallel-container iframe {
+  width: 100% !important;
+  height: 100% !important;
+  border: none !important;
+}
+
+video.ad-dock-extracted-ad {
+  position: fixed !important;
+  bottom: 24px !important;
+  right: 24px !important;
+  width: 248px !important;
+  height: 140px !important;
+  top: auto !important;
+  left: auto !important;
+  z-index: 2147483647 !important;
+  border-radius: 10px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  background: #14161a !important;
+  object-fit: cover !important;
+  pointer-events: none !important;
+}
+
+.ad-dock-extracted-label {
+  position: fixed !important;
+  bottom: 170px !important;
+  right: 24px !important;
+  background: rgba(20, 22, 26, 0.94) !important;
+  color: #e6e9ef !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  padding: 5px 10px !important;
+  border-radius: 7px !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  z-index: 2147483647 !important;
+  pointer-events: none !important;
+}
+
+/* YouTube Aesthetic & Cleanup Modes */
+html.ad-dock-hide-shorts ytd-rich-shelf-renderer[is-shorts],
+html.ad-dock-hide-shorts ytd-reel-shelf-renderer,
+html.ad-dock-hide-shorts a[title="Shorts"] {
+  display: none !important;
+}
+
+html.ad-dock-hide-endcards .ytp-ce-element,
+html.ad-dock-hide-endcards .ytp-endscreen-content {
+  display: none !important;
+}
+
+html.ad-dock-cinema-mode #masthead-container,
+html.ad-dock-cinema-mode #secondary,
+html.ad-dock-cinema-mode #below {
+  opacity: 0.28 !important;
+  transition: opacity 0.35s ease !important;
+}
+
+html.ad-dock-cinema-mode #masthead-container:hover,
+html.ad-dock-cinema-mode #secondary:hover,
+html.ad-dock-cinema-mode #below:hover {
+  opacity: 1 !important;
+}
+
+html.ad-dock-custom-player #movie_player,
+html.ad-dock-custom-player ytd-thumbnail #thumbnail {
+  border-radius: 12px !important;
+  overflow: hidden !important;
+}
+
+html.ad-dock-custom-player .ytp-play-progress,
+html.ad-dock-custom-player .ytp-scrubber-button {
+  background: var(--ad-dock-yt-accent, #4b7c69) !important;
+}
+
+/* Custom YouTube Background Layer */
+#ad-dock-yt-bg-layer {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 0 !important;
+  background-size: cover !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+  pointer-events: none !important;
+  transform: translateZ(0) !important;
+  will-change: transform !important;
+  contain: strict !important;
+}
+
+html.ad-dock-custom-bg {
+  background: #0d0f13 !important;
+  --yt-spec-base-background: transparent !important;
+  --yt-spec-general-background-a: transparent !important;
+  --yt-spec-general-background-b: transparent !important;
+  --yt-spec-general-background-c: transparent !important;
+}
+
+html.ad-dock-custom-bg body {
+  background: transparent !important;
+  --yt-spec-base-background: transparent !important;
+  --yt-spec-general-background-a: transparent !important;
+  --yt-spec-general-background-b: transparent !important;
+}
+
+html.ad-dock-custom-bg ytd-app {
+  position: relative !important;
+  z-index: 1 !important;
+  background: transparent !important;
+  --yt-spec-base-background: transparent !important;
+  --yt-spec-general-background-a: transparent !important;
+  --yt-spec-general-background-b: transparent !important;
+}
+
+html.ad-dock-custom-bg #content.ytd-app,
+html.ad-dock-custom-bg #page-manager,
+html.ad-dock-custom-bg ytd-watch-flexy,
+html.ad-dock-custom-bg ytd-browse,
+html.ad-dock-custom-bg ytd-search,
+html.ad-dock-custom-bg ytd-two-column-browse-results-renderer,
+html.ad-dock-custom-bg ytd-rich-grid-renderer,
+html.ad-dock-custom-bg #primary.ytd-watch-flexy,
+html.ad-dock-custom-bg #secondary.ytd-watch-flexy,
+html.ad-dock-custom-bg #columns.ytd-watch-flexy,
+html.ad-dock-custom-bg ytd-comments,
+html.ad-dock-custom-bg ytd-item-section-renderer,
+html.ad-dock-custom-bg ytd-c4-tabbed-header-renderer,
+html.ad-dock-custom-bg #channel-header.ytd-c4-tabbed-header-renderer,
+html.ad-dock-custom-bg #tabs-inner-container.ytd-c4-tabbed-header-renderer,
+html.ad-dock-custom-bg #header.ytd-browse,
+html.ad-dock-custom-bg tp-yt-app-header,
+html.ad-dock-custom-bg #contentContainer.tp-yt-app-drawer,
+html.ad-dock-custom-bg #guide-wrapper.ytd-app,
+html.ad-dock-custom-bg #guide-content.ytd-app,
+html.ad-dock-custom-bg #guide-inner-content.ytd-app,
+html.ad-dock-custom-bg ytd-guide-renderer,
+html.ad-dock-custom-bg ytd-mini-guide-renderer,
+html.ad-dock-custom-bg ytd-mini-guide-entry-renderer,
+html.ad-dock-custom-bg ytd-feed-filter-chip-bar-renderer,
+html.ad-dock-custom-bg #chips-wrapper.ytd-feed-filter-chip-bar-renderer,
+html.ad-dock-custom-bg #frosted-glass.ytd-masthead,
+html.ad-dock-custom-bg #background.ytd-masthead {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+html.ad-dock-custom-bg #masthead-container ytd-masthead,
+html.ad-dock-custom-bg ytd-mini-guide-renderer,
+html.ad-dock-custom-bg #guide-content.ytd-app {
+  background: rgba(14, 16, 20, 0.72) !important;
+}
+
+html.ad-dock-custom-bg ytd-playlist-panel-renderer #container.ytd-playlist-panel-renderer,
+html.ad-dock-custom-bg #description.ytd-watch-metadata {
+  background: rgba(20, 22, 26, 0.74) !important;
+}
+
+/* Return YouTube Dislike count label */
+dislike-button-view-model:has(.ad-dock-dislike-count),
+#segmented-dislike-button:has(.ad-dock-dislike-count),
+yt-button-view-model:has(.ad-dock-dislike-count),
+button:has(.ad-dock-dislike-count) {
+  width: auto !important;
+  max-width: none !important;
+  min-width: 58px !important;
+  overflow: visible !important;
+}
+
+button:has(.ad-dock-dislike-count) {
+  padding: 0 12px !important;
+  gap: 6px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+}
+
+.ad-dock-dislike-count {
+  display: inline-block !important;
+  margin-left: 6px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: normal !important;
+  white-space: nowrap !important;
+  color: inherit !important;
+}

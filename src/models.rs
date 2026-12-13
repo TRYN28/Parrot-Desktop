@@ -1,0 +1,123 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowserTab {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub is_incognito: bool,
+    pub is_desktop: bool,
+    pub is_loading: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BookmarkItem {
+    pub title: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryItem {
+    pub title: String,
+    pub url: String,
+    pub timestamp: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedCredential {
+    pub id: String,
+    pub site: String,
+    pub username: String,
+    pub password: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DownloadEntry {
+    pub id: String,
+    pub file_name: String,
+    pub url: String,
+    pub path: String,
+    pub timestamp: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtensionInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub manifest_version: u32,
+    pub enabled: bool,
+    pub permissions: Vec<String>,
+    pub content_script_count: usize,
+    pub popup_path: Option<String>,
+    pub root_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppUpdateInfo {
+    pub version: String,
+    pub notes: String,
+    pub download_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersistedState {
+    pub theme_mode: String,
+    pub search_engine: String,
+    pub ua_profile: String,
+    pub adblock_enabled: bool,
+    pub youtube_hw_accel: bool,
+    pub background_playback_enabled: bool,
+    pub developer_mode: bool,
+    pub show_default_ext_icon: bool,
+    pub text_zoom: i32,
+    pub block_third_party_cookies: bool,
+    pub do_not_track: bool,
+    pub rewards_auto_enabled: bool,
+    pub rewards_daily_notif_enabled: bool,
+    pub rewards_mobile_searches: i32,
+    pub rewards_desktop_searches: i32,
+    pub rewards_delay_seconds: i32,
+    pub default_browser_prompt_dismissed: bool,
+    pub bookmarks: Vec<BookmarkItem>,
+    pub history: Vec<HistoryItem>,
+    pub credentials: Vec<SavedCredential>,
+    pub downloads: Vec<DownloadEntry>,
+}
+
+impl Default for PersistedState {
+    fn default() -> Self {
+        Self {
+            theme_mode: "system".to_string(),
+            search_engine: "google".to_string(),
+            ua_profile: "chrome_desktop".to_string(),
+            adblock_enabled: true,
+            youtube_hw_accel: true,
+            background_playback_enabled: true,
+            developer_mode: false,
+            show_default_ext_icon: true,
+            text_zoom: 100,
+            block_third_party_cookies: false,
+            do_not_track: true,
+            rewards_auto_enabled: false,
+            rewards_daily_notif_enabled: true,
+            rewards_mobile_searches: 20,
+            rewards_desktop_searches: 10,
+            rewards_delay_seconds: 8,
+            default_browser_prompt_dismissed: false,
+            bookmarks: vec![
+                BookmarkItem { title: "Google".into(), url: "https://www.google.com".into() },
+                BookmarkItem { title: "Bing (Rewards)".into(), url: "https://www.bing.com".into() },
+                BookmarkItem { title: "Microsoft Rewards".into(), url: "https://rewards.bing.com".into() },
+                BookmarkItem { title: "YouTube".into(), url: "https://www.youtube.com".into() },
+                BookmarkItem { title: "Chrome Web Store".into(), url: "https://chromewebstore.google.com".into() },
+                BookmarkItem { title: "Edge Add-ons".into(), url: "https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home".into() },
+            ],
+            history: vec![],
+            credentials: vec![],
+            downloads: vec![],
+        }
+    }
+}
