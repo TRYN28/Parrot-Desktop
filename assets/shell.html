@@ -1370,11 +1370,8 @@
       plus.onclick = () => sendIpc('new_tab', {});
       strip.appendChild(plus);
 
-      // Floating media & download controls
-      const showDock = currentOverlay === 'none' && S.is_media_site;
-      document.getElementById('floatingDock').style.display = showDock ? 'flex' : 'none';
-      document.getElementById('btnGreenDownload').style.display = S.is_yt_watch ? 'grid' : 'none';
-      document.getElementById('btnBgAudio').classList.toggle('active', !!S.background_playback_enabled);
+      // Floating media & download controls are rendered in bottom-right dock_wv
+      document.getElementById('floatingDock').style.display = 'none';
       document.getElementById('mediaBar').classList.toggle('open', !!S.has_active_media && S.background_playback_enabled);
       document.getElementById('mediaBarTitle').textContent = S.active_title || 'Parrot Media';
 
@@ -1400,6 +1397,10 @@
     function openSettingsSection(sec) {
       csActiveSection = sec || 'privacy';
       openOverlay('none');
+      if (S) {
+        document.getElementById('settingsTabView').classList.add('open');
+        renderChromeSettings();
+      }
       sendIpc('open_settings_tab');
     }
 
@@ -1470,6 +1471,7 @@
             </div>
           </div>
           <div class="cs-row"><div class="cs-row-ico">${ico.extensions}</div><div class="cs-row-main"><div class="cs-row-title">Mostrar icono de AdDock en la barra</div><div class="cs-row-sub">Acceso rápido junto al botón de pestañas</div></div><label class="sw"><input type="checkbox" ${S.show_default_ext_icon ? 'checked' : ''} onchange="sendIpc('set_show_ext_icon',{enabled:this.checked})" /><span></span></label></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.perf}</div><div class="cs-row-main"><div class="cs-row-title">Mostrar botones flotantes de audio y miniventana</div><div class="cs-row-sub">Muestra el acceso rápido en la esquina inferior derecha</div></div><label class="sw"><input type="checkbox" ${S.show_media_dock ? 'checked' : ''} onchange="sendIpc('set_show_media_dock',{enabled:this.checked})" /><span></span></label></div>
         </div></div>`;
       }
       if (sec === 'search' || sec === 'all') {
@@ -1548,7 +1550,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.1.0</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.1.5</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }

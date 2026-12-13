@@ -13,7 +13,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use tao::dpi::{LogicalPosition, LogicalSize};
+use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::WindowExtWindows;
@@ -280,26 +280,62 @@ fn create_tab_webview(
         })
 }
 
-fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect) {
-    let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-    let top_h = state.top_h.max(84.0);
+fn build_dock_html() -> &'static str {
+    r#"<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+    :root{--surface:#FFFFFF;--text:#232524;--primary:#C43E37;--on-primary:#FAF9F7;--green:#288E56;}
+    body.dark{--surface:#212325;--text:#E6E8E7;--primary:#D96B64;--on-primary:#1A1515;--green:#32A866;}
+    *{box-sizing:border-box;margin:0;padding:0;user-select:none;}
+    html,body{width:100%;height:100%;background:transparent;overflow:hidden;display:flex;flex-direction:column;align-items:flex-end;justify-content:flex-end;padding:6px 10px 10px 6px;gap:8px;}
+    button{border:none;outline:none;cursor:pointer;display:grid;place-items:center;transition:transform .16s cubic-bezier(.22,1,.36,1),background .15s;}
+    button:active{transform:scale(.9);}
+    .fab-green{width:44px;height:44px;border-radius:22px;background:var(--green);color:#fff;position:relative;box-shadow:0 6px 16px rgba(40,142,86,.35);}
+    .fab-dot{position:absolute;top:1px;right:1px;width:11px;height:11px;border-radius:6px;background:#63E69A;animation:pulse 1.6s infinite ease-in-out;}
+    .fab-circle{width:42px;height:42px;border-radius:21px;background:var(--surface);color:var(--text);box-shadow:0 6px 16px rgba(0,0,0,.18);}
+    .fab-circle.active{background:var(--primary);color:var(--on-primary);}
+    svg{width:19px;height:19px;}
+    @keyframes pulse{0%,100%{transform:scale(.9);opacity:.7;}50%{transform:scale(1.15);opacity:1;}}
+    </style></head><body>
+    <button class="fab-green" id="btnDl" style="display:none;" title="Descargar música o video" onclick="sendIpc('open_yt_download')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg><span class="fab-dot"></span></button>
+    <button class="fab-circle" id="btnPip" title="Mini Ventana" onclick="sendIpc('toggle_pip')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="7" height="5" rx="1" fill="currentColor"/></svg></button>
+    <button class="fab-circle" id="btnBg" title="Reproducción en segundo plano" onclick="sendIpc('toggle_bg_audio')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="7" rx="1.5"/><rect x="17" y="13" width="4" height="7" rx="1.5"/></svg></button>
+    <script>
+    function sendIpc(cmd){const m=JSON.stringify({cmd});if(window.ipc&&window.ipc.postMessage)window.ipc.postMessage(m);else if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage(m);}
+    window.onDockState=function(d){document.body.classList.toggle('dark',!!d.is_dark);document.getElementById('btnDl').style.display=d.is_yt_watch?'grid':'none';document.getElementById('btnBg').classList.toggle('active',!!d.bg);};
+    </script></body></html>"#
+}
+
+fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect, Rect) {
+    let phys = window.inner_size();
+    let scale = window.scale_factor();
+    let top_h = (state.top_h.max(84.0) * scale).round() as u32;
     let is_internal_tab = state
         .tabs
         .iter()
         .find(|t| t.id == state.active_tab_id)
         .map(|t| t.url == "parrot://settings")
         .unwrap_or(false);
-    let full_shell = state.overlay != "none" || state.menu_open || state.has_active_media || is_internal_tab;
+    let full_shell = state.overlay != "none" || state.menu_open || is_internal_tab;
 
     let shell_rect = Rect {
-        position: LogicalPosition::new(0.0, 0.0).into(),
-        size: LogicalSize::new(size.width, if full_shell { size.height } else { top_h }).into(),
+        position: PhysicalPosition::new(0i32, 0i32).into(),
+        size: PhysicalSize::new(phys.width, if full_shell { phys.height } else { top_h }).into(),
     };
     let tab_rect = Rect {
-        position: LogicalPosition::new(0.0, top_h).into(),
-        size: LogicalSize::new(size.width, (size.height - top_h).max(100.0)).into(),
+        position: PhysicalPosition::new(0i32, top_h as i32).into(),
+        size: PhysicalSize::new(phys.width, phys.height.saturating_sub(top_h).max(100)).into(),
     };
-    (shell_rect, tab_rect)
+    let dock_w = (68.0 * scale).round() as u32;
+    let dock_h = (168.0 * scale).round() as u32;
+    let margin = (8.0 * scale).round() as i32;
+    let dock_rect = Rect {
+        position: PhysicalPosition::new(
+            (phys.width as i32 - dock_w as i32 - margin).max(0),
+            (phys.height as i32 - dock_h as i32 - margin).max(top_h as i32),
+        )
+        .into(),
+        size: PhysicalSize::new(dock_w, dock_h).into(),
+    };
+    (shell_rect, tab_rect, dock_rect)
 }
 
 fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
@@ -329,6 +365,7 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "background_playback_enabled": state.persisted.background_playback_enabled,
         "developer_mode": state.persisted.developer_mode,
         "show_default_ext_icon": state.persisted.show_default_ext_icon,
+        "show_media_dock": state.persisted.show_media_dock,
         "text_zoom": state.persisted.text_zoom,
         "is_default_browser": state.is_default_browser,
         "default_browser_prompt_dismissed": state.persisted.default_browser_prompt_dismissed,
@@ -396,7 +433,7 @@ fn main() {
     let addock_b64 = base64_encode(include_bytes!("../assets/addocks_ext/icons/icon-128.png"));
     let shell_html = shell_html::build_shell_html(&logo_b64, &addock_b64);
 
-    let (shell_rect, tab_rect) = {
+    let (shell_rect, tab_rect, dock_rect) = {
         let st = state.lock().unwrap();
         layout_bounds(&window, &st)
     };
@@ -420,6 +457,19 @@ fn main() {
         .expect("No se pudo inicializar la interfaz de Parrot");
 
     let shell_hwnd = unsafe { GetWindow(window.hwnd() as _, GW_CHILD) };
+
+    let proxy_dock = proxy.clone();
+    let dock_wv = WebViewBuilder::new()
+        .with_html(build_dock_html())
+        .with_transparent(true)
+        .with_bounds(dock_rect)
+        .with_visible(false)
+        .with_ipc_handler(move |req| {
+            let _ = proxy_dock.send_event(UserEvent::ShellIpc(req.body().to_string()));
+        })
+        .build_as_child(&window)
+        .expect("No se pudo inicializar dock multimedia");
+    let dock_hwnd = unsafe { GetWindow(window.hwnd() as _, GW_CHILD) };
 
     let mut tab_webviews: HashMap<String, WebView> = HashMap::new();
     {
@@ -471,8 +521,9 @@ fn main() {
             }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
                 let st = state.lock().unwrap();
-                let (sr, tr) = layout_bounds(&window, &st);
+                let (sr, tr, dr) = layout_bounds(&window, &st);
                 let _ = shell_wv.set_bounds(sr);
+                let _ = dock_wv.set_bounds(dr);
                 for wv in tab_webviews.values() {
                     let _ = wv.set_bounds(tr);
                 }
@@ -480,20 +531,38 @@ fn main() {
             Event::UserEvent(ue) => match ue {
                 UserEvent::SyncUi => {
                     let mut st = state.lock().unwrap();
-                    let (sr, tr) = layout_bounds(&window, &st);
+                    let (sr, tr, dr) = layout_bounds(&window, &st);
                     let _ = shell_wv.set_bounds(sr);
-                    let is_internal_tab = st
+                    let _ = dock_wv.set_bounds(dr);
+                    let active_url = st
                         .tabs
                         .iter()
                         .find(|t| t.id == st.active_tab_id)
-                        .map(|t| t.url == "parrot://settings")
-                        .unwrap_or(false);
+                        .map(|t| t.url.clone())
+                        .unwrap_or_default();
+                    let is_internal_tab = active_url == "parrot://settings";
                     let hide_tabs = st.overlay != "none" || is_internal_tab;
                     for (id, wv) in &tab_webviews {
                         let _ = wv.set_bounds(tr);
                         let _ = wv.set_visible(!hide_tabs && id == &st.active_tab_id);
                     }
-                    let full_shell = st.overlay != "none" || st.menu_open || st.has_active_media || is_internal_tab;
+                    let full_shell = st.overlay != "none" || st.menu_open || is_internal_tab;
+                    let show_dock = st.persisted.show_media_dock && is_media_site(&active_url) && !full_shell;
+                    let _ = dock_wv.set_visible(show_dock);
+                    if show_dock {
+                        let is_dark = st.persisted.theme_mode == "dark";
+                        let dock_payload = json!({
+                            "is_dark": is_dark,
+                            "is_yt_watch": is_yt_watch(&active_url),
+                            "bg": st.persisted.background_playback_enabled,
+                        });
+                        let _ = dock_wv.evaluate_script(&format!("if(window.onDockState)window.onDockState({dock_payload});"));
+                        if !dock_hwnd.is_null() {
+                            unsafe {
+                                SetWindowPos(dock_hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                            }
+                        }
+                    }
                     if full_shell && !shell_hwnd.is_null() {
                         unsafe {
                             SetWindowPos(
@@ -640,7 +709,7 @@ fn main() {
                                 st.tabs.push(tab.clone());
                                 st.active_tab_id = id.clone();
                                 st.overlay = "none".into();
-                                let (_, tr) = layout_bounds(&window, &st);
+                                let (_, tr, _) = layout_bounds(&window, &st);
                                 let ua = ua_string(&st.persisted.ua_profile, &url, false).to_string();
                                 (tab, ua, tr)
                             };
@@ -672,7 +741,7 @@ fn main() {
                                     };
                                     st.tabs.push(fresh.clone());
                                     st.active_tab_id = fresh.id.clone();
-                                    let (_, tr) = layout_bounds(&window, &st);
+                                    let (_, tr, _) = layout_bounds(&window, &st);
                                     let ua = ua_string(&st.persisted.ua_profile, &url, false);
                                     if let Some(wv) = create_tab_webview(&window, &fresh, ua, &paths, proxy.clone(), tr) {
                                         tab_webviews.insert(fresh.id, wv);
@@ -749,6 +818,25 @@ fn main() {
                         "set_show_ext_icon" => {
                             let mut st = state.lock().unwrap();
                             st.persisted.show_default_ext_icon = v["enabled"].as_bool().unwrap_or(true);
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "set_show_media_dock" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.show_media_dock = v["enabled"].as_bool().unwrap_or(true);
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "open_yt_download" => {
+                            let _ = shell_wv.evaluate_script("openOverlay('yt_download');");
+                        }
+                        "toggle_pip" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("(async function(){var v=document.querySelector('video');if(!v)return;if(document.pictureInPictureElement){await document.exitPictureInPicture();}else if(document.pictureInPictureEnabled){await v.requestPictureInPicture();}})();");
+                            }
+                        }
+                        "toggle_bg_audio" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.background_playback_enabled = !st.persisted.background_playback_enabled;
                             save_persisted(&paths.state_file, &st.persisted);
                         }
                         "set_text_zoom" => {

@@ -62,6 +62,8 @@ pub struct AppUpdateInfo {
     pub download_url: String,
 }
 
+fn default_true() -> bool { true }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedState {
     pub theme_mode: String,
@@ -72,6 +74,8 @@ pub struct PersistedState {
     pub background_playback_enabled: bool,
     pub developer_mode: bool,
     pub show_default_ext_icon: bool,
+    #[serde(default = "default_true")]
+    pub show_media_dock: bool,
     pub text_zoom: i32,
     pub block_third_party_cookies: bool,
     pub do_not_track: bool,
@@ -98,6 +102,7 @@ impl Default for PersistedState {
             background_playback_enabled: true,
             developer_mode: false,
             show_default_ext_icon: true,
+            show_media_dock: true,
             text_zoom: 115,
             block_third_party_cookies: false,
             do_not_track: true,
