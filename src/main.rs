@@ -64,6 +64,7 @@ struct RuntimeState {
     active_tab_id: String,
     overlay: String,
     menu_open: bool,
+    top_h: f64,
     has_active_media: bool,
     is_media_playing: bool,
     is_default_browser: bool,
@@ -277,9 +278,7 @@ fn create_tab_webview(
 
 fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect) {
     let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-    let has_banner = (!state.is_default_browser && !state.persisted.default_browser_prompt_dismissed)
-        || state.available_update.is_some();
-    let top_h = if has_banner { 126.0 } else { 90.0 };
+    let top_h = state.top_h.max(84.0);
     let full_shell = state.overlay != "none" || state.menu_open || state.has_active_media;
 
     let shell_rect = Rect {
@@ -364,6 +363,7 @@ fn main() {
         active_tab_id: "tab-1".into(),
         overlay: "none".into(),
         menu_open: false,
+        top_h: 86.0,
         has_active_media: false,
         is_media_playing: false,
         is_default_browser: check_windows_default_browser(),
@@ -516,6 +516,16 @@ fn main() {
                     let Ok(v) = serde_json::from_str::<Value>(&raw) else { return; };
                     let cmd = v["cmd"].as_str().unwrap_or("");
                     match cmd {
+                        "ready" => {
+                            // Initial shell sync once DOMContentLoaded fires
+                        }
+                        "top_height" => {
+                            if let Some(h) = v["h"].as_f64() {
+                                if h >= 80.0 {
+                                    state.lock().unwrap().top_h = h;
+                                }
+                            }
+                        }
                         "navigate" => {
                             let input = v["input"].as_str().unwrap_or("");
                             let (tab_id, resolved) = {

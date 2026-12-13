@@ -48,7 +48,7 @@
 
   /* Top Chrome Strip + Toolbar (88px total when no banner) */
   .chrome-top { background: var(--surface); display: flex; flex-direction: column; width: 100%; }
-  .tab-strip { height: 38px; display: flex; align-items: center; gap: 6px; padding: 4px 10px 0 10px; background: var(--surface-muted); overflow-x: auto; }
+  .tab-strip { height: 36px; display: flex; align-items: center; gap: 6px; padding: 4px 10px 0 10px; background: var(--surface-muted); overflow-x: auto; }
   .tab-strip::-webkit-scrollbar { height: 0; }
   .tab-pill {
     display: flex; align-items: center; gap: 7px; min-width: 120px; max-width: 210px; height: 32px;
@@ -87,7 +87,7 @@
   .pill-btn.green { background: var(--green); color: #fff; }
 
   /* Full-window Overlays */
-  .overlay-root { position: fixed; inset: 88px 0 0 0; background: var(--bg); overflow-y: auto; padding: 18px; display: none; animation: fadeSlide .2s ease; }
+  .overlay-root { position: fixed; inset: 86px 0 0 0; background: var(--bg); overflow-y: auto; padding: 18px; display: none; animation: fadeSlide .2s ease; }
   .overlay-root.open { display: block; }
   @keyframes fadeSlide { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 
@@ -429,7 +429,19 @@
 
     if (S.status_message) showToast(S.status_message);
     if (currentOverlay !== 'none') renderOverlay();
+    reportTopHeight();
   };
+
+  function reportTopHeight() {
+    const h = document.getElementById('chromeTop').offsetHeight || 86;
+    document.getElementById('overlayRoot').style.top = h + 'px';
+    ipc('top_height', { h });
+  }
+
+  window.addEventListener('DOMContentLoaded', () => {
+    ipc('ready');
+    reportTopHeight();
+  });
 
   window.onYtFormatsLoaded = function(res) {
     ytFormats = res;
