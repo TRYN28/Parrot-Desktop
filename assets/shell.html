@@ -342,6 +342,29 @@
     .hub-row:hover { transform: translateX(3px); }
     .menu-item:hover { transform: translateX(3px); }
     .tab-card:hover { transform: translateY(-2px); }
+    .tab-pill.opening {
+      animation: motionTabOpen .22s cubic-bezier(.22, 1, .36, 1) forwards;
+    }
+    .tab-pill.closing {
+      animation: motionTabClose .17s cubic-bezier(.4, 0, 1, 1) forwards;
+      pointer-events: none;
+    }
+    .tab-card.closing {
+      animation: motionTabCardClose .17s cubic-bezier(.4, 0, 1, 1) forwards;
+      pointer-events: none;
+    }
+    @keyframes motionTabOpen {
+      from { opacity: 0; max-width: 0; padding: 0; transform: translateY(6px) scale(.92); }
+      to { opacity: 1; max-width: 210px; padding: 0 10px; transform: translateY(0) scale(1); }
+    }
+    @keyframes motionTabClose {
+      from { opacity: 1; max-width: 210px; padding: 0 10px; transform: scale(1); }
+      to { opacity: 0; max-width: 0; padding: 0; transform: scale(.86); }
+    }
+    @keyframes motionTabCardClose {
+      from { opacity: 1; transform: scale(1); }
+      to { opacity: 0; transform: scale(.88); }
+    }
     .overlay-root.open .hub-row,
     .overlay-root.open .card,
     .overlay-root.open .tab-card {
@@ -796,19 +819,49 @@
 
   <!-- 3-Dots Chrome Overflow Menu -->
   <div class="dropdown" id="overflowMenu">
-    <button class="menu-item" onclick="closeMenus();sendIpc('new_tab',{})">Nueva pestaña</button>
-    <button class="menu-item" onclick="closeMenus();sendIpc('new_tab',{incognito:true})">Nueva ventana de incógnito</button>
+    <button class="menu-item" onclick="closeMenus();sendIpc('new_tab',{})">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8v8M8 12h8"/></svg>
+      <span>Nueva pestaña</span>
+    </button>
+    <button class="menu-item" onclick="closeMenus();sendIpc('new_tab',{incognito:true})">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5.5 5.8v5.5c0 4.4 2.8 8.2 6.5 9.7 3.7-1.5 6.5-5.3 6.5-9.7V5.8z"/></svg>
+      <span>Nueva ventana de incógnito</span>
+    </button>
     <div class="menu-sep"></div>
-    <button class="menu-item" onclick="closeMenus();openOverlay('extensions')">Extensiones</button>
-    <button class="menu-item" onclick="closeMenus();openOverlay('library')">Historial y Marcadores</button>
-    <button class="menu-item" onclick="closeMenus();openOverlay('downloads')">Descargas</button>
-    <button class="menu-item" onclick="closeMenus();openOverlay('passwords')">Gestor de contraseñas</button>
+    <button class="menu-item" onclick="closeMenus();openOverlay('extensions')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4a2 2 0 1 1 2 2h2a1 1 0 0 1 1 1v3a2 2 0 1 0 0 4v3a1 1 0 0 1-1 1h-3a2 2 0 1 0-4 0H7a1 1 0 0 1-1-1v-3a2 2 0 1 1 0-4V7a1 1 0 0 1 1-1h3a2 2 0 0 1 4-2z"/></svg>
+      <span>Extensiones</span>
+    </button>
+    <button class="menu-item" onclick="closeMenus();openOverlay('library')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v4.8l3.2 1.8"/></svg>
+      <span>Historial y Marcadores</span>
+    </button>
+    <button class="menu-item" onclick="closeMenus();openOverlay('downloads')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+      <span>Descargas</span>
+    </button>
+    <button class="menu-item" onclick="closeMenus();openOverlay('passwords')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="3.5"/><path d="M12.5 12H20v3m-3-3v2.5"/></svg>
+      <span>Gestor de contraseñas</span>
+    </button>
     <div class="menu-sep"></div>
-    <button class="menu-item" onclick="closeMenus();openOverlay('find')">Buscar en la página</button>
-    <button class="menu-item" onclick="closeMenus();sendIpc('reader_mode')">Modo Lectura</button>
-    <button class="menu-item" onclick="closeMenus();sendIpc('toggle_desktop')">Sitio de escritorio</button>
+    <button class="menu-item" onclick="closeMenus();openOverlay('find')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>
+      <span>Buscar en la página</span>
+    </button>
+    <button class="menu-item" onclick="closeMenus();sendIpc('reader_mode')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22z"/><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5A2.5 2.5 0 0 1 20 22z"/></svg>
+      <span>Modo Lectura</span>
+    </button>
+    <button class="menu-item" onclick="closeMenus();sendIpc('toggle_desktop')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+      <span>Sitio de escritorio</span>
+    </button>
     <div class="menu-sep"></div>
-    <button class="menu-item" onclick="closeMenus();openOverlay('settings')">Configuración</button>
+    <button class="menu-item" onclick="closeMenus();openOverlay('settings')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.4 1z"/></svg>
+      <span>Configuración</span>
+    </button>
   </div>
 
   <!-- AdDock Compact Dropdown Menu (Control | Opciones | Estética | Sitios) -->
@@ -1056,21 +1109,29 @@
       document.getElementById('updateBanner').style.display = S.available_update ? 'flex' : 'none';
       if (S.available_update) document.getElementById('updateBannerText').textContent = 'Nueva versión disponible: v' + S.available_update.version;
 
-      // Tab strip
+      // Tab strip with open/close Motion animations
       const strip = document.getElementById('tabStrip');
+      const prevIds = window.__knownTabIds || new Set();
+      const nextIds = new Set(S.tabs.map(t => t.id));
       strip.innerHTML = '';
       S.tabs.forEach(t => {
         const btn = document.createElement('div');
-        btn.className = 'tab-pill' + (t.id === S.active_tab_id ? ' active' : '');
+        const isNew = prevIds.size > 0 && !prevIds.has(t.id);
+        btn.className = 'tab-pill' + (t.id === S.active_tab_id ? ' active' : '') + (isNew ? ' opening' : '');
         btn.onclick = () => { closeMenus(); openOverlay('none'); sendIpc('select_tab', { id: t.id }); };
         btn.innerHTML = `<img src="data:image/png;base64,__PARROT_LOGO_B64__" /><span class="tab-title">${escapeHtml(t.is_incognito ? 'Incógnito' : (t.title || 'Pestaña'))}</span>`;
         const x = document.createElement('button');
         x.className = 'tab-close';
         x.innerHTML = '×';
-        x.onclick = (e) => { e.stopPropagation(); sendIpc('close_tab', { id: t.id }); };
+        x.onclick = (e) => {
+          e.stopPropagation();
+          btn.classList.add('closing');
+          setTimeout(() => sendIpc('close_tab', { id: t.id }), 165);
+        };
         btn.appendChild(x);
         strip.appendChild(btn);
       });
+      window.__knownTabIds = nextIds;
       const plus = document.createElement('button');
       plus.className = 'strip-btn';
       plus.innerHTML = '+';
