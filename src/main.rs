@@ -16,7 +16,11 @@ use std::sync::{Arc, Mutex};
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::platform::windows::WindowExtWindows;
 use tao::window::{Icon, Window, WindowBuilder};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetWindow, SetWindowPos, GW_CHILD, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+};
 use wry::{Rect, WebView, WebViewBuilder};
 
 #[derive(Debug)]
@@ -392,14 +396,24 @@ fn main() {
     };
 
     let proxy_shell = proxy.clone();
+    let shell_html_bytes = shell_html.into_bytes();
     let shell_wv = WebViewBuilder::new()
-        .with_html(shell_html)
+        .with_custom_protocol("parrot".into(), move |_id, _req| {
+            wry::http::Response::builder()
+                .header("Content-Type", "text/html; charset=utf-8")
+                .body(std::borrow::Cow::Owned(shell_html_bytes.clone()))
+                .unwrap()
+        })
+        .with_url("http://parrot.localhost/shell.html")
+        .with_transparent(true)
         .with_bounds(shell_rect)
         .with_ipc_handler(move |req| {
             let _ = proxy_shell.send_event(UserEvent::ShellIpc(req.body().to_string()));
         })
         .build_as_child(&window)
         .expect("No se pudo inicializar la interfaz de Parrot");
+
+    let shell_hwnd = unsafe { GetWindow(window.hwnd() as _, GW_CHILD) };
 
     let mut tab_webviews: HashMap<String, WebView> = HashMap::new();
     {
@@ -461,10 +475,23 @@ fn main() {
                     let mut st = state.lock().unwrap();
                     let (sr, tr) = layout_bounds(&window, &st);
                     let _ = shell_wv.set_bounds(sr);
-                    let hide_tabs = st.overlay != "none" || st.menu_open;
+                    let hide_tabs = st.overlay != "none";
                     for (id, wv) in &tab_webviews {
                         let _ = wv.set_bounds(tr);
                         let _ = wv.set_visible(!hide_tabs && id == &st.active_tab_id);
+                    }
+                    if (st.menu_open || st.overlay != "none" || st.has_active_media) && !shell_hwnd.is_null() {
+                        unsafe {
+                            SetWindowPos(
+                                shell_hwnd,
+                                std::ptr::null_mut(),
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                            );
+                        }
                     }
                     sync_shell(&shell_wv, &st, &paths);
                     st.status_message = None;
