@@ -299,7 +299,7 @@
     }
 
     .overlay-root.open > * {
-      animation: motionOverlayIn .38s cubic-bezier(.16, 1, .3, 1) forwards;
+      animation: motionOverlayIn .48s cubic-bezier(.16, 1, .3, 1) forwards;
     }
 
     .overlay-root.closing {
@@ -307,7 +307,7 @@
     }
 
     .overlay-root.closing > * {
-      animation: motionOverlayOut .28s cubic-bezier(.4, 0, .2, 1) forwards;
+      animation: motionOverlayOut .34s cubic-bezier(.4, 0, .2, 1) forwards;
     }
 
     .find-bar {
@@ -380,14 +380,14 @@
     .menu-item:hover { transform: translateX(3px); }
     .tab-card:hover { transform: translateY(-2px); }
     .tab-pill.opening {
-      animation: motionTabOpen .36s cubic-bezier(.16, 1, .3, 1) forwards;
+      animation: motionTabOpen .45s cubic-bezier(.16, 1, .3, 1) forwards;
     }
     .tab-pill.closing {
-      animation: motionTabClose .30s cubic-bezier(.4, 0, .2, 1) forwards;
+      animation: motionTabClose .36s cubic-bezier(.4, 0, .2, 1) forwards;
       pointer-events: none;
     }
     .tab-card.closing {
-      animation: motionTabCardClose .30s cubic-bezier(.4, 0, .2, 1) forwards;
+      animation: motionTabCardClose .36s cubic-bezier(.4, 0, .2, 1) forwards;
       pointer-events: none;
     }
     @keyframes motionTabOpen {
@@ -405,7 +405,7 @@
     .overlay-root.open .hub-row,
     .overlay-root.open .card,
     .overlay-root.open .tab-card {
-      animation: motionRowIn .36s cubic-bezier(.16, 1, .3, 1) both;
+      animation: motionRowIn .44s cubic-bezier(.16, 1, .3, 1) both;
     }
     .sw span::before { transition: transform .32s cubic-bezier(.34, 1.56, .64, 1); }
 
@@ -423,7 +423,7 @@
       display: flex;
     }
     .settings-tab.open .cs-body {
-      animation: motionOverlayIn .36s cubic-bezier(.16, 1, .3, 1) forwards;
+      animation: motionOverlayIn .46s cubic-bezier(.16, 1, .3, 1) forwards;
     }
     .cs-header {
       height: 58px;
@@ -515,7 +515,7 @@
     .cs-pane {
       max-width: 680px;
       margin: 0 auto;
-      animation: motionRowIn .34s cubic-bezier(.16, 1, .3, 1) both;
+      animation: motionRowIn .46s cubic-bezier(.16, 1, .3, 1) both;
     }
     .cs-pane-title {
       font-size: 15px;
@@ -1341,27 +1341,42 @@
       document.getElementById('updateBanner').style.display = S.available_update ? 'flex' : 'none';
       if (S.available_update) document.getElementById('updateBannerText').textContent = 'Nueva versión disponible: v' + S.available_update.version;
 
-      // Tab strip with open/close Motion animations
+      // Tab strip with uninterrupted open/close Motion animations (reuse DOM nodes by tab id)
       const strip = document.getElementById('tabStrip');
       const prevIds = window.__knownTabIds || new Set();
       const nextIds = new Set(S.tabs.map(t => t.id));
-      strip.innerHTML = '';
+      const existingMap = {};
+      strip.querySelectorAll('.tab-pill[data-tab-id]').forEach(el => {
+        existingMap[el.getAttribute('data-tab-id')] = el;
+      });
+      const oldPlus = strip.querySelector('.strip-btn');
+      if (oldPlus) oldPlus.remove();
+
+      Object.keys(existingMap).forEach(id => {
+        if (!nextIds.has(id)) existingMap[id].remove();
+      });
+
       S.tabs.forEach(t => {
-        const btn = document.createElement('div');
+        let btn = existingMap[t.id];
         const isNew = prevIds.size > 0 && !prevIds.has(t.id);
-        btn.className = 'tab-pill' + (t.id === S.active_tab_id ? ' active' : '') + (isNew ? ' opening' : '');
-        btn.onclick = () => { closeMenus(); openOverlay('none'); sendIpc('select_tab', { id: t.id }); };
-        btn.innerHTML = `<img src="data:image/png;base64,__PARROT_LOGO_B64__" /><span class="tab-title">${escapeHtml(t.is_incognito ? 'Incógnito' : (t.title || 'Pestaña'))}</span>`;
-        const x = document.createElement('button');
-        x.className = 'tab-close';
-        x.innerHTML = '×';
-        x.onclick = (e) => {
-          e.stopPropagation();
-          btn.classList.add('closing');
-          setTimeout(() => sendIpc('close_tab', { id: t.id }), 290);
-        };
-        btn.appendChild(x);
-        strip.appendChild(btn);
+        if (!btn) {
+          btn = document.createElement('div');
+          btn.setAttribute('data-tab-id', t.id);
+          btn.className = 'tab-pill' + (isNew ? ' opening' : '');
+          btn.innerHTML = `<img src="data:image/png;base64,__PARROT_LOGO_B64__" /><span class="tab-title"></span><button class="tab-close">×</button>`;
+          btn.onclick = () => { closeMenus(); openOverlay('none'); sendIpc('select_tab', { id: t.id }); };
+          btn.querySelector('.tab-close').onclick = (e) => {
+            e.stopPropagation();
+            btn.classList.remove('opening');
+            btn.classList.add('closing');
+            setTimeout(() => sendIpc('close_tab', { id: t.id }), 350);
+          };
+          strip.appendChild(btn);
+        } else {
+          strip.appendChild(btn);
+        }
+        btn.classList.toggle('active', t.id === S.active_tab_id);
+        btn.querySelector('.tab-title').textContent = t.is_incognito ? 'Incógnito' : (t.title || 'Pestaña');
       });
       window.__knownTabIds = nextIds;
       const plus = document.createElement('button');
@@ -1550,11 +1565,14 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.1.7</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.1.8</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }
-      content.innerHTML = html;
+      if (window.__lastCsHtml !== html) {
+        window.__lastCsHtml = html;
+        content.innerHTML = html;
+      }
     }
 
   try {
