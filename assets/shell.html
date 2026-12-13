@@ -277,7 +277,7 @@
       color: #fff;
     }
 
-    /* Full-window Overlays */
+    /* Full-window Overlays & Motion System */
     .overlay-root {
       position: fixed;
       inset: 86px 0 0 0;
@@ -285,12 +285,69 @@
       overflow-y: auto;
       padding: 18px;
       display: none;
-      animation: fadeSlide .2s ease;
     }
 
     .overlay-root.open {
       display: block;
+      animation: motionOverlayIn .26s cubic-bezier(.22, 1, .36, 1) forwards;
     }
+
+    .overlay-root.closing {
+      display: block;
+      animation: motionOverlayOut .18s cubic-bezier(.4, 0, 1, 1) forwards;
+    }
+
+    @keyframes motionOverlayIn {
+      from { opacity: 0; transform: translateY(14px) scale(.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    @keyframes motionOverlayOut {
+      from { opacity: 1; transform: translateY(0) scale(1); }
+      to { opacity: 0; transform: translateY(10px) scale(.985); }
+    }
+
+    @keyframes motionMenuIn {
+      from { opacity: 0; transform: translateY(-10px) scale(.93); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    @keyframes motionMenuOut {
+      from { opacity: 1; transform: translateY(0) scale(1); }
+      to { opacity: 0; transform: translateY(-8px) scale(.94); }
+    }
+
+    @keyframes motionRowIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .dropdown.open {
+      display: flex;
+      transform-origin: top right;
+      animation: motionMenuIn .22s cubic-bezier(.22, 1, .36, 1) forwards;
+    }
+
+    .dropdown.closing {
+      display: flex;
+      transform-origin: top right;
+      animation: motionMenuOut .15s cubic-bezier(.4, 0, 1, 1) forwards;
+      pointer-events: none;
+    }
+
+    .hub-row, .card, .tab-card, .menu-item {
+      transition: transform .18s cubic-bezier(.22, 1, .36, 1), background .18s ease, box-shadow .18s ease;
+    }
+
+    .hub-row:hover { transform: translateX(3px); }
+    .menu-item:hover { transform: translateX(3px); }
+    .tab-card:hover { transform: translateY(-2px); }
+    .overlay-root.open .hub-row,
+    .overlay-root.open .card,
+    .overlay-root.open .tab-card {
+      animation: motionRowIn .26s cubic-bezier(.22, 1, .36, 1) both;
+    }
+    .sw span::before { transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
 
     @keyframes fadeSlide {
       from {
@@ -897,10 +954,26 @@
     }
 
     function closeMenus() {
-      document.getElementById('overflowMenu').classList.remove('open');
-      document.getElementById('adDockMenu').classList.remove('open');
+      const ov = document.getElementById('overflowMenu');
+      const ad = document.getElementById('adDockMenu');
+      const anyOpen = ov.classList.contains('open') || ad.classList.contains('open');
       document.getElementById('menuBackdrop').style.display = 'none';
-      sendIpc('set_menu_open', { open: false });
+      if (!anyOpen) {
+        sendIpc('set_menu_open', { open: false });
+        return;
+      }
+      [ov, ad].forEach(el => {
+        if (el.classList.contains('open')) {
+          el.classList.remove('open');
+          el.classList.add('closing');
+          setTimeout(() => {
+            el.classList.remove('closing');
+            if (!ov.classList.contains('open') && !ad.classList.contains('open')) {
+              sendIpc('set_menu_open', { open: false });
+            }
+          }, 150);
+        }
+      });
     }
 
     function toggleMenu(id) {
@@ -908,6 +981,7 @@
       const willOpen = !el.classList.contains('open');
       closeMenus();
       if (willOpen) {
+        el.classList.remove('closing');
         el.classList.add('open');
         document.getElementById('menuBackdrop').style.display = 'block';
         sendIpc('set_menu_open', { open: true });
@@ -947,8 +1021,16 @@
       currentOverlay = name;
       const root = document.getElementById('overlayRoot');
       if (name === 'none') {
-        root.classList.remove('open');
-        sendIpc('set_overlay', { overlay: 'none' });
+        if (root.classList.contains('open')) {
+          root.classList.remove('open');
+          root.classList.add('closing');
+          setTimeout(() => {
+            root.classList.remove('closing');
+            sendIpc('set_overlay', { overlay: 'none' });
+          }, 175);
+        } else {
+          sendIpc('set_overlay', { overlay: 'none' });
+        }
         return;
       }
       if (name === 'settings') settingsSection = 'hub';
@@ -956,6 +1038,7 @@
         ytFormats = null;
         sendIpc('fetch_yt_formats', { url: S.active_url });
       }
+      root.classList.remove('closing');
       root.classList.add('open');
       sendIpc('set_overlay', { overlay: name });
       renderOverlay();
@@ -1098,20 +1181,29 @@
       }
 
       if (currentOverlay === 'settings') {
+        const ico = {
+          accounts: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M5 19.5c0-3.4 3.1-5.5 7-5.5s7 2.1 7 5.5"/></svg>`,
+          rewards: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 14.5 8.7l5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/></svg>`,
+          search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>`,
+          appearance: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>`,
+          privacy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5.5 5.8v5.5c0 4.4 2.8 8.2 6.5 9.7 3.7-1.5 6.5-5.3 6.5-9.7V5.8z"/><rect x="9.3" y="10.8" width="5.4" height="4.4" rx="1.1"/><path d="M10.4 10.8V9.4a1.6 1.6 0 0 1 3.2 0v1.4"/></svg>`,
+          media: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 14v-2a7.5 7.5 0 0 1 15 0v2"/><rect x="3.5" y="13" width="3.8" height="6.5" rx="1.4"/><rect x="16.7" y="13" width="3.8" height="6.5" rx="1.4"/></svg>`,
+          updates: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v5.5m0 0-2.5-2.5m2.5 2.5 2.5-2.5M9 16.5h6"/></svg>`
+        };
         if (settingsSection === 'hub') {
           r.innerHTML = `
           <div class="sub-header"><button class="icon-btn sq" onclick="openOverlay('none')">←</button><h2>Configuración</h2></div>
           <div class="section-lbl">Tú y cuentas</div>
-          <button class="hub-row" onclick="settingsSection='accounts';renderOverlay()"><div class="hub-icon">U</div><div><div class="hub-title">Cuentas y contraseñas</div><div class="hub-sub">Google, Microsoft y bóveda local (${S.credentials.length})</div></div></button>
-          <button class="hub-row" onclick="settingsSection='rewards';renderOverlay()"><div class="hub-icon">R</div><div><div class="hub-title">Microsoft Rewards</div><div class="hub-sub">Búsquedas automáticas y misiones diarias</div></div></button>
+          <button class="hub-row" onclick="settingsSection='accounts';renderOverlay()"><div class="hub-icon">${ico.accounts}</div><div><div class="hub-title">Cuentas y contraseñas</div><div class="hub-sub">Google, Microsoft y bóveda local (${S.credentials.length})</div></div></button>
+          <button class="hub-row" onclick="settingsSection='rewards';renderOverlay()"><div class="hub-icon">${ico.rewards}</div><div><div class="hub-title">Microsoft Rewards</div><div class="hub-sub">Búsquedas automáticas y misiones diarias</div></div></button>
           <div class="section-lbl">Configuración básica</div>
-          <button class="hub-row" onclick="settingsSection='search';renderOverlay()"><div class="hub-icon">B</div><div><div class="hub-title">Buscador y compatibilidad</div><div class="hub-sub">${escapeHtml(S.search_engine)} · Zoom ${S.text_zoom}%</div></div></button>
+          <button class="hub-row" onclick="settingsSection='search';renderOverlay()"><div class="hub-icon">${ico.search}</div><div><div class="hub-title">Buscador y compatibilidad</div><div class="hub-sub">${escapeHtml(S.search_engine)} · Zoom ${S.text_zoom}%</div></div></button>
           <button class="hub-row" onclick="sendIpc('set_default_browser')"><div class="hub-icon"><img src="data:image/png;base64,__PARROT_LOGO_B64__" style="width:20px;height:20px;"/></div><div><div class="hub-title">Navegador predeterminado</div><div class="hub-sub">${S.is_default_browser ? 'Parrot ya es tu navegador predeterminado' : 'Establecer Parrot como predeterminado en Windows'}</div></div></button>
-          <button class="hub-row" onclick="settingsSection='appearance';renderOverlay()"><div class="hub-icon">T</div><div><div class="hub-title">Apariencia y tema</div><div class="hub-sub">Tema: ${escapeHtml(S.theme_mode)} · Icono de AdDock</div></div></button>
+          <button class="hub-row" onclick="settingsSection='appearance';renderOverlay()"><div class="hub-icon">${ico.appearance}</div><div><div class="hub-title">Apariencia y tema</div><div class="hub-sub">Tema: ${escapeHtml(S.theme_mode)} · Icono de AdDock</div></div></button>
           <div class="section-lbl">Avanzada</div>
-          <button class="hub-row" onclick="settingsSection='privacy';renderOverlay()"><div class="hub-icon">S</div><div><div class="hub-title">Privacidad y seguridad</div><div class="hub-sub">Cookies, Do Not Track, respaldo y limpiar datos</div></div></button>
-          <button class="hub-row" onclick="settingsSection='media';renderOverlay()"><div class="hub-icon">M</div><div><div class="hub-title">Multimedia y rendimiento</div><div class="hub-sub">Segundo plano, Mini Ventana PiP y AdBlock</div></div></button>
-          <button class="hub-row" onclick="settingsSection='updates';renderOverlay()"><div class="hub-icon">i</div><div><div class="hub-title">Información y actualizaciones</div><div class="hub-sub">Parrot Desktop v1.0.0 (Rust)</div></div></button>`;
+          <button class="hub-row" onclick="settingsSection='privacy';renderOverlay()"><div class="hub-icon">${ico.privacy}</div><div><div class="hub-title">Privacidad y seguridad</div><div class="hub-sub">Cookies, Do Not Track, respaldo y limpiar datos</div></div></button>
+          <button class="hub-row" onclick="settingsSection='media';renderOverlay()"><div class="hub-icon">${ico.media}</div><div><div class="hub-title">Multimedia y rendimiento</div><div class="hub-sub">Segundo plano, Mini Ventana PiP y AdBlock</div></div></button>
+          <button class="hub-row" onclick="settingsSection='updates';renderOverlay()"><div class="hub-icon">${ico.updates}</div><div><div class="hub-title">Información y actualizaciones</div><div class="hub-sub">Parrot Desktop v1.0.8 (Rust)</div></div></button>`;
         } else if (settingsSection === 'appearance') {
           r.innerHTML = `
           <div class="sub-header"><button class="icon-btn sq" onclick="settingsSection='hub';renderOverlay()">←</button><h2>Apariencia y tema</h2></div>
