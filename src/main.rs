@@ -17,7 +17,7 @@ use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::WindowExtWindows;
-use tao::window::{Icon, Window, WindowBuilder};
+use tao::window::{Fullscreen, Icon, Window, WindowBuilder};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindow, SetWindowPos, GW_CHILD, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
 };
@@ -26,7 +26,7 @@ use wry::{Rect, WebView, WebViewBuilder};
 #[derive(Debug)]
 enum UserEvent {
     ShellIpc(String),
-    TabNav { tab_id: String, url: String, title: String },
+    TabNav { tab_id: String, url: String, title: String, favicon: String },
     TabMedia { tab_id: String, has_media: bool, is_playing: bool },
     AccountDetected { provider: String, email: String, name: String },
     CaptureLogin { site: String, username: String, password: String },
@@ -218,7 +218,9 @@ fn create_tab_webview(
               Object.defineProperty(navigator, 'maxTouchPoints', {{ get: () => 0, configurable: true }});
             }}
             window.addEventListener('DOMContentLoaded', function(){{
-              if (window.ipc) window.ipc.postMessage(JSON.stringify({{ type: 'nav', url: location.href, title: document.title || location.href }}));
+              var ic = document.querySelector('link[rel~="icon"], link[rel="shortcut icon"]');
+              var fav = (ic && ic.href) ? ic.href : (location.origin && location.origin.startsWith('http') ? location.origin + '/favicon.ico' : '');
+              if (window.ipc) window.ipc.postMessage(JSON.stringify({{ type: 'nav', url: location.href, title: document.title || location.href, favicon: fav }}));
             }});
 
             // Chrome-like Autofill & Password Capture
@@ -365,6 +367,7 @@ fn create_tab_webview(
                 tab_id: tab_id_nav.clone(),
                 url,
                 title: String::new(),
+                favicon: String::new(),
             });
             true
         })
@@ -375,10 +378,12 @@ fn create_tab_webview(
                 if kind == "nav" || kind == "tick" {
                     let u = v["url"].as_str().unwrap_or("").to_string();
                     let t = v["title"].as_str().unwrap_or("").to_string();
+                    let fav = v["favicon"].as_str().unwrap_or("").to_string();
                     let _ = proxy_ipc.send_event(UserEvent::TabNav {
                         tab_id: tab_id_ipc.clone(),
                         url: u,
                         title: t,
+                        favicon: fav,
                     });
                     if kind == "tick" {
                         let _ = proxy_ipc.send_event(UserEvent::TabMedia {
@@ -501,6 +506,7 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "developer_mode": state.persisted.developer_mode,
         "show_default_ext_icon": state.persisted.show_default_ext_icon,
         "show_media_dock": state.persisted.show_media_dock,
+        "show_bookmarks_bar": state.persisted.show_bookmarks_bar,
         "text_zoom": state.persisted.text_zoom,
         "is_default_browser": state.is_default_browser,
         "default_browser_prompt_dismissed": state.persisted.default_browser_prompt_dismissed,
@@ -534,11 +540,32 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let mut cli_url: Option<String> = None;
+    let mut cli_pos: Option<(i32, i32)> = None;
+    let mut idx = 1;
+    while idx < args.len() {
+        if args[idx] == "--url" && idx + 1 < args.len() {
+            cli_url = Some(args[idx + 1].clone());
+            idx += 2;
+        } else if args[idx] == "--pos" && idx + 1 < args.len() {
+            let parts: Vec<&str> = args[idx + 1].split(',').collect();
+            if parts.len() == 2 {
+                if let (Ok(x), Ok(y)) = (parts[0].parse::<i32>(), parts[1].parse::<i32>()) {
+                    cli_pos = Some((x, y));
+                }
+            }
+            idx += 2;
+        } else {
+            idx += 1;
+        }
+    }
+
     let paths = AppPaths::new();
     extensions::install_bundled_addocks(&paths.extensions_dir);
 
     let persisted = load_persisted(&paths.state_file);
-    let first_url = search_home(&persisted.search_engine).to_string();
+    let first_url = cli_url.unwrap_or_else(|| search_home(&persisted.search_engine).to_string());
     let first_tab = BrowserTab {
         id: "tab-1".into(),
         title: "Inicio".into(),
@@ -546,6 +573,10 @@ fn main() {
         is_incognito: false,
         is_desktop: false,
         is_loading: false,
+        is_pinned: false,
+        is_muted: false,
+        is_playing_audio: false,
+        favicon: String::new(),
     };
 
     let state = Arc::new(Mutex::new(RuntimeState {
@@ -573,6 +604,9 @@ fn main() {
         .with_decorations(false)
         .with_resizable(true)
         .with_inner_size(LogicalSize::new(1280.0, 820.0));
+    if let Some((px, py)) = cli_pos {
+        wb = wb.with_position(PhysicalPosition::new(px, py));
+    }
     if let Some(icon) = load_window_icon() {
         wb = wb.with_window_icon(Some(icon));
     }
@@ -740,7 +774,7 @@ fn main() {
                     state.lock().unwrap().available_update = Some(info);
                     let _ = proxy.send_event(UserEvent::SyncUi);
                 }
-                UserEvent::TabNav { tab_id, url, title } => {
+                UserEvent::TabNav { tab_id, url, title, favicon } => {
                     let creds_json = {
                         let mut st = state.lock().unwrap();
                         if let Some(tab) = st.tabs.iter_mut().find(|t| t.id == tab_id) {
@@ -749,6 +783,9 @@ fn main() {
                             }
                             if !title.is_empty() {
                                 tab.title = title.clone();
+                            }
+                            if !favicon.is_empty() {
+                                tab.favicon = favicon;
                             }
                             let is_incog = tab.is_incognito;
                             if !is_incog && !url.is_empty() && !title.is_empty() {
@@ -845,6 +882,9 @@ fn main() {
                 }
                 UserEvent::TabMedia { tab_id, has_media, is_playing } => {
                     let mut st = state.lock().unwrap();
+                    if let Some(t) = st.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        t.is_playing_audio = has_media && is_playing;
+                    }
                     if st.active_tab_id == tab_id {
                         st.has_active_media = has_media;
                         st.is_media_playing = is_playing;
@@ -899,6 +939,10 @@ fn main() {
                                     is_incognito: false,
                                     is_desktop: false,
                                     is_loading: false,
+                                    is_pinned: false,
+                                    is_muted: false,
+                                    is_playing_audio: false,
+                                    favicon: String::new(),
                                 });
                                 st.active_tab_id = id;
                                 st.overlay = "none".into();
@@ -948,6 +992,10 @@ fn main() {
                                     is_incognito: incog,
                                     is_desktop: false,
                                     is_loading: false,
+                                    is_pinned: false,
+                                    is_muted: false,
+                                    is_playing_audio: false,
+                                    favicon: String::new(),
                                 };
                                 st.tabs.push(tab.clone());
                                 st.active_tab_id = id.clone();
@@ -998,6 +1046,10 @@ fn main() {
                                             is_incognito: false,
                                             is_desktop: false,
                                             is_loading: false,
+                                            is_pinned: false,
+                                            is_muted: false,
+                                            is_playing_audio: false,
+                                            favicon: String::new(),
                                         };
                                         st.tabs.push(fresh.clone());
                                         st.active_tab_id = fresh.id.clone();
@@ -1313,6 +1365,179 @@ fn main() {
                         }
                         "win_drag" => {
                             let _ = window.drag_window();
+                        }
+                        "reorder_tab" => {
+                            if let (Some(id), Some(to_idx)) = (v["id"].as_str(), v["to_index"].as_u64()) {
+                                let mut st = state.lock().unwrap();
+                                if let Some(from_idx) = st.tabs.iter().position(|t| t.id == id) {
+                                    let item = st.tabs.remove(from_idx);
+                                    let target = (to_idx as usize).min(st.tabs.len());
+                                    st.tabs.insert(target, item);
+                                }
+                            }
+                        }
+                        "detach_tab" => {
+                            if let Some(id) = v["id"].as_str() {
+                                let sx = v["screen_x"].as_i64().unwrap_or(120) as i32;
+                                let sy = v["screen_y"].as_i64().unwrap_or(120) as i32;
+                                let (detached_url, next_active, total_before) = {
+                                    let st = state.lock().unwrap();
+                                    let u = st.tabs.iter().find(|t| t.id == id).map(|t| t.url.clone()).unwrap_or_default();
+                                    (u, st.active_tab_id.clone(), st.tabs.len())
+                                };
+                                if total_before > 1 && !detached_url.is_empty() && detached_url != "parrot://settings" {
+                                    if let Ok(exe) = std::env::current_exe() {
+                                        let _ = Command::new(exe)
+                                            .arg("--url")
+                                            .arg(&detached_url)
+                                            .arg("--pos")
+                                            .arg(format!("{},{}", (sx - 180).max(20), (sy - 20).max(20)))
+                                            .spawn();
+                                    }
+                                    let next_id = {
+                                        let mut st = state.lock().unwrap();
+                                        st.tabs.retain(|t| t.id != id);
+                                        if next_active == id {
+                                            st.active_tab_id = st.tabs.last().map(|t| t.id.clone()).unwrap_or_default();
+                                        }
+                                        st.active_tab_id.clone()
+                                    };
+                                    if let Some(next_wv) = tab_webviews.get(&next_id) {
+                                        let _ = next_wv.set_visible(true);
+                                    }
+                                    tab_webviews.remove(id);
+                                }
+                            }
+                        }
+                        "duplicate_tab" => {
+                            if let Some(id) = v["id"].as_str() {
+                                let new_id = format!(
+                                    "tab-{}",
+                                    std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.as_millis())
+                                        .unwrap_or(0)
+                                );
+                                let dup_opt = {
+                                    let mut st = state.lock().unwrap();
+                                    if let Some(pos) = st.tabs.iter().position(|t| t.id == id) {
+                                        let mut dup = st.tabs[pos].clone();
+                                        dup.id = new_id.clone();
+                                        dup.is_pinned = false;
+                                        st.tabs.insert(pos + 1, dup.clone());
+                                        st.active_tab_id = new_id.clone();
+                                        let (_, tr, _) = layout_bounds(&window, &st);
+                                        let ua = ua_string(&st.persisted.ua_profile, &dup.url, false).to_string();
+                                        let zoom = st.persisted.text_zoom;
+                                        Some((dup, ua, tr, zoom))
+                                    } else {
+                                        None
+                                    }
+                                };
+                                if let Some((dup, ua, tr, zoom)) = dup_opt {
+                                    if dup.url != "parrot://settings" {
+                                        if let Some(wv) = create_tab_webview(&window, &dup, &ua, &paths, proxy.clone(), tr) {
+                                            let _ = wv.zoom(zoom as f64 / 100.0);
+                                            tab_webviews.insert(new_id, wv);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        "pin_tab" => {
+                            if let Some(id) = v["id"].as_str() {
+                                let mut st = state.lock().unwrap();
+                                if let Some(pos) = st.tabs.iter().position(|t| t.id == id) {
+                                    let next_pin = !st.tabs[pos].is_pinned;
+                                    st.tabs[pos].is_pinned = next_pin;
+                                    let item = st.tabs.remove(pos);
+                                    let insert_at = if next_pin {
+                                        st.tabs.iter().take_while(|t| t.is_pinned).count()
+                                    } else {
+                                        st.tabs.iter().take_while(|t| t.is_pinned).count()
+                                    };
+                                    st.tabs.insert(insert_at, item);
+                                }
+                            }
+                        }
+                        "mute_tab" => {
+                            if let Some(id) = v["id"].as_str() {
+                                let next_mute = {
+                                    let mut st = state.lock().unwrap();
+                                    if let Some(t) = st.tabs.iter_mut().find(|t| t.id == id) {
+                                        t.is_muted = !t.is_muted;
+                                        t.is_muted
+                                    } else {
+                                        false
+                                    }
+                                };
+                                if let Some(wv) = tab_webviews.get(id) {
+                                    let _ = wv.evaluate_script(&format!(
+                                        "document.querySelectorAll('video,audio').forEach(function(m){{m.muted={};}});",
+                                        if next_mute { "true" } else { "false" }
+                                    ));
+                                }
+                            }
+                        }
+                        "close_other_tabs" => {
+                            if let Some(id) = v["id"].as_str() {
+                                let removed: Vec<String> = {
+                                    let mut st = state.lock().unwrap();
+                                    let rem: Vec<String> = st.tabs.iter().filter(|t| t.id != id && !t.is_pinned).map(|t| t.id.clone()).collect();
+                                    st.tabs.retain(|t| t.id == id || t.is_pinned);
+                                    st.active_tab_id = id.to_string();
+                                    rem
+                                };
+                                if let Some(wv) = tab_webviews.get(id) {
+                                    let _ = wv.set_visible(true);
+                                }
+                                for rid in removed {
+                                    tab_webviews.remove(&rid);
+                                }
+                            }
+                        }
+                        "close_tabs_right" => {
+                            if let Some(id) = v["id"].as_str() {
+                                let removed: Vec<String> = {
+                                    let mut st = state.lock().unwrap();
+                                    if let Some(pos) = st.tabs.iter().position(|t| t.id == id) {
+                                        let rem: Vec<String> = st.tabs.iter().skip(pos + 1).filter(|t| !t.is_pinned).map(|t| t.id.clone()).collect();
+                                        let mut idx = 0usize;
+                                        st.tabs.retain(|t| {
+                                            let keep = idx <= pos || t.is_pinned;
+                                            idx += 1;
+                                            keep
+                                        });
+                                        if !st.tabs.iter().any(|t| t.id == st.active_tab_id) {
+                                            st.active_tab_id = id.to_string();
+                                        }
+                                        rem
+                                    } else {
+                                        vec![]
+                                    }
+                                };
+                                for rid in removed {
+                                    tab_webviews.remove(&rid);
+                                }
+                            }
+                        }
+                        "set_show_bookmarks_bar" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.show_bookmarks_bar = v["enabled"].as_bool().unwrap_or(false);
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "toggle_fullscreen" => {
+                            if window.fullscreen().is_some() {
+                                window.set_fullscreen(None);
+                            } else {
+                                window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                            }
+                        }
+                        "print_page" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("window.print();");
+                            }
                         }
                         "clear_data" => {
                             let mut st = state.lock().unwrap();

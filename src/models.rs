@@ -8,6 +8,14 @@ pub struct BrowserTab {
     pub is_incognito: bool,
     pub is_desktop: bool,
     pub is_loading: bool,
+    #[serde(default)]
+    pub is_pinned: bool,
+    #[serde(default)]
+    pub is_muted: bool,
+    #[serde(default)]
+    pub is_playing_audio: bool,
+    #[serde(default)]
+    pub favicon: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,6 +71,7 @@ pub struct AppUpdateInfo {
 }
 
 fn default_true() -> bool { true }
+fn default_false() -> bool { false }
 fn default_profile_id() -> String { "default".to_string() }
 fn default_profiles() -> Vec<UserProfile> {
     vec![UserProfile {
@@ -106,6 +115,8 @@ pub struct PersistedState {
     pub show_default_ext_icon: bool,
     #[serde(default = "default_true")]
     pub show_media_dock: bool,
+    #[serde(default = "default_false")]
+    pub show_bookmarks_bar: bool,
     pub text_zoom: i32,
     pub block_third_party_cookies: bool,
     pub do_not_track: bool,
@@ -143,6 +154,7 @@ impl Default for PersistedState {
             developer_mode: false,
             show_default_ext_icon: true,
             show_media_dock: true,
+            show_bookmarks_bar: false,
             text_zoom: 115,
             block_third_party_cookies: false,
             do_not_track: true,
