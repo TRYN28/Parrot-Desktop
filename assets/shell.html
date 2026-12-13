@@ -372,6 +372,160 @@
     }
     .sw span::before { transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
 
+    /* Chrome-Style Tabbed Settings View */
+    .settings-tab {
+      position: fixed;
+      inset: 86px 0 0 0;
+      background: var(--bg);
+      display: none;
+      flex-direction: column;
+      z-index: 30;
+    }
+    .settings-tab.open {
+      display: flex;
+      animation: motionOverlayIn .24s cubic-bezier(.22, 1, .36, 1) forwards;
+    }
+    .cs-header {
+      height: 58px;
+      display: flex;
+      align-items: center;
+      padding: 0 24px;
+      gap: 20px;
+      background: var(--bg);
+      flex-shrink: 0;
+    }
+    .cs-brand {
+      width: 236px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 19px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .cs-brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+    }
+    .cs-search {
+      flex: 1;
+      max-width: 680px;
+      margin: 0 auto;
+      height: 38px;
+      border-radius: 19px;
+      background: var(--surface-muted);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 16px;
+    }
+    .cs-search input {
+      flex: 1;
+      font-size: 13.5px;
+      color: var(--text);
+      user-select: text;
+    }
+    .cs-body {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+    }
+    .cs-sidebar {
+      width: 260px;
+      padding: 8px 12px 20px 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .cs-nav-item {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 18px 10px 24px;
+      border-radius: 0 22px 22px 0;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text-muted);
+      text-align: left;
+      width: 100%;
+      transition: background .18s ease, color .18s ease, transform .18s cubic-bezier(.22, 1, .36, 1);
+    }
+    .cs-nav-item:hover {
+      background: var(--surface-muted);
+      color: var(--text);
+    }
+    .cs-nav-item.active {
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .cs-sep {
+      height: 1px;
+      background: var(--surface-muted);
+      margin: 8px 16px 8px 24px;
+    }
+    .cs-content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 36px 40px 24px;
+    }
+    .cs-pane {
+      max-width: 680px;
+      margin: 0 auto;
+      animation: motionRowIn .22s cubic-bezier(.22, 1, .36, 1) both;
+    }
+    .cs-pane-title {
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 14px;
+      color: var(--text);
+    }
+    .cs-card {
+      background: var(--surface);
+      border-radius: 14px;
+      overflow: hidden;
+      margin-bottom: 16px;
+    }
+    .cs-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 18px;
+      width: 100%;
+      text-align: left;
+      transition: background .16s ease;
+    }
+    .cs-row + .cs-row {
+      box-shadow: inset 0 1px 0 var(--surface-muted);
+    }
+    .cs-row.clickable:hover {
+      background: var(--surface-muted);
+    }
+    .cs-row-ico {
+      width: 22px;
+      height: 22px;
+      display: grid;
+      place-items: center;
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+    .cs-row-main {
+      flex: 1;
+    }
+    .cs-row-title {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text);
+    }
+    .cs-row-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
     @keyframes fadeSlide {
       from {
         opacity: 0;
@@ -858,7 +1012,7 @@
       <span>Sitio de escritorio</span>
     </button>
     <div class="menu-sep"></div>
-    <button class="menu-item" onclick="closeMenus();openOverlay('settings')">
+    <button class="menu-item" onclick="closeMenus();sendIpc('open_settings_tab')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.4 1z"/></svg>
       <span>Configuración</span>
     </button>
@@ -937,6 +1091,25 @@
 
   <!-- Full-window Overlay -->
   <div class="overlay-root" id="overlayRoot"></div>
+
+  <!-- Chrome-Style Tabbed Settings View (opens as a real tab: parrot://settings) -->
+  <div class="settings-tab" id="settingsTabView">
+    <div class="cs-header">
+      <div class="cs-brand">
+        <img src="data:image/png;base64,__PARROT_LOGO_B64__" alt="Parrot" />
+        <span>Configuración</span>
+      </div>
+      <div class="cs-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" style="width:16px;height:16px;color:var(--text-muted);"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>
+        <input id="csSearchInput" type="text" placeholder="Buscar ajustes" oninput="renderChromeSettings()" />
+      </div>
+      <div style="width:236px;"></div>
+    </div>
+    <div class="cs-body">
+      <aside class="cs-sidebar" id="csSidebar"></aside>
+      <main class="cs-content" id="csContent"></main>
+    </div>
+  </div>
 
   <!-- Floating Green Download + Media Controls -->
   <div class="floating-dock" id="floatingDock" style="display:none;">
@@ -1148,16 +1321,138 @@
 
       if (S.status_message) showToast(S.status_message);
       if (currentOverlay !== 'none') renderOverlay();
+      const isSettingsTab = currentOverlay === 'none' && S.active_url === 'parrot://settings';
+      document.getElementById('settingsTabView').classList.toggle('open', isSettingsTab);
+      if (isSettingsTab) renderChromeSettings();
       reportTopHeight();
     };
 
     function reportTopHeight() {
       const h = document.getElementById('chromeTop').offsetHeight || 86;
       document.getElementById('overlayRoot').style.top = h + 'px';
+      document.getElementById('settingsTabView').style.top = h + 'px';
       if (window.__lastReportedTopH !== h) {
         window.__lastReportedTopH = h;
         sendIpc('top_height', { h });
       }
+    }
+
+    let csActiveSection = 'privacy';
+    function renderChromeSettings() {
+      if (!S) return;
+      const ico = {
+        profiles: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M5 19.5c0-3.4 3.1-5.5 7-5.5s7 2.1 7 5.5"/></svg>`,
+        passwords: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="3.5"/><path d="M12.5 12H20v3m-3-3v2.5"/></svg>`,
+        rewards: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 14.5 8.7l5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/></svg>`,
+        privacy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5.5 5.8v5.5c0 4.4 2.8 8.2 6.5 9.7 3.7-1.5 6.5-5.3 6.5-9.7V5.8z"/></svg>`,
+        perf: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 13 15.5 9.5"/></svg>`,
+        appearance: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>`,
+        search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>`,
+        defaultBr: `<img src="data:image/png;base64,__PARROT_LOGO_B64__" style="width:18px;height:18px;border-radius:4px;" />`,
+        downloads: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>`,
+        extensions: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4a2 2 0 1 1 2 2h2a1 1 0 0 1 1 1v3a2 2 0 1 0 0 4v3a1 1 0 0 1-1 1h-3a2 2 0 1 0-4 0H7a1 1 0 0 1-1-1v-3a2 2 0 1 1 0-4V7a1 1 0 0 1 1-1h3a2 2 0 0 1 4-2z"/></svg>`,
+        about: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>`,
+        chevron: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="width:16px;height:16px;color:var(--text-muted);"><path d="m9 6 6 6-6 6"/></svg>`,
+        trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/></svg>`
+      };
+
+      const navItems = [
+        { id: 'profiles', label: 'Mis perfiles', icon: ico.profiles },
+        { id: 'passwords', label: 'Autocompletar y contraseñas', icon: ico.passwords },
+        { id: 'rewards', label: 'Microsoft Rewards', icon: ico.rewards },
+        { id: 'privacy', label: 'Privacidad y seguridad', icon: ico.privacy },
+        { id: 'perf', label: 'Rendimiento y multimedia', icon: ico.perf },
+        { id: 'appearance', label: 'Aspecto', icon: ico.appearance },
+        { id: 'search', label: 'Buscador', icon: ico.search },
+        { id: 'defaultBr', label: 'Navegador predeterminado', icon: ico.defaultBr },
+        { sep: true },
+        { id: 'downloads', label: 'Descargas', icon: ico.downloads },
+        { id: 'extensions', label: 'Extensiones', icon: ico.extensions, ext: true },
+        { id: 'about', label: 'Información de Parrot', icon: ico.about }
+      ];
+
+      const sidebar = document.getElementById('csSidebar');
+      sidebar.innerHTML = navItems.map(item => {
+        if (item.sep) return `<div class="cs-sep"></div>`;
+        if (item.ext) {
+          return `<button class="cs-nav-item" onclick="openOverlay('extensions')">${item.icon}<span>${item.label}</span></button>`;
+        }
+        return `<button class="cs-nav-item ${csActiveSection === item.id ? 'active' : ''}" onclick="csActiveSection='${item.id}';renderChromeSettings()">${item.icon}<span>${item.label}</span></button>`;
+      }).join('');
+
+      const q = (document.getElementById('csSearchInput').value || '').trim().toLowerCase();
+      const content = document.getElementById('csContent');
+      const sec = q ? 'all' : csActiveSection;
+
+      let html = '';
+      if (sec === 'privacy' || sec === 'all') {
+        html += `<div class="cs-pane"><div class="cs-pane-title">Privacidad y seguridad</div><div class="cs-card">
+          <button class="cs-row clickable" onclick="sendIpc('clear_data')"><div class="cs-row-ico">${ico.trash}</div><div class="cs-row-main"><div class="cs-row-title">Eliminar datos</div><div class="cs-row-sub">Elimina el historial, las cookies, la caché y más</div></div>${ico.chevron}</button>
+          <button class="cs-row clickable" onclick="sendIpc('export_backup')"><div class="cs-row-ico">${ico.privacy}</div><div class="cs-row-main"><div class="cs-row-title">Respaldo de configuración JSON</div><div class="cs-row-sub">Exporta tus marcadores, contraseñas y preferencias</div></div>${ico.chevron}</button>
+          <div class="cs-row"><div class="cs-row-ico">${ico.privacy}</div><div class="cs-row-main"><div class="cs-row-title">Bloqueador AdDock integrado</div><div class="cs-row-sub">Bloquea anuncios, pop-ups y rastreadores</div></div><label class="sw"><input type="checkbox" ${S.adblock_enabled ? 'checked' : ''} onchange="sendIpc('set_adblock',{enabled:this.checked})" /><span></span></label></div>
+        </div></div>`;
+      }
+      if (sec === 'appearance' || sec === 'all') {
+        html += `<div class="cs-pane"><div class="cs-pane-title">Aspecto</div><div class="cs-card">
+          <div class="cs-row"><div class="cs-row-ico">${ico.appearance}</div><div class="cs-row-main"><div class="cs-row-title">Tema visual</div><div class="cs-row-sub">Elige tema claro suave, oscuro suave o sistema</div></div>
+            <div class="seg-row">
+              <button class="seg-chip ${S.theme_mode === 'system' ? 'active' : ''}" onclick="sendIpc('set_theme',{mode:'system'})">Sistema</button>
+              <button class="seg-chip ${S.theme_mode === 'light' ? 'active' : ''}" onclick="sendIpc('set_theme',{mode:'light'})">Claro</button>
+              <button class="seg-chip ${S.theme_mode === 'dark' ? 'active' : ''}" onclick="sendIpc('set_theme',{mode:'dark'})">Oscuro</button>
+            </div>
+          </div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.extensions}</div><div class="cs-row-main"><div class="cs-row-title">Mostrar icono de AdDock en la barra</div><div class="cs-row-sub">Acceso rápido junto al botón de pestañas</div></div><label class="sw"><input type="checkbox" ${S.show_default_ext_icon ? 'checked' : ''} onchange="sendIpc('set_show_ext_icon',{enabled:this.checked})" /><span></span></label></div>
+        </div></div>`;
+      }
+      if (sec === 'search' || sec === 'all') {
+        html += `<div class="cs-pane"><div class="cs-pane-title">Buscador</div><div class="cs-card">
+          <div class="cs-row"><div class="cs-row-ico">${ico.search}</div><div class="cs-row-main"><div class="cs-row-title">Motor de búsqueda predeterminado</div><div class="cs-row-sub">Se usa en la barra de direcciones</div></div>
+            <div class="seg-row">${['google', 'bing', 'duckduckgo', 'brave', 'startpage'].map(k => `<button class="seg-chip ${S.search_engine === k ? 'active' : ''}" onclick="sendIpc('set_search_engine',{engine:'${k}'})">${k.toUpperCase()}</button>`).join('')}</div>
+          </div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.perf}</div><div class="cs-row-main"><div class="cs-row-title">Perfil User-Agent</div><div class="cs-row-sub">Compatibilidad PC o móvil</div></div>
+            <div class="seg-row">${['chrome_desktop', 'edge_desktop', 'chrome_mobile', 'edge_mobile'].map(u => `<button class="seg-chip ${S.ua_profile === u ? 'active' : ''}" onclick="sendIpc('set_ua',{ua:'${u}'})">${u}</button>`).join('')}</div>
+          </div>
+        </div></div>`;
+      }
+      if (sec === 'perf' || sec === 'all') {
+        html += `<div class="cs-pane"><div class="cs-pane-title">Rendimiento y multimedia</div><div class="cs-card">
+          <div class="cs-row"><div class="cs-row-ico">${ico.perf}</div><div class="cs-row-main"><div class="cs-row-title">Reproducción en segundo plano</div><div class="cs-row-sub">Mantiene música y video activos al cambiar de ventana</div></div><label class="sw"><input type="checkbox" ${S.background_playback_enabled ? 'checked' : ''} onchange="sendIpc('set_bg_audio',{enabled:this.checked})" /><span></span></label></div>
+        </div></div>`;
+      }
+      if (sec === 'profiles' || sec === 'all') {
+        html += `<div class="cs-pane"><div class="cs-pane-title">Mis perfiles</div><div class="cs-card">
+          <button class="cs-row clickable" onclick="sendIpc('navigate',{input:'https://accounts.google.com'})"><div class="cs-row-ico">${ico.profiles}</div><div class="cs-row-main"><div class="cs-row-title">Cuenta de Google</div><div class="cs-row-sub">Inicia sesión y sincroniza tus servicios Google</div></div>${ico.chevron}</button>
+          <button class="cs-row clickable" onclick="sendIpc('navigate',{input:'https://login.live.com'})"><div class="cs-row-ico">${ico.profiles}</div><div class="cs-row-main"><div class="cs-row-title">Cuenta de Microsoft</div><div class="cs-row-sub">Conecta tu cuenta para Microsoft Rewards y Bing</div></div>${ico.chevron}</button>
+        </div></div>`;
+      }
+      if (sec === 'passwords' || sec === 'all') {
+        html += `<div class="cs-pane"><div class="cs-pane-title">Autocompletar y contraseñas</div><div class="cs-card">
+          <button class="cs-row clickable" onclick="openOverlay('passwords')"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">Gestor de contraseñas de Parrot</div><div class="cs-row-sub">${S.credentials.length} credencial(es) guardada(s) en la bóveda local</div></div>${ico.chevron}</button>
+        </div></div>`;
+      }
+      if (sec === 'rewards' || sec === 'all') {
+        html += `<div class="cs-pane"><div class="cs-pane-title">Microsoft Rewards</div><div class="cs-card">
+          <button class="cs-row clickable" onclick="sendIpc('start_rewards')"><div class="cs-row-ico">${ico.rewards}</div><div class="cs-row-main"><div class="cs-row-title">Iniciar búsquedas automáticas en Bing</div><div class="cs-row-sub">Ejecuta búsquedas con pausas para sumar puntos</div></div>${ico.chevron}</button>
+          <button class="cs-row clickable" onclick="sendIpc('navigate',{input:'https://rewards.bing.com'})"><div class="cs-row-ico">${ico.rewards}</div><div class="cs-row-main"><div class="cs-row-title">Abrir panel de misiones diarias</div><div class="cs-row-sub">Revisa y reclama tus tareas de Microsoft Rewards</div></div>${ico.chevron}</button>
+        </div></div>`;
+      }
+      if (sec === 'defaultBr' || sec === 'all') {
+        html += `<div class="cs-pane"><div class="cs-pane-title">Navegador predeterminado</div><div class="cs-card">
+          <button class="cs-row clickable" onclick="sendIpc('set_default_browser')"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Establecer Parrot como navegador predeterminado</div><div class="cs-row-sub">${S.is_default_browser ? 'Parrot ya es tu navegador predeterminado' : 'Haz clic para abrir Aplicaciones predeterminadas de Windows'}</div></div>${ico.chevron}</button>
+        </div></div>`;
+      }
+      if (sec === 'downloads' || sec === 'all') {
+        html += `<div class="cs-pane"><div class="cs-pane-title">Descargas</div><div class="cs-card">
+          <button class="cs-row clickable" onclick="openOverlay('downloads')"><div class="cs-row-ico">${ico.downloads}</div><div class="cs-row-main"><div class="cs-row-title">Ver descargas y música/video guardados</div><div class="cs-row-sub">${S.downloads.length} archivo(s) en Descargas\\AdDock</div></div>${ico.chevron}</button>
+        </div></div>`;
+      }
+      if (sec === 'about' || sec === 'all') {
+        html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.1.0</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
+          <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
+        </div></div>`;
+      }
+      content.innerHTML = html;
     }
 
   try {

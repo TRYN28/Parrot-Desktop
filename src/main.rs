@@ -475,7 +475,8 @@ fn main() {
                     let mut st = state.lock().unwrap();
                     let (sr, tr) = layout_bounds(&window, &st);
                     let _ = shell_wv.set_bounds(sr);
-                    let hide_tabs = st.overlay != "none";
+                    let hide_tabs = st.overlay != "none"
+                        || st.tabs.iter().find(|t| t.id == st.active_tab_id).map(|t| t.url == "parrot://settings").unwrap_or(false);
                     for (id, wv) in &tab_webviews {
                         let _ = wv.set_bounds(tr);
                         let _ = wv.set_visible(!hide_tabs && id == &st.active_tab_id);
@@ -556,6 +557,36 @@ fn main() {
                                 } else {
                                     return;
                                 }
+                            }
+                        }
+                        "open_settings_tab" => {
+                            let existing_id = {
+                                let st = state.lock().unwrap();
+                                st.tabs.iter().find(|t| t.url == "parrot://settings").map(|t| t.id.clone())
+                            };
+                            if let Some(eid) = existing_id {
+                                let mut st = state.lock().unwrap();
+                                st.active_tab_id = eid;
+                                st.overlay = "none".into();
+                            } else {
+                                let id = format!(
+                                    "tab-{}",
+                                    std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.as_millis())
+                                        .unwrap_or(0)
+                                );
+                                let mut st = state.lock().unwrap();
+                                st.tabs.push(BrowserTab {
+                                    id: id.clone(),
+                                    title: "Configuración".into(),
+                                    url: "parrot://settings".into(),
+                                    is_incognito: false,
+                                    is_desktop: false,
+                                    is_loading: false,
+                                });
+                                st.active_tab_id = id;
+                                st.overlay = "none".into();
                             }
                         }
                         "navigate" => {
