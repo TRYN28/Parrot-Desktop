@@ -673,17 +673,27 @@ fn main() {
                         }
                         "navigate" => {
                             let input = v["input"].as_str().unwrap_or("");
-                            let (tab_id, resolved) = {
+                            let (tab_opt, resolved, ua, tr, zoom) = {
                                 let mut st = state.lock().unwrap();
                                 let resolved = resolve_input(input, &st.persisted.search_engine);
                                 let tid = st.active_tab_id.clone();
                                 if let Some(t) = st.tabs.iter_mut().find(|t| t.id == tid) {
                                     t.url = resolved.clone();
+                                    t.title = resolved.clone();
                                 }
-                                (tid, resolved)
+                                let tab_opt = st.tabs.iter().find(|t| t.id == tid).cloned();
+                                let (_, tr, _) = layout_bounds(&window, &st);
+                                let ua = ua_string(&st.persisted.ua_profile, &resolved, false).to_string();
+                                let zoom = st.persisted.text_zoom;
+                                (tab_opt, resolved, ua, tr, zoom)
                             };
-                            if let Some(wv) = tab_webviews.get(&tab_id) {
-                                let _ = wv.load_url(&resolved);
+                            if let Some(tab) = tab_opt {
+                                if let Some(wv) = tab_webviews.get(&tab.id) {
+                                    let _ = wv.load_url(&resolved);
+                                } else if let Some(wv) = create_tab_webview(&window, &tab, &ua, &paths, proxy.clone(), tr) {
+                                    let _ = wv.zoom(zoom as f64 / 100.0);
+                                    tab_webviews.insert(tab.id, wv);
+                                }
                             }
                         }
                         "new_tab" => {
@@ -695,7 +705,7 @@ fn main() {
                                     .map(|d| d.as_millis())
                                     .unwrap_or(0)
                             );
-                            let (tab, ua, tr) = {
+                            let (tab, ua, tr, zoom) = {
                                 let mut st = state.lock().unwrap();
                                 let url = search_home(&st.persisted.search_engine).to_string();
                                 let tab = BrowserTab {
@@ -711,9 +721,11 @@ fn main() {
                                 st.overlay = "none".into();
                                 let (_, tr, _) = layout_bounds(&window, &st);
                                 let ua = ua_string(&st.persisted.ua_profile, &url, false).to_string();
-                                (tab, ua, tr)
+                                let zoom = st.persisted.text_zoom;
+                                (tab, ua, tr, zoom)
                             };
                             if let Some(wv) = create_tab_webview(&window, &tab, &ua, &paths, proxy.clone(), tr) {
+                                let _ = wv.zoom(zoom as f64 / 100.0);
                                 tab_webviews.insert(id, wv);
                             }
                         }
@@ -1030,10 +1042,69 @@ fn main() {
                             }
                         }
                         "start_rewards" => {
-                            let tid = state.lock().unwrap().active_tab_id.clone();
-                            if let Some(wv) = tab_webviews.get(&tid) {
-                                let _ = wv.load_url("https://www.bing.com/search?q=noticias+tecnologia+hoy");
+                            let url = "https://www.bing.com/search?q=noticias+tecnologia+hoy".to_string();
+                            let (tab_opt, ua, tr, zoom) = {
+                                let mut st = state.lock().unwrap();
+                                let tid = st.active_tab_id.clone();
+                                if let Some(t) = st.tabs.iter_mut().find(|t| t.id == tid) {
+                                    t.url = url.clone();
+                                    t.title = "Bing Rewards".into();
+                                }
+                                let tab_opt = st.tabs.iter().find(|t| t.id == tid).cloned();
+                                let (_, tr, _) = layout_bounds(&window, &st);
+                                let ua = ua_string(&st.persisted.ua_profile, &url, false).to_string();
+                                let zoom = st.persisted.text_zoom;
+                                (tab_opt, ua, tr, zoom)
+                            };
+                            if let Some(tab) = tab_opt {
+                                if let Some(wv) = tab_webviews.get(&tab.id) {
+                                    let _ = wv.load_url(&url);
+                                } else if let Some(wv) = create_tab_webview(&window, &tab, &ua, &paths, proxy.clone(), tr) {
+                                    let _ = wv.zoom(zoom as f64 / 100.0);
+                                    tab_webviews.insert(tab.id, wv);
+                                }
                             }
+                        }
+                        "check_updates" => {
+                            let proxy_chk = proxy.clone();
+                            std::thread::spawn(move || {
+                                let mut found = false;
+                                if let Ok(resp) = ureq::get("https://api.github.com/repos/TRYN28/Parrot-Desktop/releases/latest")
+                                    .set("Accept", "application/vnd.github+json")
+                                    .set("User-Agent", "Parrot-Desktop-Updater")
+                                    .call()
+                                {
+                                    if let Ok(v) = resp.into_json::<Value>() {
+                                        let tag = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v');
+                                        if !tag.is_empty() && tag != env!("CARGO_PKG_VERSION") {
+                                            if let Some(url) = v["assets"]
+                                                .as_array()
+                                                .and_then(|arr| arr.iter().find(|a| a["name"].as_str().unwrap_or("").ends_with(".exe")))
+                                                .and_then(|a| a["browser_download_url"].as_str())
+                                            {
+                                                found = true;
+                                                let _ = proxy_chk.send_event(UserEvent::UpdateAvailable(AppUpdateInfo {
+                                                    version: tag.to_string(),
+                                                    notes: v["body"].as_str().unwrap_or("").to_string(),
+                                                    download_url: url.to_string(),
+                                                }));
+                                            }
+                                        }
+                                    }
+                                }
+                                if !found {
+                                    let _ = proxy_chk.send_event(UserEvent::Toast("Ya tienes la última versión de Parrot".into()));
+                                }
+                            });
+                        }
+                        "download_update" => {
+                            let url = state.lock().unwrap().available_update.as_ref().map(|u| u.download_url.clone());
+                            if let Some(u) = url {
+                                let _ = open::that(u);
+                            }
+                        }
+                        "dismiss_update" => {
+                            state.lock().unwrap().available_update = None;
                         }
                         _ => {}
                     }
