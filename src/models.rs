@@ -1,6 +1,14 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TabGroup {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub collapsed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrowserTab {
     pub id: String,
     pub title: String,
@@ -16,6 +24,8 @@ pub struct BrowserTab {
     pub is_playing_audio: bool,
     #[serde(default)]
     pub favicon: String,
+    #[serde(default)]
+    pub group_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +82,7 @@ pub struct AppUpdateInfo {
 
 fn default_true() -> bool { true }
 fn default_false() -> bool { false }
+fn default_startup() -> String { "new_tab".to_string() }
 fn default_profile_id() -> String { "default".to_string() }
 fn default_profiles() -> Vec<UserProfile> {
     vec![UserProfile {
@@ -117,6 +128,14 @@ pub struct PersistedState {
     pub show_media_dock: bool,
     #[serde(default = "default_false")]
     pub show_bookmarks_bar: bool,
+    #[serde(default = "default_false")]
+    pub vertical_tabs: bool,
+    #[serde(default = "default_startup")]
+    pub startup_mode: String, // "new_tab" | "continue"
+    #[serde(default)]
+    pub saved_session_urls: Vec<String>,
+    #[serde(default)]
+    pub tab_groups: Vec<TabGroup>,
     pub text_zoom: i32,
     pub block_third_party_cookies: bool,
     pub do_not_track: bool,
@@ -155,6 +174,10 @@ impl Default for PersistedState {
             show_default_ext_icon: true,
             show_media_dock: true,
             show_bookmarks_bar: false,
+            vertical_tabs: false,
+            startup_mode: "new_tab".to_string(),
+            saved_session_urls: vec![],
+            tab_groups: vec![],
             text_zoom: 115,
             block_third_party_cookies: false,
             do_not_track: true,

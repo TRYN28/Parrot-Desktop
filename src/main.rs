@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+#![recursion_limit = "256"]
 
 mod extensions;
 mod models;
@@ -19,7 +20,7 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::WindowExtWindows;
 use tao::window::{Fullscreen, Icon, Window, WindowBuilder};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindow, SetWindowPos, GW_CHILD, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    GetWindow, SetWindowPos, GW_CHILD, HWND_BOTTOM, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
 };
 use wry::{Rect, WebView, WebViewBuilder};
 
@@ -77,6 +78,7 @@ struct RuntimeState {
     is_default_browser: bool,
     available_update: Option<AppUpdateInfo>,
     pending_cred_prompt: Option<PendingCredentialPrompt>,
+    split_tab_id: Option<String>,
     is_maximized: bool,
     status_message: Option<String>,
 }
@@ -455,14 +457,27 @@ fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect, Rect) {
         .map(|t| t.url == "parrot://settings")
         .unwrap_or(false);
     let full_shell = state.overlay != "none" || state.menu_open || is_internal_tab;
+    let sidebar_w = if state.persisted.vertical_tabs && !full_shell {
+        (224.0 * scale).round() as u32
+    } else {
+        0
+    };
 
     let shell_rect = Rect {
         position: PhysicalPosition::new(0i32, 0i32).into(),
-        size: PhysicalSize::new(phys.width, if full_shell { phys.height } else { top_h }).into(),
+        size: PhysicalSize::new(
+            phys.width,
+            if full_shell || state.persisted.vertical_tabs { phys.height } else { top_h },
+        )
+        .into(),
     };
     let tab_rect = Rect {
-        position: PhysicalPosition::new(0i32, top_h as i32).into(),
-        size: PhysicalSize::new(phys.width, phys.height.saturating_sub(top_h).max(100)).into(),
+        position: PhysicalPosition::new(sidebar_w as i32, top_h as i32).into(),
+        size: PhysicalSize::new(
+            phys.width.saturating_sub(sidebar_w).max(200),
+            phys.height.saturating_sub(top_h).max(100),
+        )
+        .into(),
     };
     let dock_w = (68.0 * scale).round() as u32;
     let dock_h = (168.0 * scale).round() as u32;
@@ -507,6 +522,11 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "show_default_ext_icon": state.persisted.show_default_ext_icon,
         "show_media_dock": state.persisted.show_media_dock,
         "show_bookmarks_bar": state.persisted.show_bookmarks_bar,
+        "vertical_tabs": state.persisted.vertical_tabs,
+        "startup_mode": state.persisted.startup_mode,
+        "tab_groups": state.persisted.tab_groups,
+        "split_tab_id": state.split_tab_id,
+        "closed_tabs": state.closed_tabs,
         "text_zoom": state.persisted.text_zoom,
         "is_default_browser": state.is_default_browser,
         "default_browser_prompt_dismissed": state.persisted.default_browser_prompt_dismissed,
@@ -564,26 +584,48 @@ fn main() {
     let paths = AppPaths::new();
     extensions::install_bundled_addocks(&paths.extensions_dir);
 
-    let persisted = load_persisted(&paths.state_file);
-    let first_url = cli_url.unwrap_or_else(|| search_home(&persisted.search_engine).to_string());
-    let first_tab = BrowserTab {
-        id: "tab-1".into(),
-        title: "Inicio".into(),
-        url: first_url,
-        is_incognito: false,
-        is_desktop: false,
-        is_loading: false,
-        is_pinned: false,
-        is_muted: false,
-        is_playing_audio: false,
-        favicon: String::new(),
-    };
+    let mut persisted = load_persisted(&paths.state_file);
+    let mut initial_tabs: Vec<BrowserTab> = Vec::new();
+    if cli_url.is_none() && persisted.startup_mode == "continue" && !persisted.saved_session_urls.is_empty() {
+        for (i, u) in persisted.saved_session_urls.iter().take(12).enumerate() {
+            initial_tabs.push(BrowserTab {
+                id: format!("tab-{}", i + 1),
+                title: u.clone(),
+                url: u.clone(),
+                is_incognito: false,
+                is_desktop: false,
+                is_loading: false,
+                is_pinned: false,
+                is_muted: false,
+                is_playing_audio: false,
+                favicon: String::new(),
+                group_id: None,
+            });
+        }
+    }
+    if initial_tabs.is_empty() {
+        let first_url = cli_url.unwrap_or_else(|| search_home(&persisted.search_engine).to_string());
+        initial_tabs.push(BrowserTab {
+            id: "tab-1".into(),
+            title: "Inicio".into(),
+            url: first_url,
+            is_incognito: false,
+            is_desktop: false,
+            is_loading: false,
+            is_pinned: false,
+            is_muted: false,
+            is_playing_audio: false,
+            favicon: String::new(),
+            group_id: None,
+        });
+    }
+    let first_tab = initial_tabs[0].clone();
 
     let state = Arc::new(Mutex::new(RuntimeState {
         persisted,
-        tabs: vec![first_tab.clone()],
+        tabs: initial_tabs.clone(),
         closed_tabs: vec![],
-        active_tab_id: "tab-1".into(),
+        active_tab_id: first_tab.id.clone(),
         overlay: "none".into(),
         menu_open: false,
         top_h: 86.0,
@@ -592,6 +634,7 @@ fn main() {
         is_default_browser: check_windows_default_browser(),
         available_update: None,
         pending_cred_prompt: None,
+        split_tab_id: None,
         is_maximized: false,
         status_message: None,
     }));
@@ -657,10 +700,13 @@ fn main() {
     let mut tab_webviews: HashMap<String, WebView> = HashMap::new();
     {
         let st = state.lock().unwrap();
-        let ua = ua_string(&st.persisted.ua_profile, &first_tab.url, false);
-        if let Some(wv) = create_tab_webview(&window, &first_tab, ua, &paths, proxy.clone(), tab_rect) {
-            let _ = wv.zoom(st.persisted.text_zoom as f64 / 100.0);
-            tab_webviews.insert(first_tab.id.clone(), wv);
+        for t in &st.tabs {
+            let ua = ua_string(&st.persisted.ua_profile, &t.url, false);
+            if let Some(wv) = create_tab_webview(&window, t, ua, &paths, proxy.clone(), tab_rect) {
+                let _ = wv.zoom(st.persisted.text_zoom as f64 / 100.0);
+                let _ = wv.set_visible(t.id == st.active_tab_id);
+                tab_webviews.insert(t.id.clone(), wv);
+            }
         }
         sync_shell(&shell_wv, &st, &paths);
     }
@@ -698,7 +744,13 @@ fn main() {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                let st = state.lock().unwrap();
+                let mut st = state.lock().unwrap();
+                st.persisted.saved_session_urls = st
+                    .tabs
+                    .iter()
+                    .filter(|t| !t.is_incognito && t.url != "parrot://settings")
+                    .map(|t| t.url.clone())
+                    .collect();
                 save_persisted(&paths.state_file, &st.persisted);
                 *control_flow = ControlFlow::Exit;
             }
@@ -726,14 +778,45 @@ fn main() {
                         .unwrap_or_default();
                     let is_internal_tab = active_url == "parrot://settings";
                     let hide_tabs = st.overlay != "none" || is_internal_tab;
-                    for (id, wv) in &tab_webviews {
-                        let show_tab = !hide_tabs && id == &st.active_tab_id;
-                        if show_tab {
-                            let _ = wv.set_bounds(tr);
-                        }
-                        let _ = wv.set_visible(show_tab);
-                    }
+                    let split_id = st.split_tab_id.clone().filter(|sid| sid != &st.active_tab_id && tab_webviews.contains_key(sid));
+                    let phys = window.inner_size();
+                    let scale = window.scale_factor();
+                    let top_h = (st.top_h.max(84.0) * scale).round() as u32;
                     let full_shell = st.overlay != "none" || st.menu_open || is_internal_tab;
+                    let sidebar_w = if st.persisted.vertical_tabs && !full_shell { (224.0 * scale).round() as u32 } else { 0 };
+                    let avail_w = phys.width.saturating_sub(sidebar_w).max(200);
+                    let avail_h = phys.height.saturating_sub(top_h).max(100);
+                    for (id, wv) in &tab_webviews {
+                        if let Some(ref sid) = split_id {
+                            let is_left = id == &st.active_tab_id;
+                            let is_right = id == sid;
+                            let show_tab = !hide_tabs && (is_left || is_right);
+                            if show_tab {
+                                let half_w = (avail_w / 2).saturating_sub(2).max(100);
+                                let rx = if is_left { sidebar_w as i32 } else { (sidebar_w + half_w + 4) as i32 };
+                                let r = Rect {
+                                    position: PhysicalPosition::new(rx, top_h as i32).into(),
+                                    size: PhysicalSize::new(half_w, avail_h).into(),
+                                };
+                                let _ = wv.set_bounds(r);
+                            }
+                            let _ = wv.set_visible(show_tab);
+                        } else {
+                            let show_tab = !hide_tabs && id == &st.active_tab_id;
+                            if show_tab {
+                                let _ = wv.set_bounds(tr);
+                            }
+                            let _ = wv.set_visible(show_tab);
+                        }
+                    }
+                    if !shell_hwnd.is_null() {
+                        unsafe {
+                            let z = if full_shell { HWND_TOP } else if st.persisted.vertical_tabs { HWND_BOTTOM } else { HWND_TOP };
+                            if full_shell || st.persisted.vertical_tabs {
+                                SetWindowPos(shell_hwnd, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                            }
+                        }
+                    }
                     let show_dock = st.persisted.show_media_dock && is_media_site(&active_url) && !full_shell;
                     let _ = dock_wv.set_visible(show_dock);
                     if show_dock {
@@ -750,7 +833,7 @@ fn main() {
                             }
                         }
                     }
-                    if full_shell && !shell_hwnd.is_null() {
+                    if false && full_shell && !shell_hwnd.is_null() {
                         unsafe {
                             SetWindowPos(
                                 shell_hwnd,
@@ -943,6 +1026,7 @@ fn main() {
                                     is_muted: false,
                                     is_playing_audio: false,
                                     favicon: String::new(),
+                                    group_id: None,
                                 });
                                 st.active_tab_id = id;
                                 st.overlay = "none".into();
@@ -996,6 +1080,7 @@ fn main() {
                                     is_muted: false,
                                     is_playing_audio: false,
                                     favicon: String::new(),
+                                    group_id: None,
                                 };
                                 st.tabs.push(tab.clone());
                                 st.active_tab_id = id.clone();
@@ -1050,6 +1135,7 @@ fn main() {
                                             is_muted: false,
                                             is_playing_audio: false,
                                             favicon: String::new(),
+                                            group_id: None,
                                         };
                                         st.tabs.push(fresh.clone());
                                         st.active_tab_id = fresh.id.clone();
@@ -1359,7 +1445,13 @@ fn main() {
                             state.lock().unwrap().is_maximized = next;
                         }
                         "win_close" => {
-                            let st = state.lock().unwrap();
+                            let mut st = state.lock().unwrap();
+                            st.persisted.saved_session_urls = st
+                                .tabs
+                                .iter()
+                                .filter(|t| !t.is_incognito && t.url != "parrot://settings")
+                                .map(|t| t.url.clone())
+                                .collect();
                             save_persisted(&paths.state_file, &st.persisted);
                             *control_flow = ControlFlow::Exit;
                         }
@@ -1538,6 +1630,116 @@ fn main() {
                             if let Some(wv) = tab_webviews.get(&tid) {
                                 let _ = wv.evaluate_script("window.print();");
                             }
+                        }
+                        "open_devtools" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                wv.open_devtools();
+                            }
+                        }
+                        "set_vertical_tabs" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.vertical_tabs = v["enabled"].as_bool().unwrap_or(false);
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "set_startup_mode" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.startup_mode = v["mode"].as_str().unwrap_or("new_tab").to_string();
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "toggle_split_view" => {
+                            let target = v["id"].as_str().map(|s| s.to_string());
+                            let mut st = state.lock().unwrap();
+                            if st.split_tab_id.is_some() && target.is_none() {
+                                st.split_tab_id = None;
+                            } else if let Some(tid) = target {
+                                if st.split_tab_id.as_deref() == Some(&tid) {
+                                    st.split_tab_id = None;
+                                } else {
+                                    st.split_tab_id = Some(tid);
+                                }
+                            } else if st.tabs.len() > 1 {
+                                let other = st.tabs.iter().find(|t| t.id != st.active_tab_id).map(|t| t.id.clone());
+                                st.split_tab_id = other;
+                            } else {
+                                st.status_message = Some("Abre al menos 2 pestañas para usar Vista dividida".into());
+                            }
+                        }
+                        "create_tab_group" => {
+                            if let Some(tab_id) = v["tab_id"].as_str() {
+                                let name = v["name"].as_str().unwrap_or("Grupo").to_string();
+                                let color = v["color"].as_str().unwrap_or("#4F6D7A").to_string();
+                                let gid = format!(
+                                    "grp-{}",
+                                    std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.as_millis())
+                                        .unwrap_or(0)
+                                );
+                                let mut st = state.lock().unwrap();
+                                st.persisted.tab_groups.push(TabGroup {
+                                    id: gid.clone(),
+                                    name,
+                                    color,
+                                    collapsed: false,
+                                });
+                                if let Some(t) = st.tabs.iter_mut().find(|t| t.id == tab_id) {
+                                    t.group_id = Some(gid);
+                                }
+                                save_persisted(&paths.state_file, &st.persisted);
+                            }
+                        }
+                        "toggle_tab_group" => {
+                            if let Some(gid) = v["group_id"].as_str() {
+                                let mut st = state.lock().unwrap();
+                                if let Some(g) = st.persisted.tab_groups.iter_mut().find(|g| g.id == gid) {
+                                    g.collapsed = !g.collapsed;
+                                    save_persisted(&paths.state_file, &st.persisted);
+                                }
+                            }
+                        }
+                        "remove_from_group" => {
+                            if let Some(tab_id) = v["tab_id"].as_str() {
+                                let mut st = state.lock().unwrap();
+                                if let Some(t) = st.tabs.iter_mut().find(|t| t.id == tab_id) {
+                                    t.group_id = None;
+                                }
+                            }
+                        }
+                        "read_aloud" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("if(window.speechSynthesis){if(speechSynthesis.speaking){speechSynthesis.cancel();}else{var u=new SpeechSynthesisUtterance((document.body.innerText||'').slice(0,4000));u.lang='es-ES';speechSynthesis.speak(u);}}");
+                            }
+                        }
+                        "translate_page" => {
+                            let (tid, cur_url) = {
+                                let st = state.lock().unwrap();
+                                let u = st.tabs.iter().find(|t| t.id == st.active_tab_id).map(|t| t.url.clone()).unwrap_or_default();
+                                (st.active_tab_id.clone(), u)
+                            };
+                            if cur_url.starts_with("http") {
+                                if let Some(wv) = tab_webviews.get(&tid) {
+                                    let target = format!("https://translate.google.com/translate?sl=auto&tl=es&u={}", cur_url);
+                                    let _ = wv.load_url(&target);
+                                }
+                            }
+                        }
+                        "save_page" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("(function(){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([document.documentElement.outerHTML],{type:'text/html'}));a.download=(document.title||'pagina')+'.html';a.click();})();");
+                            }
+                        }
+                        "open_folder" => {
+                            let _ = open::that(&paths.downloads_dir);
+                        }
+                        "clear_site_cookies" => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("try{document.cookie.split(';').forEach(function(c){document.cookie=c.replace(/^ +/,'').replace(/=.*/,'=;expires='+new Date().toUTCString()+';path=/');});localStorage.clear();sessionStorage.clear();}catch(e){}");
+                            }
+                            state.lock().unwrap().status_message = Some("Cookies y datos del sitio limpiados".into());
                         }
                         "clear_data" => {
                             let mut st = state.lock().unwrap();
