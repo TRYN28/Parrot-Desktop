@@ -299,7 +299,7 @@
     }
 
     .overlay-root.open > * {
-      animation: motionOverlayIn .24s cubic-bezier(.22, 1, .36, 1) forwards;
+      animation: motionOverlayIn .38s cubic-bezier(.16, 1, .3, 1) forwards;
     }
 
     .overlay-root.closing {
@@ -307,7 +307,7 @@
     }
 
     .overlay-root.closing > * {
-      animation: motionOverlayOut .16s cubic-bezier(.4, 0, 1, 1) forwards;
+      animation: motionOverlayOut .28s cubic-bezier(.4, 0, .2, 1) forwards;
     }
 
     .find-bar {
@@ -316,7 +316,7 @@
       gap: 8px;
       padding: 6px 14px 8px 14px;
       background: var(--surface);
-      animation: motionMenuIn .16s cubic-bezier(.22, 1, .36, 1) forwards;
+      animation: motionMenuIn .30s cubic-bezier(.16, 1, .3, 1) forwards;
     }
     .find-bar.open {
       display: flex;
@@ -362,32 +362,32 @@
     .dropdown.open {
       display: flex;
       transform-origin: top right;
-      animation: motionMenuIn .22s cubic-bezier(.22, 1, .36, 1) forwards;
+      animation: motionMenuIn .32s cubic-bezier(.16, 1, .3, 1) forwards;
     }
 
     .dropdown.closing {
       display: flex;
       transform-origin: top right;
-      animation: motionMenuOut .15s cubic-bezier(.4, 0, 1, 1) forwards;
+      animation: motionMenuOut .24s cubic-bezier(.4, 0, .2, 1) forwards;
       pointer-events: none;
     }
 
     .hub-row, .card, .tab-card, .menu-item {
-      transition: transform .18s cubic-bezier(.22, 1, .36, 1), background .18s ease, box-shadow .18s ease;
+      transition: transform .24s cubic-bezier(.16, 1, .3, 1), background .22s ease, box-shadow .22s ease;
     }
 
     .hub-row:hover { transform: translateX(3px); }
     .menu-item:hover { transform: translateX(3px); }
     .tab-card:hover { transform: translateY(-2px); }
     .tab-pill.opening {
-      animation: motionTabOpen .22s cubic-bezier(.22, 1, .36, 1) forwards;
+      animation: motionTabOpen .36s cubic-bezier(.16, 1, .3, 1) forwards;
     }
     .tab-pill.closing {
-      animation: motionTabClose .17s cubic-bezier(.4, 0, 1, 1) forwards;
+      animation: motionTabClose .30s cubic-bezier(.4, 0, .2, 1) forwards;
       pointer-events: none;
     }
     .tab-card.closing {
-      animation: motionTabCardClose .17s cubic-bezier(.4, 0, 1, 1) forwards;
+      animation: motionTabCardClose .30s cubic-bezier(.4, 0, .2, 1) forwards;
       pointer-events: none;
     }
     @keyframes motionTabOpen {
@@ -405,9 +405,9 @@
     .overlay-root.open .hub-row,
     .overlay-root.open .card,
     .overlay-root.open .tab-card {
-      animation: motionRowIn .26s cubic-bezier(.22, 1, .36, 1) both;
+      animation: motionRowIn .36s cubic-bezier(.16, 1, .3, 1) both;
     }
-    .sw span::before { transition: transform .24s cubic-bezier(.34, 1.56, .64, 1); }
+    .sw span::before { transition: transform .32s cubic-bezier(.34, 1.56, .64, 1); }
 
     /* Chrome-Style Tabbed Settings View */
     .settings-tab {
@@ -423,7 +423,7 @@
       display: flex;
     }
     .settings-tab.open .cs-body {
-      animation: motionOverlayIn .22s cubic-bezier(.22, 1, .36, 1) forwards;
+      animation: motionOverlayIn .36s cubic-bezier(.16, 1, .3, 1) forwards;
     }
     .cs-header {
       height: 58px;
@@ -515,7 +515,7 @@
     .cs-pane {
       max-width: 680px;
       margin: 0 auto;
-      animation: motionRowIn .22s cubic-bezier(.22, 1, .36, 1) both;
+      animation: motionRowIn .34s cubic-bezier(.16, 1, .3, 1) both;
     }
     .cs-pane-title {
       font-size: 15px;
@@ -1242,7 +1242,7 @@
             if (!ov.classList.contains('open') && !ad.classList.contains('open')) {
               sendIpc('set_menu_open', { open: false });
             }
-          }, 150);
+          }, 235);
         }
       });
     }
@@ -1313,7 +1313,7 @@
           setTimeout(() => {
             root.classList.remove('closing');
             sendIpc('set_overlay', { overlay: 'none' });
-          }, 175);
+          }, 270);
         } else {
           sendIpc('set_overlay', { overlay: 'none' });
         }
@@ -1358,7 +1358,7 @@
         x.onclick = (e) => {
           e.stopPropagation();
           btn.classList.add('closing');
-          setTimeout(() => sendIpc('close_tab', { id: t.id }), 165);
+          setTimeout(() => sendIpc('close_tab', { id: t.id }), 290);
         };
         btn.appendChild(x);
         strip.appendChild(btn);
@@ -1550,7 +1550,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.1.6</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.1.7</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }
