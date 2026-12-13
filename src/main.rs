@@ -28,6 +28,8 @@ enum UserEvent {
     ShellIpc(String),
     TabNav { tab_id: String, url: String, title: String },
     TabMedia { tab_id: String, has_media: bool, is_playing: bool },
+    AccountDetected { provider: String, email: String, name: String },
+    CaptureLogin { site: String, username: String, password: String },
     YtFormats(youtube::YouTubeFormatsResult),
     Toast(String),
     UpdateAvailable(AppUpdateInfo),
@@ -65,6 +67,7 @@ impl AppPaths {
 struct RuntimeState {
     persisted: PersistedState,
     tabs: Vec<BrowserTab>,
+    closed_tabs: Vec<BrowserTab>,
     active_tab_id: String,
     overlay: String,
     menu_open: bool,
@@ -73,6 +76,7 @@ struct RuntimeState {
     is_media_playing: bool,
     is_default_browser: bool,
     available_update: Option<AppUpdateInfo>,
+    pending_cred_prompt: Option<PendingCredentialPrompt>,
     status_message: Option<String>,
 }
 
@@ -215,6 +219,123 @@ fn create_tab_webview(
             window.addEventListener('DOMContentLoaded', function(){{
               if (window.ipc) window.ipc.postMessage(JSON.stringify({{ type: 'nav', url: location.href, title: document.title || location.href }}));
             }});
+
+            // Chrome-like Autofill & Password Capture
+            window.__parrotCreds = [];
+            window.__parrotSetCreds = function(list){{ window.__parrotCreds = Array.isArray(list) ? list : []; }};
+            function setNativeVal(el, val){{
+              try {{
+                var desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+                if (desc && desc.set) desc.set.call(el, val);
+                else el.value = val;
+                el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+              }} catch(_){{ el.value = val; }}
+            }}
+            var afBox = null;
+            function hideAf(){{ if (afBox) {{ afBox.remove(); afBox = null; }} }}
+            function showAf(target){{
+              hideAf();
+              if (!window.__parrotCreds || !window.__parrotCreds.length || !target) return;
+              var r = target.getBoundingClientRect();
+              afBox = document.createElement('div');
+              afBox.style.cssText = 'position:fixed;z-index:2147483647;left:'+Math.max(8,r.left)+'px;top:'+(r.bottom+4)+'px;min-width:'+Math.max(220,r.width)+'px;background:#ffffff;color:#232524;border-radius:14px;box-shadow:0 12px 30px rgba(0,0,0,.22);padding:6px;font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:13px;';
+              window.__parrotCreds.forEach(function(c){{
+                var row = document.createElement('button');
+                row.type = 'button';
+                row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;width:100%;border:none;background:transparent;padding:8px 10px;border-radius:10px;cursor:pointer;text-align:left;color:#232524;';
+                row.onmouseenter = function(){{ row.style.background='#EDEBE7'; }};
+                row.onmouseleave = function(){{ row.style.background='transparent'; }};
+                row.innerHTML = '<span style="font-weight:600;">'+String(c.username||'').replace(/</g,'&lt;')+'</span><span style="opacity:.6;font-size:11px;">Autocompletar</span>';
+                row.onmousedown = function(ev){{
+                  ev.preventDefault();
+                  var form = target.form || target.closest('form') || document;
+                  var uEl = form.querySelector('input[type="email"],input[name*="user" i],input[name*="email" i],input[name*="login" i],input[autocomplete="username"],input[type="text"]');
+                  var pEl = form.querySelector('input[type="password"]');
+                  if (uEl && c.username) setNativeVal(uEl, c.username);
+                  if (pEl && c.password) setNativeVal(pEl, c.password);
+                  if (!uEl && !pEl) setNativeVal(target, c.username || c.password || '');
+                  hideAf();
+                }};
+                afBox.appendChild(row);
+              }});
+              document.documentElement.appendChild(afBox);
+            }}
+            document.addEventListener('focusin', function(e){{
+              var t = e.target;
+              if (!t || t.tagName !== 'INPUT') return;
+              var tp = (t.type || '').toLowerCase();
+              var nm = ((t.name || '') + ' ' + (t.autocomplete || '')).toLowerCase();
+              if (tp === 'password' || tp === 'email' || nm.indexOf('user') >= 0 || nm.indexOf('login') >= 0 || nm.indexOf('email') >= 0) {{
+                showAf(t);
+              }}
+            }}, true);
+            document.addEventListener('focusout', function(){{ setTimeout(hideAf, 180); }}, true);
+
+            function tryCaptureForm(root){{
+              try {{
+                var scope = root || document;
+                var pEl = scope.querySelector('input[type="password"]');
+                if (!pEl || !pEl.value) return;
+                var uEl = scope.querySelector('input[type="email"],input[name*="user" i],input[name*="email" i],input[name*="login" i],input[autocomplete="username"],input[type="text"]');
+                var u = (uEl && uEl.value ? uEl.value.trim() : '') || window.__parrotLastTypedEmail || '';
+                if (u && pEl.value && window.ipc) {{
+                  window.ipc.postMessage(JSON.stringify({{ type: 'capture_login', site: location.hostname, username: u, password: pEl.value }}));
+                }}
+              }} catch(_){{}}
+            }}
+            document.addEventListener('submit', function(e){{ tryCaptureForm(e.target); }}, true);
+            document.addEventListener('input', function(e){{
+              var t = e.target;
+              if (t && t.tagName === 'INPUT' && ((t.type||'').toLowerCase() === 'email' || (t.name||'').match(/identifier|loginfmt|email/i))) {{
+                if (t.value && t.value.indexOf('@') > 0) window.__parrotLastTypedEmail = t.value.trim();
+              }}
+            }}, true);
+
+            // Automatic Google & Microsoft Account Recognition
+            function reportDetectedAccount(provider, email, name){{
+              if (!email || email.indexOf('@') < 1) return;
+              var key = provider + ':' + email.toLowerCase();
+              if (window.__parrotDetectedKey === key) return;
+              window.__parrotDetectedKey = key;
+              if (window.ipc) window.ipc.postMessage(JSON.stringify({{ type: 'account_detected', provider: provider, email: email.trim(), name: (name || '').trim() }}));
+            }}
+            function scanProviderAccounts(){{
+              try {{
+                var h = location.hostname.toLowerCase();
+                if (h.includes('google.com') || h.includes('youtube.com')) {{
+                  var gInput = document.querySelector('#identifierId, input[name="identifier"], input[type="email"]');
+                  if (gInput && gInput.value && gInput.value.indexOf('@') > 0 && h.includes('accounts.google')) {{
+                    reportDetectedAccount('google', gInput.value, '');
+                  }}
+                  var gEls = document.querySelectorAll('[data-email], a[aria-label*="@"], button[aria-label*="@"]');
+                  for (var i=0; i<gEls.length; i++) {{
+                    var el = gEls[i];
+                    var em = el.getAttribute('data-email') || '';
+                    var lbl = el.getAttribute('aria-label') || '';
+                    var m = (em || lbl).match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{{2,}}/);
+                    if (m) {{
+                      var nm = lbl.replace(m[0], '').replace(/Cuenta de Google:?|Google Account:?|[()]/gi, '').trim();
+                      reportDetectedAccount('google', m[0], nm);
+                      break;
+                    }}
+                  }}
+                }} else if (h.includes('live.com') || h.includes('microsoft.com') || h.includes('bing.com')) {{
+                  var mInput = document.querySelector('#i0116, input[name="loginfmt"], input[type="email"]');
+                  if (mInput && mInput.value && mInput.value.indexOf('@') > 0 && (h.includes('login.live') || h.includes('microsoft'))) {{
+                    reportDetectedAccount('microsoft', mInput.value, '');
+                  }}
+                  var msSec = document.querySelector('#mectrl_currentAccount_secondary, #O365_MainLink_Me, [data-testid="mectrl_currentAccount_secondary"]');
+                  var msPri = document.querySelector('#mectrl_currentAccount_primary');
+                  var txt = ((msSec && msSec.textContent) || '') + ' ' + (document.body ? document.body.innerText.slice(0, 1200) : '');
+                  var mm = msSec && (msSec.textContent || '').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{{2,}}/);
+                  if (mm) {{
+                    reportDetectedAccount('microsoft', mm[0], msPri ? msPri.textContent : '');
+                  }}
+                }}
+              }} catch(_){{}}
+            }}
+            setInterval(scanProviderAccounts, 1400);
             setInterval(function(){{
               var els = Array.from(document.querySelectorAll('video,audio'));
               var playing = els.some(function(m){{ return !m.paused && !m.ended && m.currentTime > 0; }});
@@ -265,6 +386,18 @@ fn create_tab_webview(
                             is_playing: v["isPlaying"].as_bool().unwrap_or(false),
                         });
                     }
+                } else if kind == "account_detected" {
+                    let _ = proxy_ipc.send_event(UserEvent::AccountDetected {
+                        provider: v["provider"].as_str().unwrap_or("google").to_string(),
+                        email: v["email"].as_str().unwrap_or("").to_string(),
+                        name: v["name"].as_str().unwrap_or("").to_string(),
+                    });
+                } else if kind == "capture_login" {
+                    let _ = proxy_ipc.send_event(UserEvent::CaptureLogin {
+                        site: v["site"].as_str().unwrap_or("").to_string(),
+                        username: v["username"].as_str().unwrap_or("").to_string(),
+                        password: v["password"].as_str().unwrap_or("").to_string(),
+                    });
                 }
             }
         })
@@ -371,6 +504,14 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "is_default_browser": state.is_default_browser,
         "default_browser_prompt_dismissed": state.persisted.default_browser_prompt_dismissed,
         "available_update": state.available_update,
+        "pending_cred_prompt": state.pending_cred_prompt,
+        "profiles": state.persisted.profiles,
+        "active_profile_id": state.persisted.active_profile_id,
+        "auto_detect_accounts": state.persisted.auto_detect_accounts,
+        "autofill_enabled": state.persisted.autofill_enabled,
+        "offer_save_passwords": state.persisted.offer_save_passwords,
+        "is_bookmarked": state.persisted.bookmarks.iter().any(|b| b.url == active_tab.url),
+        "can_reopen_tab": !state.closed_tabs.is_empty(),
         "tabs": state.tabs,
         "active_tab_id": state.active_tab_id,
         "active_url": active_tab.url,
@@ -408,6 +549,7 @@ fn main() {
     let state = Arc::new(Mutex::new(RuntimeState {
         persisted,
         tabs: vec![first_tab.clone()],
+        closed_tabs: vec![],
         active_tab_id: "tab-1".into(),
         overlay: "none".into(),
         menu_open: false,
@@ -416,6 +558,7 @@ fn main() {
         is_media_playing: false,
         is_default_browser: check_windows_default_browser(),
         available_update: None,
+        pending_cred_prompt: None,
         status_message: None,
     }));
 
@@ -592,27 +735,107 @@ fn main() {
                     let _ = proxy.send_event(UserEvent::SyncUi);
                 }
                 UserEvent::TabNav { tab_id, url, title } => {
-                    let mut st = state.lock().unwrap();
-                    if let Some(tab) = st.tabs.iter_mut().find(|t| t.id == tab_id) {
-                        if !url.is_empty() {
-                            tab.url = url.clone();
+                    let creds_json = {
+                        let mut st = state.lock().unwrap();
+                        if let Some(tab) = st.tabs.iter_mut().find(|t| t.id == tab_id) {
+                            if !url.is_empty() {
+                                tab.url = url.clone();
+                            }
+                            if !title.is_empty() {
+                                tab.title = title.clone();
+                            }
+                            let is_incog = tab.is_incognito;
+                            if !is_incog && !url.is_empty() && !title.is_empty() {
+                                let ts = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_secs())
+                                    .unwrap_or(0);
+                                st.persisted.history.insert(0, HistoryItem { title, url: url.clone(), timestamp: ts });
+                                st.persisted.history.truncate(200);
+                                save_persisted(&paths.state_file, &st.persisted);
+                            }
                         }
-                        if !title.is_empty() {
-                            tab.title = title.clone();
+                        if st.persisted.autofill_enabled {
+                            let low_url = url.to_lowercase();
+                            let matching: Vec<&SavedCredential> = st
+                                .persisted
+                                .credentials
+                                .iter()
+                                .filter(|c| {
+                                    let site = c.site.trim().to_lowercase();
+                                    !site.is_empty() && low_url.contains(&site)
+                                })
+                                .collect();
+                            serde_json::to_string(&matching).unwrap_or_else(|_| "[]".into())
+                        } else {
+                            "[]".into()
                         }
-                        let is_incog = tab.is_incognito;
-                        if !is_incog && !url.is_empty() && !title.is_empty() {
+                    };
+                    if let Some(wv) = tab_webviews.get(&tab_id) {
+                        let _ = wv.evaluate_script(&format!("if(window.__parrotSetCreds)window.__parrotSetCreds({creds_json});"));
+                    }
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::AccountDetected { provider, email, name } => {
+                    let clean_email = email.trim().to_string();
+                    if clean_email.contains('@') {
+                        let mut st = state.lock().unwrap();
+                        if st.persisted.auto_detect_accounts {
                             let ts = std::time::SystemTime::now()
                                 .duration_since(std::time::UNIX_EPOCH)
                                 .map(|d| d.as_secs())
                                 .unwrap_or(0);
-                            st.persisted.history.insert(0, HistoryItem { title, url, timestamp: ts });
-                            st.persisted.history.truncate(200);
-                            save_persisted(&paths.state_file, &st.persisted);
+                            if let Some(existing) = st.persisted.profiles.iter_mut().find(|p| p.email.eq_ignore_ascii_case(&clean_email) && p.provider == provider) {
+                                existing.sync_enabled = true;
+                                existing.last_synced = ts;
+                                if !name.is_empty() {
+                                    existing.name = name.clone();
+                                }
+                                let pid = existing.id.clone();
+                                st.persisted.active_profile_id = pid;
+                                save_persisted(&paths.state_file, &st.persisted);
+                            } else {
+                                let pid = format!("prof-{}-{}", provider, ts);
+                                let display = if !name.is_empty() {
+                                    name
+                                } else {
+                                    clean_email.split('@').next().unwrap_or("Usuario").to_string()
+                                };
+                                let color = if provider == "microsoft" { "#4F6D7A" } else { "#C43E37" };
+                                st.persisted.profiles.push(UserProfile {
+                                    id: pid.clone(),
+                                    name: display,
+                                    email: clean_email.clone(),
+                                    provider: provider.clone(),
+                                    avatar_color: color.to_string(),
+                                    sync_enabled: true,
+                                    last_synced: ts,
+                                });
+                                st.persisted.active_profile_id = pid;
+                                save_persisted(&paths.state_file, &st.persisted);
+                                st.status_message = Some(format!("Perfil sincronizado: {clean_email}"));
+                            }
+                            drop(st);
+                            let _ = proxy.send_event(UserEvent::SyncUi);
                         }
                     }
-                    drop(st);
-                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::CaptureLogin { site, username, password } => {
+                    if !site.is_empty() && !username.is_empty() && !password.is_empty() {
+                        let mut st = state.lock().unwrap();
+                        if st.persisted.offer_save_passwords {
+                            let already = st.persisted.credentials.iter().any(|c| {
+                                c.site.eq_ignore_ascii_case(&site)
+                                    && c.username.eq_ignore_ascii_case(&username)
+                                    && c.password == password
+                            });
+                            if !already {
+                                st.pending_cred_prompt = Some(PendingCredentialPrompt { site, username, password });
+                                drop(st);
+                                let _ = proxy.send_event(UserEvent::SyncUi);
+                            }
+                        }
+                    }
                 }
                 UserEvent::TabMedia { tab_id, has_media, is_playing } => {
                     let mut st = state.lock().unwrap();
@@ -744,6 +967,14 @@ fn main() {
                             if let Some(id) = v["id"].as_str() {
                                 let next_active = {
                                     let mut st = state.lock().unwrap();
+                                    if let Some(closed) = st.tabs.iter().find(|t| t.id == id).cloned() {
+                                        if closed.url != "parrot://settings" {
+                                            st.closed_tabs.push(closed);
+                                            if st.closed_tabs.len() > 15 {
+                                                st.closed_tabs.remove(0);
+                                            }
+                                        }
+                                    }
                                     st.tabs.retain(|t| t.id != id);
                                     if st.tabs.is_empty() {
                                         let url = search_home(&st.persisted.search_engine).to_string();
@@ -936,10 +1167,130 @@ fn main() {
                             let mut st = state.lock().unwrap();
                             let tab = st.tabs.iter().find(|t| t.id == st.active_tab_id).cloned();
                             if let Some(t) = tab {
-                                st.persisted.bookmarks.push(BookmarkItem { title: t.title, url: t.url });
+                                if let Some(pos) = st.persisted.bookmarks.iter().position(|b| b.url == t.url) {
+                                    st.persisted.bookmarks.remove(pos);
+                                    st.status_message = Some("Marcador eliminado".into());
+                                } else {
+                                    st.persisted.bookmarks.push(BookmarkItem { title: t.title, url: t.url });
+                                    st.status_message = Some("Marcador guardado".into());
+                                }
                                 save_persisted(&paths.state_file, &st.persisted);
-                                st.status_message = Some("Marcador guardado".into());
                             }
+                        }
+                        "reopen_closed_tab" => {
+                            let popped = state.lock().unwrap().closed_tabs.pop();
+                            if let Some(mut tab) = popped {
+                                let new_id = format!(
+                                    "tab-{}",
+                                    std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.as_millis())
+                                        .unwrap_or(0)
+                                );
+                                tab.id = new_id.clone();
+                                let (ua, tr, zoom) = {
+                                    let mut st = state.lock().unwrap();
+                                    st.tabs.push(tab.clone());
+                                    st.active_tab_id = new_id.clone();
+                                    st.overlay = "none".into();
+                                    let (_, tr, _) = layout_bounds(&window, &st);
+                                    let ua = ua_string(&st.persisted.ua_profile, &tab.url, false).to_string();
+                                    (ua, tr, st.persisted.text_zoom)
+                                };
+                                if let Some(wv) = create_tab_webview(&window, &tab, &ua, &paths, proxy.clone(), tr) {
+                                    let _ = wv.zoom(zoom as f64 / 100.0);
+                                    tab_webviews.insert(new_id, wv);
+                                }
+                            }
+                        }
+                        "create_profile" => {
+                            let name = v["name"].as_str().unwrap_or("Nuevo perfil").trim().to_string();
+                            let color = v["color"].as_str().unwrap_or("#C43E37").to_string();
+                            let ts = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0);
+                            let id = format!("prof-{ts}");
+                            let mut st = state.lock().unwrap();
+                            st.persisted.profiles.push(UserProfile {
+                                id: id.clone(),
+                                name: if name.is_empty() { "Nuevo perfil".into() } else { name.clone() },
+                                email: String::new(),
+                                provider: "local".into(),
+                                avatar_color: color,
+                                sync_enabled: false,
+                                last_synced: ts,
+                            });
+                            st.persisted.active_profile_id = id;
+                            save_persisted(&paths.state_file, &st.persisted);
+                            st.status_message = Some(format!("Perfil creado: {}", if name.is_empty() { "Nuevo perfil" } else { &name }));
+                        }
+                        "switch_profile" => {
+                            if let Some(pid) = v["id"].as_str() {
+                                let mut st = state.lock().unwrap();
+                                if let Some(p) = st.persisted.profiles.iter().find(|p| p.id == pid).cloned() {
+                                    st.persisted.active_profile_id = p.id;
+                                    save_persisted(&paths.state_file, &st.persisted);
+                                    st.status_message = Some(format!("Perfil activo: {}", p.name));
+                                }
+                            }
+                        }
+                        "toggle_profile_sync" => {
+                            if let Some(pid) = v["id"].as_str() {
+                                let ts = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_secs())
+                                    .unwrap_or(0);
+                                let mut st = state.lock().unwrap();
+                                if let Some(p) = st.persisted.profiles.iter_mut().find(|p| p.id == pid) {
+                                    p.sync_enabled = !p.sync_enabled;
+                                    if p.sync_enabled { p.last_synced = ts; }
+                                    save_persisted(&paths.state_file, &st.persisted);
+                                }
+                            }
+                        }
+                        "delete_profile" => {
+                            if let Some(pid) = v["id"].as_str() {
+                                let mut st = state.lock().unwrap();
+                                if st.persisted.profiles.len() > 1 {
+                                    st.persisted.profiles.retain(|p| p.id != pid);
+                                    if st.persisted.active_profile_id == pid {
+                                        st.persisted.active_profile_id = st.persisted.profiles[0].id.clone();
+                                    }
+                                    save_persisted(&paths.state_file, &st.persisted);
+                                }
+                            }
+                        }
+                        "set_autofill_prefs" => {
+                            let mut st = state.lock().unwrap();
+                            if let Some(b) = v["auto_detect_accounts"].as_bool() {
+                                st.persisted.auto_detect_accounts = b;
+                            }
+                            if let Some(b) = v["autofill_enabled"].as_bool() {
+                                st.persisted.autofill_enabled = b;
+                            }
+                            if let Some(b) = v["offer_save_passwords"].as_bool() {
+                                st.persisted.offer_save_passwords = b;
+                            }
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "save_pending_cred" => {
+                            let mut st = state.lock().unwrap();
+                            if let Some(p) = st.pending_cred_prompt.take() {
+                                let id = format!("c-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(1));
+                                st.persisted.credentials.push(SavedCredential {
+                                    id,
+                                    site: p.site,
+                                    username: p.username,
+                                    password: p.password,
+                                    note: String::new(),
+                                });
+                                save_persisted(&paths.state_file, &st.persisted);
+                                st.status_message = Some("Contraseña guardada en bóveda".into());
+                            }
+                        }
+                        "dismiss_pending_cred" => {
+                            state.lock().unwrap().pending_cred_prompt = None;
                         }
                         "clear_data" => {
                             let mut st = state.lock().unwrap();

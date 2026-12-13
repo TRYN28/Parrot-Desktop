@@ -947,6 +947,92 @@
     .toast.open {
       display: block;
     }
+
+    .profile-avatar-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 15px;
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      flex-shrink: 0;
+      transition: transform .18s cubic-bezier(.16, 1, .3, 1);
+    }
+    .profile-avatar-btn:hover { transform: scale(1.06); }
+    .profile-avatar-btn:active { transform: scale(.94); }
+
+    .star-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 14px;
+      display: grid;
+      place-items: center;
+      color: var(--text-muted);
+      transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), color .18s;
+      flex-shrink: 0;
+    }
+    .star-btn:hover { background: var(--surface-high); }
+    .star-btn.saved { color: var(--primary); transform: scale(1.1); }
+    .star-btn svg { width: 16px; height: 16px; }
+
+    .omnibox-suggest {
+      position: fixed;
+      top: 84px;
+      left: 160px;
+      right: 140px;
+      max-width: 720px;
+      background: var(--surface);
+      border-radius: 16px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, .18);
+      padding: 6px;
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+      z-index: 55;
+      animation: motionMenuIn .24s cubic-bezier(.16, 1, .3, 1) forwards;
+    }
+    .omnibox-suggest.open { display: flex; }
+    .suggest-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      border-radius: 11px;
+      font-size: 13px;
+      text-align: left;
+      width: 100%;
+    }
+    .suggest-item:hover { background: var(--surface-muted); }
+
+    .prof-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 10px 12px 10px;
+      background: var(--surface-muted);
+      border-radius: 14px;
+      margin-bottom: 6px;
+    }
+    .prof-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+      background: var(--primary-soft);
+      color: var(--primary);
+      margin-top: 3px;
+    }
+    .color-dot {
+      width: 20px;
+      height: 20px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: transform .16s;
+    }
+    .color-dot.active { transform: scale(1.2); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
   </style>
 </head>
 
@@ -978,11 +1064,15 @@
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
         </svg>
         <input id="omniboxInput" type="text" placeholder="Buscar o escribir dirección web..." />
+        <button class="star-btn" id="btnBookmarkStar" title="Guardar en marcadores" onclick="sendIpc('toggle_bookmark')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3.5 14.8 9l6 .8-4.3 4.2 1 6-5.5-2.9L6.5 20l1-6L3.2 9.8l6-.8z"/></svg>
+        </button>
       </div>
 
       <button class="icon-btn sq" id="btnAdDockToolbar" title="AdDock">
         <img src="data:image/png;base64,__ADDOCK_ICON_B64__" style="width:20px;height:20px;border-radius:5px;" />
       </button>
+      <button class="profile-avatar-btn" id="btnProfile" title="Perfil y sincronización" style="background:#C43E37;">P</button>
       <button class="icon-btn" id="btnMenu" title="Menú"><svg viewBox="0 0 24 24" fill="currentColor">
           <circle cx="12" cy="5.5" r="1.7" />
           <circle cx="12" cy="12" r="1.7" />
@@ -1004,6 +1094,13 @@
         <button class="pill-btn muted" onclick="sendIpc('dismiss_update')">Cerrar</button>
       </div>
     </div>
+    <div class="banner" id="savePasswordBanner" style="display:none;">
+      <span id="savePasswordText">¿Guardar contraseña para este sitio?</span>
+      <div style="display:flex;gap:6px;">
+        <button class="pill-btn" onclick="sendIpc('save_pending_cred')">Guardar</button>
+        <button class="pill-btn muted" onclick="sendIpc('dismiss_pending_cred')">Nunca</button>
+      </div>
+    </div>
     <div class="find-bar" id="findBar">
       <input id="findBarInput" placeholder="Buscar en la página..." onkeydown="if(event.key==='Enter')runFindBar();if(event.key==='Escape')closeFindBar();" />
       <button class="pill-btn soft" onclick="runFindBar()">Buscar</button>
@@ -1016,11 +1113,23 @@
   <!-- Backdrop to close dropdowns when clicking outside -->
   <div id="menuBackdrop" onclick="closeMenus()" style="position:fixed;inset:0;z-index:45;display:none;background:transparent;"></div>
 
+  <!-- Omnibox Suggestions -->
+  <div class="omnibox-suggest" id="omniboxSuggest"></div>
+
+  <!-- Profile Chrome Popover -->
+  <div class="dropdown" id="profileMenu" style="right:48px;width:296px;padding:12px;">
+    <div id="profileMenuBody"></div>
+  </div>
+
   <!-- 3-Dots Chrome Overflow Menu -->
   <div class="dropdown" id="overflowMenu">
     <button class="menu-item" onclick="closeMenus();sendIpc('new_tab',{})">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8v8M8 12h8"/></svg>
       <span>Nueva pestaña</span>
+    </button>
+    <button class="menu-item" id="menuReopenTab" onclick="closeMenus();sendIpc('reopen_closed_tab')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+      <span>Reabrir pestaña cerrada</span>
     </button>
     <button class="menu-item" onclick="closeMenus();sendIpc('new_tab',{incognito:true})">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5.5 5.8v5.5c0 4.4 2.8 8.2 6.5 9.7 3.7-1.5 6.5-5.3 6.5-9.7V5.8z"/></svg>
@@ -1227,19 +1336,21 @@
     function closeMenus() {
       const ov = document.getElementById('overflowMenu');
       const ad = document.getElementById('adDockMenu');
-      const anyOpen = ov.classList.contains('open') || ad.classList.contains('open');
+      const pm = document.getElementById('profileMenu');
+      const anyOpen = ov.classList.contains('open') || ad.classList.contains('open') || pm.classList.contains('open');
       document.getElementById('menuBackdrop').style.display = 'none';
+      document.getElementById('omniboxSuggest').classList.remove('open');
       if (!anyOpen) {
         sendIpc('set_menu_open', { open: false });
         return;
       }
-      [ov, ad].forEach(el => {
+      [ov, ad, pm].forEach(el => {
         if (el.classList.contains('open')) {
           el.classList.remove('open');
           el.classList.add('closing');
           setTimeout(() => {
             el.classList.remove('closing');
-            if (!ov.classList.contains('open') && !ad.classList.contains('open')) {
+            if (!ov.classList.contains('open') && !ad.classList.contains('open') && !pm.classList.contains('open')) {
               sendIpc('set_menu_open', { open: false });
             }
           }, 235);
@@ -1274,14 +1385,48 @@
     document.getElementById('btnHome').onclick = () => sendIpc('go_home');
     document.getElementById('btnMenu').onclick = () => toggleMenu('overflowMenu');
     document.getElementById('btnAdDockToolbar').onclick = () => toggleMenu('adDockMenu');
+    document.getElementById('btnProfile').onclick = () => toggleMenu('profileMenu');
 
     const omnibox = document.getElementById('omniboxInput');
+    const suggestBox = document.getElementById('omniboxSuggest');
     omnibox.addEventListener('focus', () => setTimeout(() => omnibox.select(), 20));
+    omnibox.addEventListener('input', () => {
+      if (!S) return;
+      const q = omnibox.value.trim().toLowerCase();
+      if (!q) { suggestBox.classList.remove('open'); return; }
+      const items = [...(S.bookmarks || []), ...(S.history || [])]
+        .filter(x => (x.title || '').toLowerCase().includes(q) || (x.url || '').toLowerCase().includes(q))
+        .slice(0, 6);
+      if (!items.length) { suggestBox.classList.remove('open'); return; }
+      suggestBox.innerHTML = items.map(x => `<button class="suggest-item" onmousedown="event.preventDefault();suggestBox.classList.remove('open');omnibox.blur();sendIpc('navigate',{input:'${escapeHtml(x.url)}'})"><span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;">${escapeHtml(x.title || x.url)}</span><span style="color:var(--text-muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(x.url)}</span></button>`).join('');
+      suggestBox.classList.add('open');
+      sendIpc('set_menu_open', { open: true });
+    });
+    omnibox.addEventListener('blur', () => setTimeout(() => {
+      suggestBox.classList.remove('open');
+      const ov = document.getElementById('overflowMenu').classList.contains('open');
+      const ad = document.getElementById('adDockMenu').classList.contains('open');
+      const pm = document.getElementById('profileMenu').classList.contains('open');
+      if (!ov && !ad && !pm) sendIpc('set_menu_open', { open: false });
+    }, 180));
     omnibox.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
+        suggestBox.classList.remove('open');
         omnibox.blur();
         sendIpc('navigate', { input: omnibox.value });
+      } else if (e.key === 'Escape') {
+        suggestBox.classList.remove('open');
+        omnibox.blur();
       }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); sendIpc('new_tab', {}); }
+      else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); sendIpc('reopen_closed_tab'); }
+      else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'w') { e.preventDefault(); if (S && S.active_tab_id) sendIpc('close_tab', { id: S.active_tab_id }); }
+      else if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); openFindBar(); }
+      else if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); omnibox.focus(); omnibox.select(); }
+      else if (e.key === 'Escape') { closeMenus(); closeFindBar(); if (currentOverlay !== 'none') openOverlay('none'); }
     });
 
     function openFindBar() {
@@ -1340,6 +1485,46 @@
       document.getElementById('defaultBrowserBanner').style.display = (!S.is_default_browser && !S.default_browser_prompt_dismissed) ? 'flex' : 'none';
       document.getElementById('updateBanner').style.display = S.available_update ? 'flex' : 'none';
       if (S.available_update) document.getElementById('updateBannerText').textContent = 'Nueva versión disponible: v' + S.available_update.version;
+      const pCred = S.pending_cred_prompt;
+      document.getElementById('savePasswordBanner').style.display = pCred ? 'flex' : 'none';
+      if (pCred) document.getElementById('savePasswordText').textContent = `¿Guardar contraseña para ${pCred.site} (${pCred.username})?`;
+      const starBtn = document.getElementById('btnBookmarkStar');
+      if (starBtn) {
+        starBtn.classList.toggle('saved', !!S.is_bookmarked);
+        starBtn.querySelector('svg').setAttribute('fill', S.is_bookmarked ? 'currentColor' : 'none');
+      }
+      const reopenBtn = document.getElementById('menuReopenTab');
+      if (reopenBtn) reopenBtn.style.opacity = S.can_reopen_tab ? '1' : '.45';
+
+      // Active Profile Avatar & Popover
+      const profiles = S.profiles || [];
+      const activeProf = profiles.find(p => p.id === S.active_profile_id) || profiles[0] || { id: 'default', name: 'Principal', email: '', provider: 'local', avatar_color: '#C43E37', sync_enabled: false };
+      const profBtn = document.getElementById('btnProfile');
+      if (profBtn) {
+        profBtn.style.background = activeProf.avatar_color || '#C43E37';
+        profBtn.textContent = (activeProf.name || 'P')[0].toUpperCase();
+        profBtn.title = activeProf.email ? `${activeProf.name} (${activeProf.email})` : activeProf.name;
+      }
+      const profMenuBody = document.getElementById('profileMenuBody');
+      if (profMenuBody) {
+        const provLabel = activeProf.provider === 'google' ? 'Google' : activeProf.provider === 'microsoft' ? 'Microsoft' : 'Local';
+        profMenuBody.innerHTML = `
+          <div class="prof-head">
+            <div class="profile-avatar-btn" style="width:40px;height:40px;border-radius:20px;font-size:16px;background:${activeProf.avatar_color || '#C43E37'};">${escapeHtml((activeProf.name || 'P')[0].toUpperCase())}</div>
+            <div style="min-width:0;flex:1;">
+              <div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(activeProf.name)}</div>
+              <div style="font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(activeProf.email || 'Sin cuenta vinculada')}</div>
+              <span class="prof-badge">${provLabel} · ${activeProf.sync_enabled ? 'Sincronizado' : 'Local'}</span>
+            </div>
+          </div>
+          <button class="menu-item" onclick="closeMenus();openSettingsSection('passwords')"><span>Gestor de contraseñas (${(S.credentials || []).length})</span></button>
+          <button class="menu-item" onclick="closeMenus();openSettingsSection('profiles')"><span>Administrar perfiles (${profiles.length})</span></button>
+          <button class="menu-item" onclick="sendIpc('toggle_profile_sync',{id:'${activeProf.id}'})"><span>${activeProf.sync_enabled ? 'Pausar sincronización' : 'Activar sincronización'}</span></button>
+          <div class="menu-sep"></div>
+          ${profiles.filter(p => p.id !== activeProf.id).slice(0, 3).map(p => `<button class="menu-item" onclick="closeMenus();sendIpc('switch_profile',{id:'${p.id}'})"><span class="profile-avatar-btn" style="width:22px;height:22px;border-radius:11px;font-size:11px;background:${p.avatar_color || '#C43E37'};">${escapeHtml((p.name || 'P')[0].toUpperCase())}</span><span>${escapeHtml(p.name)}</span></button>`).join('')}
+          <button class="menu-item" onclick="closeMenus();sendIpc('new_tab',{incognito:true})"><span>Abrir ventana de incógnito</span></button>
+        `;
+      }
 
       // Tab strip: create only new pills, never detach/re-append existing pills
       const strip = document.getElementById('tabStrip');
@@ -1511,13 +1696,46 @@
         </div></div>`;
       }
       if (sec === 'profiles' || sec === 'all') {
-        html += `<div class="cs-pane"><div class="cs-pane-title">Mis perfiles</div><div class="cs-card">
-          <button class="cs-row clickable" onclick="sendIpc('navigate',{input:'https://accounts.google.com'})"><div class="cs-row-ico">${ico.profiles}</div><div class="cs-row-main"><div class="cs-row-title">Cuenta de Google</div><div class="cs-row-sub">Inicia sesión y sincroniza tus servicios Google</div></div>${ico.chevron}</button>
-          <button class="cs-row clickable" onclick="sendIpc('navigate',{input:'https://login.live.com'})"><div class="cs-row-ico">${ico.profiles}</div><div class="cs-row-main"><div class="cs-row-title">Cuenta de Microsoft</div><div class="cs-row-sub">Conecta tu cuenta para Microsoft Rewards y Bing</div></div>${ico.chevron}</button>
+        const profiles = S.profiles || [];
+        const colors = ['#C43E37', '#4F6D7A', '#288E56', '#B36A2E', '#3D5A80'];
+        html += `<div class="cs-pane"><div class="cs-pane-title">Mis perfiles y sincronización</div>
+        <div class="cs-card">
+          <div class="cs-row"><div class="cs-row-ico">${ico.profiles}</div><div class="cs-row-main"><div class="cs-row-title">Reconocer cuentas de Google y Microsoft automáticamente</div><div class="cs-row-sub">Al iniciar sesión crea y sincroniza el perfil con ese correo como Chrome</div></div><label class="sw"><input type="checkbox" ${S.auto_detect_accounts ? 'checked' : ''} onchange="sendIpc('set_autofill_prefs',{auto_detect_accounts:this.checked})" /><span></span></label></div>
+          <button class="cs-row clickable" onclick="sendIpc('navigate',{input:'https://accounts.google.com'})"><div class="cs-row-ico">${ico.profiles}</div><div class="cs-row-main"><div class="cs-row-title">Iniciar sesión con Google</div><div class="cs-row-sub">Detecta tu correo automáticamente y crea tu perfil sincronizado</div></div>${ico.chevron}</button>
+          <button class="cs-row clickable" onclick="sendIpc('navigate',{input:'https://login.live.com'})"><div class="cs-row-ico">${ico.profiles}</div><div class="cs-row-main"><div class="cs-row-title">Iniciar sesión con Microsoft</div><div class="cs-row-sub">Conecta tu cuenta para sincronizar perfil y Microsoft Rewards</div></div>${ico.chevron}</button>
+        </div>
+        <div class="cs-card" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+          <div style="font-size:13.5px;font-weight:600;">Crear perfil local</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input class="field" id="newProfName" placeholder="Nombre del perfil (ej. Trabajo)" style="flex:1;min-width:180px;" />
+            <div style="display:flex;gap:6px;align-items:center;" id="profColorPicker">
+              ${colors.map((c, idx) => `<span class="color-dot ${idx === 0 ? 'active' : ''}" data-color="${c}" style="background:${c};" onclick="document.querySelectorAll('#profColorPicker .color-dot').forEach(x=>x.classList.remove('active'));this.classList.add('active');"></span>`).join('')}
+            </div>
+            <button class="pill-btn" onclick="var c=(document.querySelector('#profColorPicker .color-dot.active')||{}).dataset?.color||'#C43E37';sendIpc('create_profile',{name:newProfName.value,color:c});newProfName.value='';">Crear perfil</button>
+          </div>
+        </div>
+        <div class="cs-card">
+          ${profiles.map(p => `<div class="cs-row">
+            <div class="profile-avatar-btn" style="width:32px;height:32px;border-radius:16px;background:${p.avatar_color || '#C43E37'};">${escapeHtml((p.name || 'P')[0].toUpperCase())}</div>
+            <div class="cs-row-main">
+              <div class="cs-row-title">${escapeHtml(p.name)} ${p.id === S.active_profile_id ? '<span class="prof-badge" style="margin-left:6px;">Activo</span>' : ''}</div>
+              <div class="cs-row-sub">${escapeHtml(p.email || 'Perfil local')} · ${p.provider === 'google' ? 'Google' : p.provider === 'microsoft' ? 'Microsoft' : 'Local'} · ${p.sync_enabled ? 'Sincronizado' : 'Sin sincronizar'}</div>
+            </div>
+            <div class="seg-row">
+              ${p.id !== S.active_profile_id ? `<button class="pill-btn soft" onclick="sendIpc('switch_profile',{id:'${p.id}'})">Usar</button>` : ''}
+              <button class="pill-btn muted" onclick="sendIpc('toggle_profile_sync',{id:'${p.id}'})">${p.sync_enabled ? 'Pausar sync' : 'Sincronizar'}</button>
+              ${profiles.length > 1 ? `<button class="pill-btn danger" onclick="sendIpc('delete_profile',{id:'${p.id}'})">Borrar</button>` : ''}
+            </div>
+          </div>`).join('')}
         </div></div>`;
       }
       if (sec === 'passwords' || sec === 'all') {
-        html += `<div class="cs-pane"><div class="cs-pane-title">Autocompletar y contraseñas</div><div class="cs-card" style="padding:16px;display:flex;flex-direction:column;gap:10px;">
+        html += `<div class="cs-pane"><div class="cs-pane-title">Autocompletar y contraseñas</div>
+        <div class="cs-card">
+          <div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">Ofrecer guardar contraseñas</div><div class="cs-row-sub">Pregunta si quieres guardar tus credenciales al iniciar sesión</div></div><label class="sw"><input type="checkbox" ${S.offer_save_passwords ? 'checked' : ''} onchange="sendIpc('set_autofill_prefs',{offer_save_passwords:this.checked})" /><span></span></label></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">Autocompletar correos y contraseñas</div><div class="cs-row-sub">Muestra sugerencias flotantes al tocar campos de usuario o clave</div></div><label class="sw"><input type="checkbox" ${S.autofill_enabled ? 'checked' : ''} onchange="sendIpc('set_autofill_prefs',{autofill_enabled:this.checked})" /><span></span></label></div>
+        </div>
+        <div class="cs-card" style="padding:16px;display:flex;flex-direction:column;gap:10px;">
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
             <input class="field" id="pwSite" placeholder="Sitio (ej. google.com)" />
             <input class="field" id="pwUser" placeholder="Usuario o correo" />
@@ -1527,7 +1745,7 @@
             <button class="pill-btn" onclick="sendIpc('save_cred',{site:pwSite.value,username:pwUser.value,password:pwPass.value})">Guardar credencial</button>
           </div>
         </div>
-        ${S.credentials.length ? `<div class="cs-card">${S.credentials.map(c => `<div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(c.site)}</div><div class="cs-row-sub">${escapeHtml(c.username)}</div></div><button class="pill-btn danger" onclick="sendIpc('delete_cred',{id:'${c.id}'})">Borrar</button></div>`).join('')}</div>` : `<div class="cs-card"><div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">Bóveda vacía</div><div class="cs-row-sub">Agrega tus cuentas arriba para guardarlas localmente</div></div></div></div>`}
+        ${S.credentials.length ? `<div class="cs-card">${S.credentials.map(c => `<div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(c.site)}</div><div class="cs-row-sub">${escapeHtml(c.username)} · <span id="pwMask_${c.id}">••••••••</span></div></div><div class="seg-row"><button class="pill-btn soft" onclick="var el=document.getElementById('pwMask_${c.id}');el.textContent=el.textContent==='••••••••'?'${escapeHtml(c.password)}':'••••••••'">Ver</button><button class="pill-btn danger" onclick="sendIpc('delete_cred',{id:'${c.id}'})">Borrar</button></div></div>`).join('')}</div>` : `<div class="cs-card"><div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">Bóveda vacía</div><div class="cs-row-sub">Agrega tus cuentas arriba o inicia sesión en cualquier web</div></div></div></div>`}
         </div>`;
       }
       if (sec === 'rewards' || sec === 'all') {
@@ -1571,7 +1789,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.1.10</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.2.0</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }

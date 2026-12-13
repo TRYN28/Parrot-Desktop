@@ -63,6 +63,36 @@ pub struct AppUpdateInfo {
 }
 
 fn default_true() -> bool { true }
+fn default_profile_id() -> String { "default".to_string() }
+fn default_profiles() -> Vec<UserProfile> {
+    vec![UserProfile {
+        id: "default".to_string(),
+        name: "Principal".to_string(),
+        email: String::new(),
+        provider: "local".to_string(),
+        avatar_color: "#C43E37".to_string(),
+        sync_enabled: false,
+        last_synced: 0,
+    }]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserProfile {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+    pub provider: String, // "google" | "microsoft" | "local"
+    pub avatar_color: String,
+    pub sync_enabled: bool,
+    pub last_synced: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingCredentialPrompt {
+    pub site: String,
+    pub username: String,
+    pub password: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedState {
@@ -85,6 +115,16 @@ pub struct PersistedState {
     pub rewards_desktop_searches: i32,
     pub rewards_delay_seconds: i32,
     pub default_browser_prompt_dismissed: bool,
+    #[serde(default = "default_profiles")]
+    pub profiles: Vec<UserProfile>,
+    #[serde(default = "default_profile_id")]
+    pub active_profile_id: String,
+    #[serde(default = "default_true")]
+    pub auto_detect_accounts: bool,
+    #[serde(default = "default_true")]
+    pub autofill_enabled: bool,
+    #[serde(default = "default_true")]
+    pub offer_save_passwords: bool,
     pub bookmarks: Vec<BookmarkItem>,
     pub history: Vec<HistoryItem>,
     pub credentials: Vec<SavedCredential>,
@@ -112,6 +152,11 @@ impl Default for PersistedState {
             rewards_desktop_searches: 10,
             rewards_delay_seconds: 8,
             default_browser_prompt_dismissed: false,
+            profiles: default_profiles(),
+            active_profile_id: default_profile_id(),
+            auto_detect_accounts: true,
+            autofill_enabled: true,
+            offer_save_passwords: true,
             bookmarks: vec![
                 BookmarkItem { title: "Google".into(), url: "https://www.google.com".into() },
                 BookmarkItem { title: "Bing (Rewards)".into(), url: "https://www.bing.com".into() },
