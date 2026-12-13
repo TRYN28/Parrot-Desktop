@@ -283,8 +283,13 @@
       inset: 86px 0 0 0;
       background: var(--bg);
       overflow-y: auto;
-      padding: 18px;
+      padding: 24px;
       display: none;
+    }
+    .overlay-root > * {
+      max-width: 680px;
+      margin-left: auto;
+      margin-right: auto;
     }
 
     .overlay-root.open {
@@ -980,19 +985,19 @@
       <span>Nueva ventana de incógnito</span>
     </button>
     <div class="menu-sep"></div>
-    <button class="menu-item" onclick="closeMenus();openOverlay('extensions')">
+    <button class="menu-item" onclick="closeMenus();openSettingsSection('extensions')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4a2 2 0 1 1 2 2h2a1 1 0 0 1 1 1v3a2 2 0 1 0 0 4v3a1 1 0 0 1-1 1h-3a2 2 0 1 0-4 0H7a1 1 0 0 1-1-1v-3a2 2 0 1 1 0-4V7a1 1 0 0 1 1-1h3a2 2 0 0 1 4-2z"/></svg>
       <span>Extensiones</span>
     </button>
-    <button class="menu-item" onclick="closeMenus();openOverlay('library')">
+    <button class="menu-item" onclick="closeMenus();openSettingsSection('library')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v4.8l3.2 1.8"/></svg>
       <span>Historial y Marcadores</span>
     </button>
-    <button class="menu-item" onclick="closeMenus();openOverlay('downloads')">
+    <button class="menu-item" onclick="closeMenus();openSettingsSection('downloads')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
       <span>Descargas</span>
     </button>
-    <button class="menu-item" onclick="closeMenus();openOverlay('passwords')">
+    <button class="menu-item" onclick="closeMenus();openSettingsSection('passwords')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="3.5"/><path d="M12.5 12H20v3m-3-3v2.5"/></svg>
       <span>Gestor de contraseñas</span>
     </button>
@@ -1331,6 +1336,12 @@
     }
 
     let csActiveSection = 'privacy';
+    function openSettingsSection(sec) {
+      csActiveSection = sec || 'privacy';
+      openOverlay('none');
+      sendIpc('open_settings_tab');
+    }
+
     function renderChromeSettings() {
       if (!S) return;
       const ico = {
@@ -1359,17 +1370,15 @@
         { id: 'search', label: 'Buscador', icon: ico.search },
         { id: 'defaultBr', label: 'Navegador predeterminado', icon: ico.defaultBr },
         { sep: true },
+        { id: 'library', label: 'Marcadores e Historial', icon: ico.rewards },
         { id: 'downloads', label: 'Descargas', icon: ico.downloads },
-        { id: 'extensions', label: 'Extensiones', icon: ico.extensions, ext: true },
+        { id: 'extensions', label: 'Extensiones', icon: ico.extensions },
         { id: 'about', label: 'Información de Parrot', icon: ico.about }
       ];
 
       const sidebar = document.getElementById('csSidebar');
       sidebar.innerHTML = navItems.map(item => {
         if (item.sep) return `<div class="cs-sep"></div>`;
-        if (item.ext) {
-          return `<button class="cs-nav-item" onclick="openOverlay('extensions')">${item.icon}<span>${item.label}</span></button>`;
-        }
         return `<button class="cs-nav-item ${csActiveSection === item.id ? 'active' : ''}" onclick="csActiveSection='${item.id}';renderChromeSettings()">${item.icon}<span>${item.label}</span></button>`;
       }).join('');
 
@@ -1424,9 +1433,18 @@
         </div></div>`;
       }
       if (sec === 'passwords' || sec === 'all') {
-        html += `<div class="cs-pane"><div class="cs-pane-title">Autocompletar y contraseñas</div><div class="cs-card">
-          <button class="cs-row clickable" onclick="openOverlay('passwords')"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">Gestor de contraseñas de Parrot</div><div class="cs-row-sub">${S.credentials.length} credencial(es) guardada(s) en la bóveda local</div></div>${ico.chevron}</button>
-        </div></div>`;
+        html += `<div class="cs-pane"><div class="cs-pane-title">Autocompletar y contraseñas</div><div class="cs-card" style="padding:16px;display:flex;flex-direction:column;gap:10px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <input class="field" id="pwSite" placeholder="Sitio (ej. google.com)" />
+            <input class="field" id="pwUser" placeholder="Usuario o correo" />
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input class="field" id="pwPass" type="password" placeholder="Contraseña" style="flex:1;" />
+            <button class="pill-btn" onclick="sendIpc('save_cred',{site:pwSite.value,username:pwUser.value,password:pwPass.value})">Guardar credencial</button>
+          </div>
+        </div>
+        ${S.credentials.length ? `<div class="cs-card">${S.credentials.map(c => `<div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(c.site)}</div><div class="cs-row-sub">${escapeHtml(c.username)}</div></div><button class="pill-btn danger" onclick="sendIpc('delete_cred',{id:'${c.id}'})">Borrar</button></div>`).join('')}</div>` : `<div class="cs-card"><div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">Bóveda vacía</div><div class="cs-row-sub">Agrega tus cuentas arriba para guardarlas localmente</div></div></div></div>`}
+        </div>`;
       }
       if (sec === 'rewards' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Microsoft Rewards</div><div class="cs-card">
@@ -1441,8 +1459,31 @@
       }
       if (sec === 'downloads' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Descargas</div><div class="cs-card">
-          <button class="cs-row clickable" onclick="openOverlay('downloads')"><div class="cs-row-ico">${ico.downloads}</div><div class="cs-row-main"><div class="cs-row-title">Ver descargas y música/video guardados</div><div class="cs-row-sub">${S.downloads.length} archivo(s) en Descargas\\AdDock</div></div>${ico.chevron}</button>
+          ${S.downloads.length === 0 ? `<div class="cs-row"><div class="cs-row-ico">${ico.downloads}</div><div class="cs-row-main"><div class="cs-row-title">Sin descargas todavía</div><div class="cs-row-sub">Los archivos y canciones descargadas aparecerán en Descargas\\AdDock</div></div></div>` : S.downloads.map(d => `<div class="cs-row"><div class="cs-row-ico">${ico.downloads}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(d.file_name)}</div><div class="cs-row-sub">${escapeHtml(d.path)}</div></div><button class="pill-btn soft" onclick="sendIpc('open_file',{path:'${escapeHtml(d.path.replace(/\\/g, '\\\\'))}'})">Abrir</button></div>`).join('')}
         </div></div>`;
+      }
+      if (sec === 'library' || sec === 'all') {
+        html += `<div class="cs-pane"><div class="cs-pane-title">Marcadores e Historial</div><div class="cs-card">
+          <div class="cs-row"><div class="cs-row-ico">${ico.rewards}</div><div class="cs-row-main"><div class="cs-row-title">Marcadores guardados (${S.bookmarks.length})</div><div class="cs-row-sub">Haz clic en cualquiera para abrirlo en una pestaña</div></div></div>
+          ${S.bookmarks.map(b => `<button class="cs-row clickable" onclick="sendIpc('navigate',{input:'${escapeHtml(b.url)}'})"><div class="cs-row-ico">${ico.search}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(b.title)}</div><div class="cs-row-sub">${escapeHtml(b.url)}</div></div>${ico.chevron}</button>`).join('')}
+        </div>
+        ${S.history.length ? `<div class="cs-card">${S.history.slice(0, 15).map(h => `<button class="cs-row clickable" onclick="sendIpc('navigate',{input:'${escapeHtml(h.url)}'})"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(h.title)}</div><div class="cs-row-sub">${escapeHtml(h.url)}</div></div>${ico.chevron}</button>`).join('')}</div>` : ''}
+        </div>`;
+      }
+      if (sec === 'extensions' || sec === 'all') {
+        html += `<div class="cs-pane"><div class="cs-pane-title">Extensiones (Rust)</div><div class="cs-card">
+          <div class="cs-row"><div class="cs-row-ico">${ico.extensions}</div><div class="cs-row-main"><div class="cs-row-title">Modo desarrollador</div><div class="cs-row-sub">Permite cargar extensiones descomprimidas desde una carpeta</div></div><label class="sw"><input type="checkbox" ${S.developer_mode ? 'checked' : ''} onchange="sendIpc('set_dev_mode',{enabled:this.checked})" /><span></span></label></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.downloads}</div><div class="cs-row-main"><div class="cs-row-title">Instalar o explorar tiendas</div><div class="cs-row-sub">Importa .crx/.zip o instala desde Chrome Web Store y Edge Add-ons</div></div>
+            <div class="seg-row">
+              <button class="pill-btn soft" onclick="sendIpc('import_ext_file')">Importar .crx/.zip</button>
+              ${S.developer_mode ? `<button class="pill-btn soft" onclick="sendIpc('import_ext_folder')">Cargar carpeta</button>` : ''}
+              <button class="pill-btn muted" onclick="sendIpc('navigate',{input:'https://chromewebstore.google.com'})">Chrome Store</button>
+              <button class="pill-btn muted" onclick="sendIpc('navigate',{input:'https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home'})">Edge Add-ons</button>
+            </div>
+          </div>
+        </div>
+        <div class="cs-card">${S.extensions.map(e => `<div class="cs-row"><div class="cs-row-ico">${ico.extensions}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(e.name)} v${escapeHtml(e.version)}</div><div class="cs-row-sub">MV${e.manifest_version} · ${e.content_script_count} script(s)</div></div>${e.id !== 'addocks_ext' ? `<button class="pill-btn danger" style="margin-right:8px;" onclick="sendIpc('remove_ext',{id:'${e.id}'})">Eliminar</button>` : ''}<label class="sw"><input type="checkbox" ${e.enabled ? 'checked' : ''} onchange="sendIpc('toggle_ext',{id:'${e.id}',enabled:this.checked})" /><span></span></label></div>`).join('')}</div>
+        </div>`;
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
