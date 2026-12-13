@@ -743,8 +743,15 @@ fn main() {
                                 st.tabs.retain(|t| t.id != id);
                                 if st.tabs.is_empty() {
                                     let url = search_home(&st.persisted.search_engine).to_string();
+                                    let fid = format!(
+                                        "tab-{}",
+                                        std::time::SystemTime::now()
+                                            .duration_since(std::time::UNIX_EPOCH)
+                                            .map(|d| d.as_millis())
+                                            .unwrap_or(0)
+                                    );
                                     let fresh = BrowserTab {
-                                        id: "tab-fresh".into(),
+                                        id: fid,
                                         title: "Inicio".into(),
                                         url: url.clone(),
                                         is_incognito: false,
@@ -755,7 +762,9 @@ fn main() {
                                     st.active_tab_id = fresh.id.clone();
                                     let (_, tr, _) = layout_bounds(&window, &st);
                                     let ua = ua_string(&st.persisted.ua_profile, &url, false);
+                                    let zoom = st.persisted.text_zoom;
                                     if let Some(wv) = create_tab_webview(&window, &fresh, ua, &paths, proxy.clone(), tr) {
+                                        let _ = wv.zoom(zoom as f64 / 100.0);
                                         tab_webviews.insert(fresh.id, wv);
                                     }
                                 } else if st.active_tab_id == id {

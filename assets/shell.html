@@ -1341,7 +1341,7 @@
       document.getElementById('updateBanner').style.display = S.available_update ? 'flex' : 'none';
       if (S.available_update) document.getElementById('updateBannerText').textContent = 'Nueva versión disponible: v' + S.available_update.version;
 
-      // Tab strip with uninterrupted open/close Motion animations (reuse DOM nodes by tab id)
+      // Tab strip: create only new pills, never detach/re-append existing pills
       const strip = document.getElementById('tabStrip');
       const prevIds = window.__knownTabIds || new Set();
       const nextIds = new Set(S.tabs.map(t => t.id));
@@ -1349,11 +1349,20 @@
       strip.querySelectorAll('.tab-pill[data-tab-id]').forEach(el => {
         existingMap[el.getAttribute('data-tab-id')] = el;
       });
-      const oldPlus = strip.querySelector('.strip-btn');
-      if (oldPlus) oldPlus.remove();
+      let plus = strip.querySelector('.strip-btn');
+      if (!plus) {
+        plus = document.createElement('button');
+        plus.className = 'strip-btn';
+        plus.innerHTML = '+';
+        plus.onclick = () => sendIpc('new_tab', {});
+        strip.appendChild(plus);
+      }
 
       Object.keys(existingMap).forEach(id => {
-        if (!nextIds.has(id)) existingMap[id].remove();
+        if (!nextIds.has(id)) {
+          existingMap[id].remove();
+          delete existingMap[id];
+        }
       });
 
       S.tabs.forEach(t => {
@@ -1363,27 +1372,24 @@
           btn = document.createElement('div');
           btn.setAttribute('data-tab-id', t.id);
           btn.className = 'tab-pill' + (isNew ? ' opening' : '');
+          if (isNew) {
+            btn.addEventListener('animationend', () => btn.classList.remove('opening'), { once: true });
+          }
           btn.innerHTML = `<img src="data:image/png;base64,__PARROT_LOGO_B64__" /><span class="tab-title"></span><button class="tab-close">×</button>`;
           btn.onclick = () => { closeMenus(); openOverlay('none'); sendIpc('select_tab', { id: t.id }); };
           btn.querySelector('.tab-close').onclick = (e) => {
             e.stopPropagation();
+            if (btn.classList.contains('closing')) return;
             btn.classList.remove('opening');
             btn.classList.add('closing');
-            setTimeout(() => sendIpc('close_tab', { id: t.id }), 350);
+            setTimeout(() => sendIpc('close_tab', { id: t.id }), 340);
           };
-          strip.appendChild(btn);
-        } else {
-          strip.appendChild(btn);
+          strip.insertBefore(btn, plus);
         }
         btn.classList.toggle('active', t.id === S.active_tab_id);
         btn.querySelector('.tab-title').textContent = t.is_incognito ? 'Incógnito' : (t.title || 'Pestaña');
       });
       window.__knownTabIds = nextIds;
-      const plus = document.createElement('button');
-      plus.className = 'strip-btn';
-      plus.innerHTML = '+';
-      plus.onclick = () => sendIpc('new_tab', {});
-      strip.appendChild(plus);
 
       // Floating media & download controls are rendered in bottom-right dock_wv
       document.getElementById('floatingDock').style.display = 'none';
@@ -1565,7 +1571,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.1.8</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.1.9</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }
