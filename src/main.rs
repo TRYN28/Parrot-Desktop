@@ -234,6 +234,7 @@ fn create_tab_webview(
     WebViewBuilder::new()
         .with_url(&tab.url)
         .with_incognito(tab.is_incognito)
+        .with_background_color((247, 246, 243, 255))
         .with_user_agent(ua)
         .with_initialization_script(&init_js)
         .with_bounds(bounds)
@@ -543,8 +544,11 @@ fn main() {
                     let is_internal_tab = active_url == "parrot://settings";
                     let hide_tabs = st.overlay != "none" || is_internal_tab;
                     for (id, wv) in &tab_webviews {
-                        let _ = wv.set_bounds(tr);
-                        let _ = wv.set_visible(!hide_tabs && id == &st.active_tab_id);
+                        let show_tab = !hide_tabs && id == &st.active_tab_id;
+                        if show_tab {
+                            let _ = wv.set_bounds(tr);
+                        }
+                        let _ = wv.set_visible(show_tab);
                     }
                     let full_shell = st.overlay != "none" || st.menu_open || is_internal_tab;
                     let show_dock = st.persisted.show_media_dock && is_media_site(&active_url) && !full_shell;
@@ -738,38 +742,45 @@ fn main() {
                         }
                         "close_tab" => {
                             if let Some(id) = v["id"].as_str() {
-                                tab_webviews.remove(id);
-                                let mut st = state.lock().unwrap();
-                                st.tabs.retain(|t| t.id != id);
-                                if st.tabs.is_empty() {
-                                    let url = search_home(&st.persisted.search_engine).to_string();
-                                    let fid = format!(
-                                        "tab-{}",
-                                        std::time::SystemTime::now()
-                                            .duration_since(std::time::UNIX_EPOCH)
-                                            .map(|d| d.as_millis())
-                                            .unwrap_or(0)
-                                    );
-                                    let fresh = BrowserTab {
-                                        id: fid,
-                                        title: "Inicio".into(),
-                                        url: url.clone(),
-                                        is_incognito: false,
-                                        is_desktop: false,
-                                        is_loading: false,
-                                    };
-                                    st.tabs.push(fresh.clone());
-                                    st.active_tab_id = fresh.id.clone();
-                                    let (_, tr, _) = layout_bounds(&window, &st);
-                                    let ua = ua_string(&st.persisted.ua_profile, &url, false);
-                                    let zoom = st.persisted.text_zoom;
-                                    if let Some(wv) = create_tab_webview(&window, &fresh, ua, &paths, proxy.clone(), tr) {
-                                        let _ = wv.zoom(zoom as f64 / 100.0);
-                                        tab_webviews.insert(fresh.id, wv);
+                                let next_active = {
+                                    let mut st = state.lock().unwrap();
+                                    st.tabs.retain(|t| t.id != id);
+                                    if st.tabs.is_empty() {
+                                        let url = search_home(&st.persisted.search_engine).to_string();
+                                        let fid = format!(
+                                            "tab-{}",
+                                            std::time::SystemTime::now()
+                                                .duration_since(std::time::UNIX_EPOCH)
+                                                .map(|d| d.as_millis())
+                                                .unwrap_or(0)
+                                        );
+                                        let fresh = BrowserTab {
+                                            id: fid,
+                                            title: "Inicio".into(),
+                                            url: url.clone(),
+                                            is_incognito: false,
+                                            is_desktop: false,
+                                            is_loading: false,
+                                        };
+                                        st.tabs.push(fresh.clone());
+                                        st.active_tab_id = fresh.id.clone();
+                                        let (_, tr, _) = layout_bounds(&window, &st);
+                                        let ua = ua_string(&st.persisted.ua_profile, &url, false);
+                                        let zoom = st.persisted.text_zoom;
+                                        if let Some(wv) = create_tab_webview(&window, &fresh, ua, &paths, proxy.clone(), tr) {
+                                            let _ = wv.zoom(zoom as f64 / 100.0);
+                                            tab_webviews.insert(fresh.id.clone(), wv);
+                                        }
+                                    } else if st.active_tab_id == id {
+                                        st.active_tab_id = st.tabs.last().unwrap().id.clone();
                                     }
-                                } else if st.active_tab_id == id {
-                                    st.active_tab_id = st.tabs.last().unwrap().id.clone();
+                                    st.active_tab_id.clone()
+                                };
+                                // Reveal next active tab BEFORE dropping the closed WebView to avoid white flash
+                                if let Some(next_wv) = tab_webviews.get(&next_active) {
+                                    let _ = next_wv.set_visible(true);
                                 }
+                                tab_webviews.remove(id);
                             }
                         }
                         "go_back" => {
