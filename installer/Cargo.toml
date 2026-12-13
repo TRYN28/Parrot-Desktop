@@ -1,13 +1,11 @@
 [package]
 name = "parrot_installer"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 build = "build.rs"
 
 [dependencies]
-tao = "0.30"
-wry = "0.47"
-image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
 
 [build-dependencies]
 winresource = "0.1"
