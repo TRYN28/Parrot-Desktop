@@ -454,7 +454,7 @@ fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect, Rect) {
         .tabs
         .iter()
         .find(|t| t.id == state.active_tab_id)
-        .map(|t| t.url == "parrot://settings")
+        .map(|t| t.url == "parrot://settings" || t.url == "parrot://newtab")
         .unwrap_or(false);
     let full_shell = state.overlay != "none" || state.menu_open || is_internal_tab;
     let sidebar_w = if state.persisted.vertical_tabs && !full_shell {
@@ -776,7 +776,7 @@ fn main() {
                         .find(|t| t.id == st.active_tab_id)
                         .map(|t| t.url.clone())
                         .unwrap_or_default();
-                    let is_internal_tab = active_url == "parrot://settings";
+                    let is_internal_tab = active_url == "parrot://settings" || active_url == "parrot://newtab";
                     let hide_tabs = st.overlay != "none" || is_internal_tab;
                     let split_id = st.split_tab_id.clone().filter(|sid| sid != &st.active_tab_id && tab_webviews.contains_key(sid));
                     let phys = window.inner_size();
@@ -1066,34 +1066,22 @@ fn main() {
                                     .map(|d| d.as_millis())
                                     .unwrap_or(0)
                             );
-                            let (tab, ua, tr, zoom) = {
-                                let mut st = state.lock().unwrap();
-                                let url = search_home(&st.persisted.search_engine).to_string();
-                                let tab = BrowserTab {
-                                    id: id.clone(),
-                                    title: if incog { "Incógnito".into() } else { "Nueva pestaña".into() },
-                                    url: url.clone(),
-                                    is_incognito: incog,
-                                    is_desktop: false,
-                                    is_loading: false,
-                                    is_pinned: false,
-                                    is_muted: false,
-                                    is_playing_audio: false,
-                                    favicon: String::new(),
-                                    group_id: None,
-                                };
-                                st.tabs.push(tab.clone());
-                                st.active_tab_id = id.clone();
-                                st.overlay = "none".into();
-                                let (_, tr, _) = layout_bounds(&window, &st);
-                                let ua = ua_string(&st.persisted.ua_profile, &url, false).to_string();
-                                let zoom = st.persisted.text_zoom;
-                                (tab, ua, tr, zoom)
-                            };
-                            if let Some(wv) = create_tab_webview(&window, &tab, &ua, &paths, proxy.clone(), tr) {
-                                let _ = wv.zoom(zoom as f64 / 100.0);
-                                tab_webviews.insert(id, wv);
-                            }
+                            let mut st = state.lock().unwrap();
+                            st.tabs.push(BrowserTab {
+                                id: id.clone(),
+                                title: if incog { "Incógnito".into() } else { "Nueva pestaña".into() },
+                                url: "parrot://newtab".into(),
+                                is_incognito: incog,
+                                is_desktop: false,
+                                is_loading: false,
+                                is_pinned: false,
+                                is_muted: false,
+                                is_playing_audio: false,
+                                favicon: String::new(),
+                                group_id: None,
+                            });
+                            st.active_tab_id = id;
+                            st.overlay = "none".into();
                         }
                         "select_tab" => {
                             if let Some(id) = v["id"].as_str() {
@@ -1527,7 +1515,7 @@ fn main() {
                                     }
                                 };
                                 if let Some((dup, ua, tr, zoom)) = dup_opt {
-                                    if dup.url != "parrot://settings" {
+                                    if dup.url != "parrot://settings" && dup.url != "parrot://newtab" {
                                         if let Some(wv) = create_tab_webview(&window, &dup, &ua, &paths, proxy.clone(), tr) {
                                             let _ = wv.zoom(zoom as f64 / 100.0);
                                             tab_webviews.insert(new_id, wv);

@@ -149,21 +149,39 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      min-width: 136px;
-      max-width: 230px;
+      min-width: 140px;
+      max-width: 236px;
       height: 36px;
       padding: 0 12px;
       border-radius: 12px 12px 0 0;
       background: transparent;
       color: var(--text-muted);
       font-size: 13px;
+      position: relative;
       transition: background .18s ease, color .18s ease;
+    }
+
+    .tab-pill:not(.active):not(:hover)::after {
+      content: '';
+      position: absolute;
+      right: -2px;
+      top: 9px;
+      bottom: 9px;
+      width: 1px;
+      background: var(--surface-high);
+    }
+
+    .tab-pill:not(.active):hover {
+      background: rgba(128, 134, 139, .14);
+      color: var(--text);
+      border-radius: 10px 10px 0 0;
     }
 
     .tab-pill.active {
       background: var(--surface);
       color: var(--text);
       font-weight: 600;
+      box-shadow: 0 0 12px rgba(0, 0, 0, .06);
     }
 
     .tab-pill img {
@@ -248,7 +266,114 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 0 16px;
+      padding: 0 14px;
+      transition: background .18s ease, box-shadow .18s ease;
+    }
+    .omnibox:focus-within {
+      background: var(--surface);
+      box-shadow: 0 0 0 2px var(--primary-soft), 0 4px 14px rgba(0, 0, 0, .08);
+    }
+
+    .toolbar-sep {
+      width: 1px;
+      height: 20px;
+      background: var(--surface-high);
+      margin: 0 2px;
+      flex-shrink: 0;
+    }
+
+    .menu-kbd {
+      margin-left: auto;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    /* Chrome-Style New Tab Page */
+    .newtab-view {
+      position: fixed;
+      inset: 98px 0 0 0;
+      width: 100%;
+      background: var(--bg);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 24px 72px 24px;
+      z-index: 28;
+      overflow-y: auto;
+    }
+    .newtab-view.open {
+      display: flex;
+      animation: motionOverlayIn .36s cubic-bezier(.16, 1, .3, 1) forwards;
+    }
+    .ntp-brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 26px;
+    }
+    .ntp-brand img { width: 48px; height: 48px; border-radius: 12px; }
+    .ntp-brand span { font-size: 36px; font-weight: 700; letter-spacing: -.5px; color: var(--text); }
+    .ntp-search {
+      width: 100%;
+      max-width: 600px;
+      height: 48px;
+      border-radius: 24px;
+      background: var(--surface);
+      box-shadow: 0 4px 18px rgba(0, 0, 0, .09);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 20px;
+      margin-bottom: 30px;
+    }
+    .ntp-search input {
+      flex: 1;
+      font-size: 15.5px;
+      color: var(--text);
+      user-select: text;
+    }
+    .ntp-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(96px, 112px));
+      gap: 12px;
+      justify-content: center;
+    }
+    .ntp-tile {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 9px;
+      padding: 14px 8px;
+      border-radius: 14px;
+      transition: background .16s ease, transform .18s cubic-bezier(.16, 1, .3, 1);
+    }
+    .ntp-tile:hover { background: var(--surface-muted); transform: translateY(-2px); }
+    .ntp-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 24px;
+      background: var(--surface);
+      display: grid;
+      place-items: center;
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--primary);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, .07);
+    }
+    .ntp-lbl {
+      font-size: 12.5px;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 96px;
+    }
+    .ext-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 12px;
     }
 
     .omnibox input {
@@ -1284,12 +1409,14 @@
         </button>
       </div>
 
+      <button class="pill-btn soft" id="btnSplitChip" style="display:none;padding:6px 12px;font-size:12.5px;" onclick="sendIpc('toggle_split_view',{})">Vista dividida ×</button>
       <button class="icon-btn sq" id="btnDownloadsToolbar" title="Descargas recientes" onclick="toggleMenu('downloadsMenu')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14"/></svg>
       </button>
       <button class="icon-btn sq" id="btnAdDockToolbar" title="AdDock">
         <img src="data:image/png;base64,__ADDOCK_ICON_B64__" style="width:20px;height:20px;border-radius:5px;" />
       </button>
+      <div class="toolbar-sep"></div>
       <button class="profile-avatar-btn" id="btnProfile" title="Perfil y sincronización" style="background:#3A6B88;">P</button>
       <button class="icon-btn" id="btnMenu" title="Menú"><svg viewBox="0 0 24 24" fill="currentColor">
           <circle cx="12" cy="5.5" r="1.7" />
@@ -1345,10 +1472,12 @@
     <button class="menu-item" onclick="closeMenus();sendIpc('new_tab',{})">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8v8M8 12h8"/></svg>
       <span>Nueva pestaña</span>
+      <span class="menu-kbd">Ctrl+T</span>
     </button>
     <button class="menu-item" id="menuReopenTab" onclick="closeMenus();sendIpc('reopen_closed_tab')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
       <span>Reabrir pestaña cerrada</span>
+      <span class="menu-kbd">Ctrl+Shift+T</span>
     </button>
     <button class="menu-item" onclick="closeMenus();sendIpc('new_tab',{incognito:true})">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5.5 5.8v5.5c0 4.4 2.8 8.2 6.5 9.7 3.7-1.5 6.5-5.3 6.5-9.7V5.8z"/></svg>
@@ -1375,6 +1504,7 @@
     <button class="menu-item" onclick="closeMenus();openFindBar()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>
       <span>Buscar en la página</span>
+      <span class="menu-kbd">Ctrl+F</span>
     </button>
     <button class="menu-item" onclick="closeMenus();sendIpc('reader_mode')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22z"/><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5A2.5 2.5 0 0 1 20 22z"/></svg>
@@ -1387,10 +1517,12 @@
     <button class="menu-item" onclick="closeMenus();sendIpc('print_page')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V4h12v5M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="6" rx="1"/></svg>
       <span>Imprimir</span>
+      <span class="menu-kbd">Ctrl+P</span>
     </button>
     <button class="menu-item" onclick="closeMenus();sendIpc('save_page')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
       <span>Guardar página como</span>
+      <span class="menu-kbd">Ctrl+S</span>
     </button>
     <button class="menu-item" onclick="closeMenus();sendIpc('toggle_split_view',{})">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>
@@ -1407,6 +1539,7 @@
     <button class="menu-item" onclick="closeMenus();sendIpc('open_devtools')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
       <span>Inspeccionar (DevTools)</span>
+      <span class="menu-kbd">F12</span>
     </button>
     <div class="menu-sep"></div>
     <div class="zoom-row">
@@ -1523,6 +1656,19 @@
 
   <!-- Full-window Overlay -->
   <div class="overlay-root" id="overlayRoot"></div>
+
+  <!-- Chrome-Style New Tab Page (parrot://newtab) -->
+  <div class="newtab-view" id="newTabView">
+    <div class="ntp-brand">
+      <img src="data:image/png;base64,__PARROT_LOGO_B64__" />
+      <span>Parrot</span>
+    </div>
+    <div class="ntp-search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--text-muted);"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>
+      <input id="ntpSearchInput" placeholder="Buscar en Google o escribir una URL..." onkeydown="if(event.key==='Enter'&&this.value.trim()){sendIpc('navigate',{input:this.value.trim()});this.value='';}" />
+    </div>
+    <div class="ntp-grid" id="ntpGrid"></div>
+  </div>
 
   <!-- Chrome-Style Tabbed Settings View (opens as a real tab: parrot://settings) -->
   <div class="settings-tab" id="settingsTabView">
@@ -1816,7 +1962,9 @@
     window.onParrotState = function (nextState) {
       S = nextState;
       document.body.classList.toggle('dark', !!S.is_dark);
-      if (document.activeElement !== omnibox) omnibox.value = S.active_url || '';
+      if (document.activeElement !== omnibox) omnibox.value = (S.active_url === 'parrot://newtab') ? '' : (S.active_url || '');
+      const splitChip = document.getElementById('btnSplitChip');
+      if (splitChip) splitChip.style.display = S.split_tab_id ? 'inline-flex' : 'none';
       document.getElementById('btnAdDockToolbar').style.display = S.show_default_ext_icon ? 'grid' : 'none';
       document.getElementById('adMasterToggle').checked = !!S.adblock_enabled;
       document.getElementById('adDockStatusBadge').textContent = S.adblock_enabled ? 'ACTIVO' : 'PAUSADO';
@@ -2055,15 +2203,30 @@
       if (S.status_message) showToast(S.status_message);
       if (currentOverlay !== 'none') renderOverlay();
       const isSettingsTab = currentOverlay === 'none' && S.active_url === 'parrot://settings';
+      const isNewTab = currentOverlay === 'none' && S.active_url === 'parrot://newtab';
       document.getElementById('settingsTabView').classList.toggle('open', isSettingsTab);
+      const ntp = document.getElementById('newTabView');
+      if (ntp) {
+        ntp.classList.toggle('open', isNewTab);
+        if (isNewTab) {
+          const inp = document.getElementById('ntpSearchInput');
+          if (inp) inp.placeholder = 'Buscar en ' + (S.search_engine || 'google').toUpperCase() + ' o escribir una URL...';
+          const grid = document.getElementById('ntpGrid');
+          if (grid) {
+            grid.innerHTML = (S.bookmarks || []).slice(0, 8).map(b => `<button class="ntp-tile" onclick="sendIpc('navigate',{input:'${escapeHtml(b.url)}'})"><div class="ntp-icon">${escapeHtml((b.title || 'W')[0].toUpperCase())}</div><span class="ntp-lbl">${escapeHtml(b.title)}</span></button>`).join('');
+          }
+        }
+      }
       if (isSettingsTab) renderChromeSettings();
       reportTopHeight();
     };
 
     function reportTopHeight() {
-      const h = document.getElementById('chromeTop').offsetHeight || 86;
+      const h = document.getElementById('chromeTop').offsetHeight || 98;
       document.getElementById('overlayRoot').style.top = h + 'px';
       document.getElementById('settingsTabView').style.top = h + 'px';
+      const ntpEl = document.getElementById('newTabView');
+      if (ntpEl) ntpEl.style.top = h + 'px';
       if (window.__lastReportedTopH !== h) {
         window.__lastReportedTopH = h;
         sendIpc('top_height', { h });
@@ -2249,11 +2412,16 @@
         </div></div>`;
       }
       if (sec === 'library' || sec === 'all') {
-        html += `<div class="cs-pane"><div class="cs-pane-title">Marcadores e Historial</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.rewards}</div><div class="cs-row-main"><div class="cs-row-title">Marcadores guardados (${S.bookmarks.length})</div><div class="cs-row-sub">Haz clic en cualquiera para abrirlo en una pestaña</div></div></div>
-          ${S.bookmarks.map(b => `<button class="cs-row clickable" onclick="sendIpc('navigate',{input:'${escapeHtml(b.url)}'})"><div class="cs-row-ico">${ico.search}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(b.title)}</div><div class="cs-row-sub">${escapeHtml(b.url)}</div></div>${ico.chevron}</button>`).join('')}
+        const libQ = (window.__libQuery || '').toLowerCase();
+        const bms = (S.bookmarks || []).filter(b => !libQ || (b.title || '').toLowerCase().includes(libQ) || (b.url || '').toLowerCase().includes(libQ));
+        const hst = (S.history || []).filter(h => !libQ || (h.title || '').toLowerCase().includes(libQ) || (h.url || '').toLowerCase().includes(libQ));
+        html += `<div class="cs-pane"><div class="row-between" style="margin-bottom:14px;"><div class="cs-pane-title" style="margin:0;">Marcadores e Historial</div><button class="pill-btn danger" onclick="sendIpc('clear_data')">Borrar historial</button></div>
+        <input class="field" placeholder="Buscar en marcadores e historial..." value="${escapeHtml(window.__libQuery || '')}" oninput="window.__libQuery=this.value;window.__lastCsHtml='';renderChromeSettings();" style="margin-bottom:14px;" />
+        <div class="cs-card">
+          <div class="cs-row"><div class="cs-row-ico">${ico.rewards}</div><div class="cs-row-main"><div class="cs-row-title">Marcadores guardados (${bms.length})</div><div class="cs-row-sub">Haz clic en cualquiera para abrirlo en una pestaña</div></div></div>
+          ${bms.map(b => `<button class="cs-row clickable" onclick="sendIpc('navigate',{input:'${escapeHtml(b.url)}'})"><div class="cs-row-ico">${ico.search}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(b.title)}</div><div class="cs-row-sub">${escapeHtml(b.url)}</div></div>${ico.chevron}</button>`).join('')}
         </div>
-        ${S.history.length ? `<div class="cs-card">${S.history.slice(0, 15).map(h => `<button class="cs-row clickable" onclick="sendIpc('navigate',{input:'${escapeHtml(h.url)}'})"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(h.title)}</div><div class="cs-row-sub">${escapeHtml(h.url)}</div></div>${ico.chevron}</button>`).join('')}</div>` : ''}
+        ${hst.length ? `<div class="cs-card">${hst.slice(0, 20).map(h => `<button class="cs-row clickable" onclick="sendIpc('navigate',{input:'${escapeHtml(h.url)}'})"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(h.title)}</div><div class="cs-row-sub">${escapeHtml(h.url)}</div></div>${ico.chevron}</button>`).join('')}</div>` : ''}
         </div>`;
       }
       if (sec === 'extensions' || sec === 'all') {
@@ -2268,12 +2436,12 @@
             </div>
           </div>
         </div>
-        <div class="cs-card">${S.extensions.map(e => `<div class="cs-row"><div class="cs-row-ico">${ico.extensions}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(e.name)} v${escapeHtml(e.version)}</div><div class="cs-row-sub">MV${e.manifest_version} · ${e.content_script_count} script(s)</div></div>${e.id !== 'addocks_ext' ? `<button class="pill-btn danger" style="margin-right:8px;" onclick="sendIpc('remove_ext',{id:'${e.id}'})">Eliminar</button>` : ''}<label class="sw"><input type="checkbox" ${e.enabled ? 'checked' : ''} onchange="sendIpc('toggle_ext',{id:'${e.id}',enabled:this.checked})" /><span></span></label></div>`).join('')}</div>
+        <div class="ext-grid">${S.extensions.map(e => `<div class="cs-card" style="margin:0;padding:16px;display:flex;flex-direction:column;gap:12px;"><div style="display:flex;align-items:center;gap:12px;"><div class="cs-row-ico">${ico.extensions}</div><div style="flex:1;min-width:0;"><div class="cs-row-title">${escapeHtml(e.name)}</div><div class="cs-row-sub">v${escapeHtml(e.version)} · MV${e.manifest_version} · ${e.content_script_count} script(s)</div></div></div><div class="row-between">${e.id !== 'addocks_ext' ? `<button class="pill-btn danger" onclick="sendIpc('remove_ext',{id:'${e.id}'})">Eliminar</button>` : `<span class="prof-badge" style="margin:0;">Integrada</span>`}<label class="sw"><input type="checkbox" ${e.enabled ? 'checked' : ''} onchange="sendIpc('toggle_ext',{id:'${e.id}',enabled:this.checked})" /><span></span></label></div></div>`).join('')}</div>
         </div>`;
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.4.1</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.5.0</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }
