@@ -521,8 +521,11 @@ fn main() {
                         }
                         "top_height" => {
                             if let Some(h) = v["h"].as_f64() {
-                                if h >= 80.0 {
-                                    state.lock().unwrap().top_h = h;
+                                let mut st = state.lock().unwrap();
+                                if h >= 80.0 && (st.top_h - h).abs() > 0.5 {
+                                    st.top_h = h;
+                                } else {
+                                    return;
                                 }
                             }
                         }

@@ -435,7 +435,10 @@
   function reportTopHeight() {
     const h = document.getElementById('chromeTop').offsetHeight || 86;
     document.getElementById('overlayRoot').style.top = h + 'px';
-    ipc('top_height', { h });
+    if (window.__lastReportedTopH !== h) {
+      window.__lastReportedTopH = h;
+      ipc('top_height', { h });
+    }
   }
 
   window.addEventListener('DOMContentLoaded', () => {
