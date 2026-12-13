@@ -438,6 +438,8 @@ fn main() {
         }
     });
 
+    let _ = proxy.send_event(UserEvent::SyncUi);
+
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
