@@ -943,8 +943,6 @@
       <button class="icon-btn sq" id="btnAdDockToolbar" title="AdDock">
         <img src="data:image/png;base64,__ADDOCK_ICON_B64__" style="width:20px;height:20px;border-radius:5px;" />
       </button>
-      <button class="icon-btn sq" id="btnTabsOverlay" title="Pestañas"><span id="tabCountText"
-          style="font-size:12px;font-weight:700;">1</span></button>
       <button class="icon-btn" id="btnMenu" title="Menú"><svg viewBox="0 0 24 24" fill="currentColor">
           <circle cx="12" cy="5.5" r="1.7" />
           <circle cx="12" cy="12" r="1.7" />
@@ -1229,10 +1227,6 @@
     document.getElementById('btnHome').onclick = () => sendIpc('go_home');
     document.getElementById('btnMenu').onclick = () => toggleMenu('overflowMenu');
     document.getElementById('btnAdDockToolbar').onclick = () => toggleMenu('adDockMenu');
-    document.getElementById('btnTabsOverlay').onclick = () => {
-      closeMenus();
-      openOverlay(currentOverlay === 'tabs' ? 'none' : 'tabs');
-    };
 
     const omnibox = document.getElementById('omniboxInput');
     omnibox.addEventListener('focus', () => setTimeout(() => omnibox.select(), 20));
@@ -1274,7 +1268,6 @@
       S = nextState;
       document.body.classList.toggle('dark', !!S.is_dark);
       if (document.activeElement !== omnibox) omnibox.value = S.active_url || '';
-      document.getElementById('tabCountText').textContent = S.tabs.length;
       document.getElementById('btnAdDockToolbar').style.display = S.show_default_ext_icon ? 'grid' : 'none';
       document.getElementById('adMasterToggle').checked = !!S.adblock_enabled;
       document.getElementById('adDockStatusBadge').textContent = S.adblock_enabled ? 'ACTIVO' : 'PAUSADO';
