@@ -7,39 +7,39 @@
   <title>Parrot Browser</title>
   <style>
     :root {
-      --bg: #F7F6F3;
+      --bg: #F6F7F8;
       --surface: #FFFFFF;
-      --surface-muted: #EDEBE7;
-      --surface-high: #E2DFDA;
-      --primary: #C43E37;
-      --on-primary: #FAF9F7;
-      --primary-soft: #F3E0DE;
+      --surface-muted: #ECEEF0;
+      --surface-high: #E0E4E8;
+      --primary: #3A6B88;
+      --on-primary: #F8FAFB;
+      --primary-soft: #E0ECF3;
       --secondary: #4F6D7A;
       --secondary-soft: #DDE6EA;
-      --danger: #B54A43;
-      --danger-soft: #F4E1DF;
+      --danger: #B44552;
+      --danger-soft: #F3E0E3;
       --green: #288E56;
       --green-soft: #DCF2E5;
-      --text: #232524;
-      --text-muted: #616462;
+      --text: #1F2326;
+      --text-muted: #5C6268;
     }
 
     body.dark {
-      --bg: #171819;
-      --surface: #212325;
-      --surface-muted: #2A2D30;
-      --surface-high: #34383B;
-      --primary: #D96B64;
-      --on-primary: #1A1515;
-      --primary-soft: #3A2524;
+      --bg: #16181A;
+      --surface: #202326;
+      --surface-muted: #292D31;
+      --surface-high: #33383D;
+      --primary: #6FA3C4;
+      --on-primary: #10171C;
+      --primary-soft: #223440;
       --secondary: #7E9CA8;
       --secondary-soft: #263338;
-      --danger: #D4746E;
-      --danger-soft: #3B2423;
+      --danger: #D16B76;
+      --danger-soft: #382327;
       --green: #32A866;
       --green-soft: #1F3B2B;
-      --text: #E6E8E7;
-      --text-muted: #9EA2A0;
+      --text: #E8EAEC;
+      --text-muted: #A1A7AD;
     }
 
     * {
@@ -79,8 +79,8 @@
     }
 
     svg {
-      width: 18px;
-      height: 18px;
+      width: 19px;
+      height: 19px;
       flex-shrink: 0;
     }
 
@@ -93,10 +93,10 @@
     }
 
     .tab-strip {
-      height: 40px;
+      height: 44px;
       display: flex;
       align-items: stretch;
-      padding: 6px 0 0 8px;
+      padding: 6px 0 0 10px;
       background: var(--surface-muted);
     }
 
@@ -122,8 +122,8 @@
     }
 
     .win-btn {
-      width: 46px;
-      height: 40px;
+      width: 48px;
+      height: 44px;
       display: grid;
       place-items: center;
       color: var(--text);
@@ -136,27 +136,27 @@
     }
 
     .win-btn.close:hover {
-      background: #C43E37;
+      background: #B44552;
       color: #FFFFFF;
     }
 
     .win-btn svg {
-      width: 11px;
-      height: 11px;
+      width: 12px;
+      height: 12px;
     }
 
     .tab-pill {
       display: flex;
       align-items: center;
-      gap: 7px;
-      min-width: 120px;
-      max-width: 210px;
-      height: 32px;
-      padding: 0 10px;
+      gap: 8px;
+      min-width: 136px;
+      max-width: 230px;
+      height: 36px;
+      padding: 0 12px;
       border-radius: 12px 12px 0 0;
       background: transparent;
       color: var(--text-muted);
-      font-size: 12px;
+      font-size: 13px;
       transition: background .18s ease, color .18s ease;
     }
 
@@ -167,8 +167,8 @@
     }
 
     .tab-pill img {
-      width: 14px;
-      height: 14px;
+      width: 16px;
+      height: 16px;
       border-radius: 4px;
     }
 
@@ -209,18 +209,18 @@
     }
 
     .toolbar {
-      height: 50px;
+      height: 54px;
       display: flex;
       align-items: center;
-      gap: 6px;
-      padding: 6px 10px;
+      gap: 8px;
+      padding: 7px 12px;
       background: var(--surface);
     }
 
     .icon-btn {
-      width: 34px;
-      height: 34px;
-      border-radius: 17px;
+      width: 36px;
+      height: 36px;
+      border-radius: 18px;
       display: grid;
       place-items: center;
       color: var(--text);
@@ -242,18 +242,18 @@
 
     .omnibox {
       flex: 1;
-      height: 36px;
-      border-radius: 18px;
+      height: 40px;
+      border-radius: 20px;
       background: var(--surface-muted);
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 0 14px;
+      gap: 10px;
+      padding: 0 16px;
     }
 
     .omnibox input {
       flex: 1;
-      font-size: 13.5px;
+      font-size: 14.5px;
       color: var(--text);
       user-select: text;
     }
@@ -523,9 +523,9 @@
       display: flex;
       align-items: center;
       gap: 14px;
-      padding: 10px 18px 10px 24px;
+      padding: 11px 18px 11px 24px;
       border-radius: 0 22px 22px 0;
-      font-size: 13.5px;
+      font-size: 14.5px;
       font-weight: 500;
       color: var(--text-muted);
       text-align: left;
@@ -552,27 +552,27 @@
       padding: 14px 36px 40px 24px;
     }
     .cs-pane {
-      max-width: 680px;
+      max-width: 740px;
       margin: 0 auto;
       animation: motionRowIn .46s cubic-bezier(.16, 1, .3, 1) both;
     }
     .cs-pane-title {
-      font-size: 15px;
+      font-size: 17px;
       font-weight: 600;
-      margin-bottom: 14px;
+      margin-bottom: 16px;
       color: var(--text);
     }
     .cs-card {
       background: var(--surface);
-      border-radius: 14px;
+      border-radius: 16px;
       overflow: hidden;
-      margin-bottom: 16px;
+      margin-bottom: 18px;
     }
     .cs-row {
       display: flex;
       align-items: center;
-      gap: 14px;
-      padding: 14px 18px;
+      gap: 16px;
+      padding: 16px 20px;
       width: 100%;
       text-align: left;
       transition: background .16s ease;
@@ -595,14 +595,14 @@
       flex: 1;
     }
     .cs-row-title {
-      font-size: 14.5px;
+      font-size: 15.5px;
       font-weight: 500;
       color: var(--text);
     }
     .cs-row-sub {
-      font-size: 13px;
+      font-size: 13.5px;
       color: var(--text-muted);
-      margin-top: 2px;
+      margin-top: 3px;
     }
 
     @keyframes fadeSlide {
@@ -813,10 +813,10 @@
     .menu-item {
       display: flex;
       align-items: center;
-      gap: 12px;
-      padding: 10px 12px;
+      gap: 13px;
+      padding: 11px 14px;
       border-radius: 12px;
-      font-size: 13px;
+      font-size: 14px;
       width: 100%;
       text-align: left;
     }
@@ -1290,7 +1290,7 @@
       <button class="icon-btn sq" id="btnAdDockToolbar" title="AdDock">
         <img src="data:image/png;base64,__ADDOCK_ICON_B64__" style="width:20px;height:20px;border-radius:5px;" />
       </button>
-      <button class="profile-avatar-btn" id="btnProfile" title="Perfil y sincronización" style="background:#C43E37;">P</button>
+      <button class="profile-avatar-btn" id="btnProfile" title="Perfil y sincronización" style="background:#3A6B88;">P</button>
       <button class="icon-btn" id="btnMenu" title="Menú"><svg viewBox="0 0 24 24" fill="currentColor">
           <circle cx="12" cy="5.5" r="1.7" />
           <circle cx="12" cy="12" r="1.7" />
@@ -1879,10 +1879,10 @@
 
       // Active Profile Avatar & Popover
       const profiles = S.profiles || [];
-      const activeProf = profiles.find(p => p.id === S.active_profile_id) || profiles[0] || { id: 'default', name: 'Principal', email: '', provider: 'local', avatar_color: '#C43E37', sync_enabled: false };
+      const activeProf = profiles.find(p => p.id === S.active_profile_id) || profiles[0] || { id: 'default', name: 'Principal', email: '', provider: 'local', avatar_color: '#3A6B88', sync_enabled: false };
       const profBtn = document.getElementById('btnProfile');
       if (profBtn) {
-        profBtn.style.background = activeProf.avatar_color || '#C43E37';
+        profBtn.style.background = activeProf.avatar_color || '#3A6B88';
         profBtn.textContent = (activeProf.name || 'P')[0].toUpperCase();
         profBtn.title = activeProf.email ? `${activeProf.name} (${activeProf.email})` : activeProf.name;
       }
@@ -1891,7 +1891,7 @@
         const provLabel = activeProf.provider === 'google' ? 'Google' : activeProf.provider === 'microsoft' ? 'Microsoft' : 'Local';
         profMenuBody.innerHTML = `
           <div class="prof-head">
-            <div class="profile-avatar-btn" style="width:40px;height:40px;border-radius:20px;font-size:16px;background:${activeProf.avatar_color || '#C43E37'};">${escapeHtml((activeProf.name || 'P')[0].toUpperCase())}</div>
+            <div class="profile-avatar-btn" style="width:40px;height:40px;border-radius:20px;font-size:16px;background:${activeProf.avatar_color || '#3A6B88'};">${escapeHtml((activeProf.name || 'P')[0].toUpperCase())}</div>
             <div style="min-width:0;flex:1;">
               <div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(activeProf.name)}</div>
               <div style="font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(activeProf.email || 'Sin cuenta vinculada')}</div>
@@ -1902,7 +1902,7 @@
           <button class="menu-item" onclick="closeMenus();openSettingsSection('profiles')"><span>Administrar perfiles (${profiles.length})</span></button>
           <button class="menu-item" onclick="sendIpc('toggle_profile_sync',{id:'${activeProf.id}'})"><span>${activeProf.sync_enabled ? 'Pausar sincronización' : 'Activar sincronización'}</span></button>
           <div class="menu-sep"></div>
-          ${profiles.filter(p => p.id !== activeProf.id).slice(0, 3).map(p => `<button class="menu-item" onclick="closeMenus();sendIpc('switch_profile',{id:'${p.id}'})"><span class="profile-avatar-btn" style="width:22px;height:22px;border-radius:11px;font-size:11px;background:${p.avatar_color || '#C43E37'};">${escapeHtml((p.name || 'P')[0].toUpperCase())}</span><span>${escapeHtml(p.name)}</span></button>`).join('')}
+          ${profiles.filter(p => p.id !== activeProf.id).slice(0, 3).map(p => `<button class="menu-item" onclick="closeMenus();sendIpc('switch_profile',{id:'${p.id}'})"><span class="profile-avatar-btn" style="width:22px;height:22px;border-radius:11px;font-size:11px;background:${p.avatar_color || '#3A6B88'};">${escapeHtml((p.name || 'P')[0].toUpperCase())}</span><span>${escapeHtml(p.name)}</span></button>`).join('')}
           <button class="menu-item" onclick="closeMenus();sendIpc('new_tab',{incognito:true})"><span>Abrir ventana de incógnito</span></button>
         `;
       }
@@ -2171,7 +2171,7 @@
       }
       if (sec === 'profiles' || sec === 'all') {
         const profiles = S.profiles || [];
-        const colors = ['#C43E37', '#4F6D7A', '#288E56', '#B36A2E', '#3D5A80'];
+        const colors = ['#3A6B88', '#288E56', '#4F6D7A', '#3D5A80', '#5C6B73'];
         html += `<div class="cs-pane"><div class="cs-pane-title">Mis perfiles y sincronización</div>
         <div class="cs-card">
           <div class="cs-row"><div class="cs-row-ico">${ico.profiles}</div><div class="cs-row-main"><div class="cs-row-title">Reconocer cuentas de Google y Microsoft automáticamente</div><div class="cs-row-sub">Al iniciar sesión crea y sincroniza el perfil con ese correo como Chrome</div></div><label class="sw"><input type="checkbox" ${S.auto_detect_accounts ? 'checked' : ''} onchange="sendIpc('set_autofill_prefs',{auto_detect_accounts:this.checked})" /><span></span></label></div>
@@ -2185,12 +2185,12 @@
             <div style="display:flex;gap:6px;align-items:center;" id="profColorPicker">
               ${colors.map((c, idx) => `<span class="color-dot ${idx === 0 ? 'active' : ''}" data-color="${c}" style="background:${c};" onclick="document.querySelectorAll('#profColorPicker .color-dot').forEach(x=>x.classList.remove('active'));this.classList.add('active');"></span>`).join('')}
             </div>
-            <button class="pill-btn" onclick="var c=(document.querySelector('#profColorPicker .color-dot.active')||{}).dataset?.color||'#C43E37';sendIpc('create_profile',{name:newProfName.value,color:c});newProfName.value='';">Crear perfil</button>
+            <button class="pill-btn" onclick="var c=(document.querySelector('#profColorPicker .color-dot.active')||{}).dataset?.color||'#3A6B88';sendIpc('create_profile',{name:newProfName.value,color:c});newProfName.value='';">Crear perfil</button>
           </div>
         </div>
         <div class="cs-card">
           ${profiles.map(p => `<div class="cs-row">
-            <div class="profile-avatar-btn" style="width:32px;height:32px;border-radius:16px;background:${p.avatar_color || '#C43E37'};">${escapeHtml((p.name || 'P')[0].toUpperCase())}</div>
+            <div class="profile-avatar-btn" style="width:32px;height:32px;border-radius:16px;background:${p.avatar_color || '#3A6B88'};">${escapeHtml((p.name || 'P')[0].toUpperCase())}</div>
             <div class="cs-row-main">
               <div class="cs-row-title">${escapeHtml(p.name)} ${p.id === S.active_profile_id ? '<span class="prof-badge" style="margin-left:6px;">Activo</span>' : ''}</div>
               <div class="cs-row-sub">${escapeHtml(p.email || 'Perfil local')} · ${p.provider === 'google' ? 'Google' : p.provider === 'microsoft' ? 'Microsoft' : 'Local'} · ${p.sync_enabled ? 'Sincronizado' : 'Sin sincronizar'}</div>
@@ -2273,7 +2273,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.4.0</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.4.1</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }

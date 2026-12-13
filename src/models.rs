@@ -90,7 +90,7 @@ fn default_profiles() -> Vec<UserProfile> {
         name: "Principal".to_string(),
         email: String::new(),
         provider: "local".to_string(),
-        avatar_color: "#C43E37".to_string(),
+        avatar_color: "#3A6B88".to_string(),
         sync_enabled: false,
         last_synced: 0,
     }]

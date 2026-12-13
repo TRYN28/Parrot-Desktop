@@ -628,7 +628,7 @@ fn main() {
         active_tab_id: first_tab.id.clone(),
         overlay: "none".into(),
         menu_open: false,
-        top_h: 86.0,
+        top_h: 98.0,
         has_active_media: false,
         is_media_playing: false,
         is_default_browser: check_windows_default_browser(),
@@ -927,7 +927,7 @@ fn main() {
                                 } else {
                                     clean_email.split('@').next().unwrap_or("Usuario").to_string()
                                 };
-                                let color = if provider == "microsoft" { "#4F6D7A" } else { "#C43E37" };
+                                let color = if provider == "microsoft" { "#4F6D7A" } else { "#3A6B88" };
                                 st.persisted.profiles.push(UserProfile {
                                     id: pid.clone(),
                                     name: display,
