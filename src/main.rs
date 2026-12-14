@@ -887,6 +887,10 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "auto_detect_accounts": state.persisted.auto_detect_accounts,
         "autofill_enabled": state.persisted.autofill_enabled,
         "offer_save_passwords": state.persisted.offer_save_passwords,
+        "memory_saver_enabled": state.persisted.memory_saver_enabled,
+        "reading_list": state.persisted.reading_list,
+        "collections": state.persisted.collections,
+        "is_in_reading_list": state.persisted.reading_list.iter().any(|r| r.url == active_tab.url),
         "is_bookmarked": state.persisted.bookmarks.iter().any(|b| b.url == active_tab.url),
         "can_reopen_tab": !state.closed_tabs.is_empty(),
         "is_maximized": state.is_maximized,
@@ -957,6 +961,7 @@ fn main() {
                 is_playing_audio: false,
                 favicon: String::new(),
                 group_id: None,
+                is_sleeping: false,
             });
         }
     }
@@ -974,6 +979,7 @@ fn main() {
             is_playing_audio: false,
             favicon: String::new(),
             group_id: None,
+            is_sleeping: false,
         });
     }
     let first_tab = initial_tabs[0].clone();
@@ -1532,6 +1538,7 @@ fn main() {
                                     is_playing_audio: false,
                                     favicon: String::new(),
                                     group_id: None,
+                                    is_sleeping: false,
                                 });
                                 st.active_tab_id = id;
                                 st.overlay = "none".into();
@@ -1567,6 +1574,7 @@ fn main() {
                                     is_playing_audio: false,
                                     favicon: String::new(),
                                     group_id: None,
+                                    is_sleeping: false,
                                 });
                                 st.active_tab_id = id;
                                 st.overlay = "none".into();
@@ -1619,15 +1627,43 @@ fn main() {
                                 is_playing_audio: false,
                                 favicon: String::new(),
                                 group_id: None,
+                                is_sleeping: false,
                             });
                             st.active_tab_id = id;
                             st.overlay = "none".into();
                         }
                         "select_tab" => {
                             if let Some(id) = v["id"].as_str() {
-                                let mut st = state.lock().unwrap();
-                                st.active_tab_id = id.to_string();
-                                st.overlay = "none".into();
+                                let wake_info = {
+                                    let mut st = state.lock().unwrap();
+                                    st.active_tab_id = id.to_string();
+                                    st.overlay = "none".into();
+                                    if let Some(t) = st.tabs.iter_mut().find(|t| t.id == id) {
+                                        if t.is_sleeping {
+                                            t.is_sleeping = false;
+                                            let tc = t.clone();
+                                            let ua = ua_string(&st.persisted.ua_profile, &tc.url, tc.is_desktop).to_string();
+                                            let zoom = st.persisted.text_zoom;
+                                            Some((tc, ua, zoom))
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    }
+                                };
+                                if let Some((tc, ua, zoom)) = wake_info {
+                                    if !tc.url.starts_with("parrot://") && !tab_webviews.contains_key(&tc.id) {
+                                        let (_, tr, _) = {
+                                            let st = state.lock().unwrap();
+                                            layout_bounds(&window, &st)
+                                        };
+                                        if let Some(wv) = create_tab_webview(&window, &tc, &ua, &paths, proxy.clone(), tr) {
+                                            let _ = wv.zoom(zoom as f64 / 100.0);
+                                            tab_webviews.insert(tc.id.clone(), wv);
+                                        }
+                                    }
+                                }
                             }
                         }
                         "close_tab" => {
@@ -1664,6 +1700,7 @@ fn main() {
                                             is_playing_audio: false,
                                             favicon: String::new(),
                                             group_id: None,
+                                            is_sleeping: false,
                                         };
                                         st.tabs.push(fresh.clone());
                                         st.active_tab_id = fresh.id.clone();
@@ -2235,6 +2272,7 @@ fn main() {
                                             is_playing_audio: false,
                                             favicon: String::new(),
                                             group_id: None,
+                                            is_sleeping: false,
                                         };
                                         let ua = ua_string(&st.persisted.ua_profile, &home_url, false).to_string();
                                         let zoom = st.persisted.text_zoom;
@@ -2556,6 +2594,272 @@ fn main() {
                         }
                         "dismiss_update" => {
                             state.lock().unwrap().available_update = None;
+                        }
+                        "reading_list_add" => {
+                            let mut st = state.lock().unwrap();
+                            let active = st.tabs.iter().find(|t| t.id == st.active_tab_id).cloned();
+                            let url = v["url"].as_str().map(|s| s.to_string()).or_else(|| active.as_ref().map(|t| t.url.clone())).unwrap_or_default();
+                            let title = v["title"].as_str().map(|s| s.to_string()).or_else(|| active.as_ref().map(|t| t.title.clone())).unwrap_or_else(|| url.clone());
+                            if url.starts_with("http") {
+                                if !st.persisted.reading_list.iter().any(|r| r.url == url) {
+                                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                                    st.persisted.reading_list.insert(0, ReadingListItem {
+                                        id: format!("rl-{now}"),
+                                        title,
+                                        url,
+                                        read: false,
+                                        timestamp: now,
+                                    });
+                                    save_persisted(&paths.state_file, &st.persisted);
+                                    st.status_message = Some("Guardado en Lista de lectura".into());
+                                } else {
+                                    st.status_message = Some("Ya está en tu Lista de lectura".into());
+                                }
+                            } else {
+                                st.status_message = Some("Abre una página web para guardarla en Lista de lectura".into());
+                            }
+                        }
+                        "reading_list_toggle" => {
+                            if let Some(id) = v["id"].as_str() {
+                                let mut st = state.lock().unwrap();
+                                if let Some(item) = st.persisted.reading_list.iter_mut().find(|r| r.id == id) {
+                                    item.read = !item.read;
+                                    save_persisted(&paths.state_file, &st.persisted);
+                                }
+                            }
+                        }
+                        "reading_list_remove" => {
+                            if let Some(id) = v["id"].as_str() {
+                                let mut st = state.lock().unwrap();
+                                st.persisted.reading_list.retain(|r| r.id != id);
+                                save_persisted(&paths.state_file, &st.persisted);
+                            }
+                        }
+                        "collection_create" => {
+                            let name = v["name"].as_str().unwrap_or("").trim().to_string();
+                            if !name.is_empty() {
+                                let mut st = state.lock().unwrap();
+                                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                                st.persisted.collections.insert(0, CollectionGroup {
+                                    id: format!("col-{now}"),
+                                    name,
+                                    items: vec![],
+                                });
+                                save_persisted(&paths.state_file, &st.persisted);
+                                st.status_message = Some("Colección creada".into());
+                            }
+                        }
+                        "collection_delete" => {
+                            if let Some(id) = v["id"].as_str() {
+                                let mut st = state.lock().unwrap();
+                                st.persisted.collections.retain(|c| c.id != id);
+                                save_persisted(&paths.state_file, &st.persisted);
+                            }
+                        }
+                        "collection_add_page" => {
+                            if let Some(cid) = v["collection_id"].as_str() {
+                                let mut st = state.lock().unwrap();
+                                let active = st.tabs.iter().find(|t| t.id == st.active_tab_id).cloned();
+                                if let Some(t) = active {
+                                    if t.url.starts_with("http") {
+                                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                                        if let Some(col) = st.persisted.collections.iter_mut().find(|c| c.id == cid) {
+                                            col.items.insert(0, CollectionItem {
+                                                id: format!("ci-{now}"),
+                                                kind: "link".into(),
+                                                title: t.title,
+                                                url: t.url,
+                                                note: String::new(),
+                                            });
+                                            save_persisted(&paths.state_file, &st.persisted);
+                                            st.status_message = Some("Página añadida a la colección".into());
+                                        }
+                                    } else {
+                                        st.status_message = Some("Abre una página web primero".into());
+                                    }
+                                }
+                            }
+                        }
+                        "collection_add_note" => {
+                            if let Some(cid) = v["collection_id"].as_str() {
+                                let note = v["note"].as_str().unwrap_or("").trim().to_string();
+                                if !note.is_empty() {
+                                    let mut st = state.lock().unwrap();
+                                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                                    if let Some(col) = st.persisted.collections.iter_mut().find(|c| c.id == cid) {
+                                        col.items.insert(0, CollectionItem {
+                                            id: format!("cn-{now}"),
+                                            kind: "note".into(),
+                                            title: "Nota".into(),
+                                            url: String::new(),
+                                            note,
+                                        });
+                                        save_persisted(&paths.state_file, &st.persisted);
+                                        st.status_message = Some("Nota guardada en la colección".into());
+                                    }
+                                }
+                            }
+                        }
+                        "collection_remove_item" => {
+                            if let (Some(cid), Some(iid)) = (v["collection_id"].as_str(), v["item_id"].as_str()) {
+                                let mut st = state.lock().unwrap();
+                                if let Some(col) = st.persisted.collections.iter_mut().find(|c| c.id == cid) {
+                                    col.items.retain(|i| i.id != iid);
+                                    save_persisted(&paths.state_file, &st.persisted);
+                                }
+                            }
+                        }
+                        "collection_open_all" => {
+                            if let Some(cid) = v["collection_id"].as_str() {
+                                let links: Vec<(String, String)> = {
+                                    let st = state.lock().unwrap();
+                                    st.persisted.collections.iter()
+                                        .find(|c| c.id == cid)
+                                        .map(|c| c.items.iter().filter(|i| i.kind == "link" && i.url.starts_with("http")).map(|i| (i.title.clone(), i.url.clone())).collect())
+                                        .unwrap_or_default()
+                                };
+                                if !links.is_empty() {
+                                    let mut created: Vec<(BrowserTab, String, i32)> = Vec::new();
+                                    {
+                                        let mut st = state.lock().unwrap();
+                                        let base_ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+                                        let zoom = st.persisted.text_zoom;
+                                        for (idx, (title, url)) in links.into_iter().take(10).enumerate() {
+                                            let nid = format!("tab-{}-{}", base_ts, idx);
+                                            let tab = BrowserTab {
+                                                id: nid.clone(),
+                                                title,
+                                                url: url.clone(),
+                                                is_incognito: false,
+                                                is_desktop: false,
+                                                is_loading: true,
+                                                is_pinned: false,
+                                                is_muted: false,
+                                                is_playing_audio: false,
+                                                favicon: String::new(),
+                                                group_id: None,
+                                                is_sleeping: false,
+                                            };
+                                            let ua = ua_string(&st.persisted.ua_profile, &url, false).to_string();
+                                            st.tabs.push(tab.clone());
+                                            st.active_tab_id = nid;
+                                            created.push((tab, ua, zoom));
+                                        }
+                                        st.overlay = "none".into();
+                                        st.menu_open = false;
+                                    }
+                                    let (_, tr, _) = {
+                                        let st = state.lock().unwrap();
+                                        layout_bounds(&window, &st)
+                                    };
+                                    for (tab, ua, zoom) in created {
+                                        if let Some(wv) = create_tab_webview(&window, &tab, &ua, &paths, proxy.clone(), tr) {
+                                            let _ = wv.zoom(zoom as f64 / 100.0);
+                                            tab_webviews.insert(tab.id.clone(), wv);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        "set_memory_saver" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.memory_saver_enabled = v["enabled"].as_bool().unwrap_or(true);
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "sleep_tab" => {
+                            if let Some(id) = v["id"].as_str() {
+                                let should_remove = {
+                                    let mut st = state.lock().unwrap();
+                                    if st.active_tab_id != id {
+                                        if let Some(t) = st.tabs.iter_mut().find(|t| t.id == id) {
+                                            if !t.is_sleeping && !t.url.starts_with("parrot://") {
+                                                t.is_sleeping = true;
+                                                st.status_message = Some("Pestaña suspendida para ahorrar RAM".into());
+                                                true
+                                            } else { false }
+                                        } else { false }
+                                    } else {
+                                        st.status_message = Some("Cambia de pestaña para suspenderla".into());
+                                        false
+                                    }
+                                };
+                                if should_remove {
+                                    tab_webviews.remove(id);
+                                }
+                            }
+                        }
+                        "sleep_inactive_tabs" => {
+                            let to_sleep: Vec<String> = {
+                                let mut st = state.lock().unwrap();
+                                let active_id = st.active_tab_id.clone();
+                                let split_id = st.split_tab_id.clone();
+                                let mut ids = Vec::new();
+                                for t in st.tabs.iter_mut() {
+                                    if t.id != active_id && Some(&t.id) != split_id.as_ref() && !t.is_pinned && !t.is_playing_audio && !t.is_sleeping && !t.url.starts_with("parrot://") {
+                                        t.is_sleeping = true;
+                                        ids.push(t.id.clone());
+                                    }
+                                }
+                                let count = ids.len();
+                                st.status_message = Some(if count > 0 {
+                                    format!("{count} pestaña(s) suspendida(s) para ahorrar memoria")
+                                } else {
+                                    "No hay pestañas inactivas para suspender".into()
+                                });
+                                ids
+                            };
+                            for id in to_sleep {
+                                tab_webviews.remove(&id);
+                            }
+                        }
+                        "capture_page" => {
+                            let (x, y, w, h, dl_dir, state_file) = {
+                                let st = state.lock().unwrap();
+                                let (_, tr, _) = layout_bounds(&window, &st);
+                                let pos = window.inner_position().unwrap_or(PhysicalPosition::new(0, 0));
+                                let (rx, ry) = match tr.position {
+                                    tao::dpi::Position::Physical(p) => (p.x, p.y),
+                                    tao::dpi::Position::Logical(p) => (p.x as i32, p.y as i32),
+                                };
+                                let (rw, rh) = match tr.size {
+                                    tao::dpi::Size::Physical(s) => (s.width as i32, s.height as i32),
+                                    tao::dpi::Size::Logical(s) => (s.width as i32, s.height as i32),
+                                };
+                                (pos.x + rx, pos.y + ry, rw.max(100), rh.max(100), paths.downloads_dir.clone(), paths.state_file.clone())
+                            };
+                            let st_arc = state.clone();
+                            let p_cap = proxy.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_millis(180));
+                                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                                let fname = format!("Parrot_Captura_{now}.png");
+                                let out_path = dl_dir.join(&fname);
+                                let out_str = out_path.to_string_lossy().replace('\'', "''");
+                                let ps = format!(
+                                    "Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap({w},{h}); $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen({x},{y},0,0,$b.Size); $b.Save('{out_str}', [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $b.Dispose()"
+                                );
+                                #[cfg(windows)]
+                                use std::os::windows::process::CommandExt;
+                                let mut cmd = Command::new("powershell");
+                                cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps]);
+                                #[cfg(windows)]
+                                cmd.creation_flags(0x08000000);
+                                if cmd.status().map(|s| s.success()).unwrap_or(false) && out_path.exists() {
+                                    let mut st = st_arc.lock().unwrap();
+                                    st.persisted.downloads.insert(0, DownloadEntry {
+                                        id: format!("dl-cap-{now}"),
+                                        file_name: fname.clone(),
+                                        url: "parrot://capture".into(),
+                                        path: out_path.to_string_lossy().to_string(),
+                                        timestamp: now,
+                                        removed: false,
+                                    });
+                                    save_persisted(&state_file, &st.persisted);
+                                    let _ = p_cap.send_event(UserEvent::Toast(format!("Captura guardada: {fname}")));
+                                } else {
+                                    let _ = p_cap.send_event(UserEvent::Toast("No se pudo capturar la página".into()));
+                                }
+                            });
                         }
                         _ => {}
                     }

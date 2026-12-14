@@ -1452,6 +1452,42 @@
     .v-tab.active { background: var(--surface); color: var(--text); font-weight: 600; }
     .v-tab img { width: 15px; height: 15px; border-radius: 3px; flex-shrink: 0; }
     .v-tab span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tab-pill.sleeping { opacity: .6; }
+    .tab-pill.sleeping .tab-title::before { content: "z "; font-size: 10px; opacity: .7; font-weight: 700; }
+    .rh-card {
+      background: var(--surface-muted);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .rh-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 10px;
+      background: var(--surface);
+      cursor: pointer;
+      transition: background .14s;
+    }
+    .rh-item:hover { background: var(--surface-high); }
+    .qr-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 4px;
+    }
+    .qr-frame {
+      background: #FFFFFF;
+      padding: 12px;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
   </style>
 </head>
 
@@ -1503,12 +1539,18 @@
           </svg>
         </button>
         <input id="omniboxInput" type="text" placeholder="Buscar o escribir dirección web..." />
+        <button class="star-btn" id="btnQrCode" title="Crear código QR de esta página" onclick="toggleMenu('qrMenu')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.2"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1.2"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1.2"/><path d="M14 14h2.5v2.5H14zM18.5 14H20.5v2M14 18.5h2v2M18 18h2.5v2.5H18z"/></svg>
+        </button>
         <button class="star-btn" id="btnBookmarkStar" title="Guardar en marcadores" onclick="sendIpc('toggle_bookmark')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3.5 14.8 9l6 .8-4.3 4.2 1 6-5.5-2.9L6.5 20l1-6L3.2 9.8l6-.8z"/></svg>
         </button>
       </div>
 
       <button class="pill-btn soft" id="btnSplitChip" style="display:none;padding:6px 12px;font-size:12.5px;" onclick="sendIpc('toggle_split_view',{})">Vista dividida ×</button>
+      <button class="icon-btn sq" id="btnReadingHubToolbar" title="Lista de lectura y Colecciones" onclick="toggleMenu('readingHubMenu')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22z"/><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5A2.5 2.5 0 0 1 20 22z"/></svg>
+      </button>
       <button class="icon-btn sq" id="btnExtensionsToolbar" title="Extensiones" onclick="openSettingsSection('extensions')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4a2 2 0 1 1 2 2h2a1 1 0 0 1 1 1v3a2 2 0 1 0 0 4v3a1 1 0 0 1-1 1h-3a2 2 0 1 0-4 0H7a1 1 0 0 1-1-1v-3a2 2 0 1 1 0-4V7a1 1 0 0 1 1-1h3a2 2 0 0 1 4-2z"/></svg>
       </button>
@@ -1656,6 +1698,22 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>
       <span>Traducir página</span>
     </button>
+    <button class="menu-item" onclick="closeMenus();toggleMenu('readingHubMenu')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14a1 1 0 0 1 1 1v15l-8-4-8 4V5a1 1 0 0 1 1-1z"/></svg>
+      <span>Lista de lectura y Colecciones</span>
+    </button>
+    <button class="menu-item" onclick="closeMenus();sendIpc('capture_page')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="12" cy="12" r="3"/></svg>
+      <span>Captura web (PNG)</span>
+    </button>
+    <button class="menu-item" onclick="closeMenus();toggleMenu('qrMenu')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.2"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1.2"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1.2"/><path d="M14 14h2.5v2.5H14zM18.5 14H20.5v2M14 18.5h2v2M18 18h2.5v2.5H18z"/></svg>
+      <span>Código QR de esta página</span>
+    </button>
+    <button class="menu-item" onclick="closeMenus();sendIpc('sleep_inactive_tabs')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+      <span>Suspender pestañas inactivas</span>
+    </button>
     <div class="menu-sep"></div>
     <div class="zoom-row">
       <span style="font-size:13px;">Zoom</span>
@@ -1687,6 +1745,31 @@
   <!-- Site Info & Permissions Popover -->
   <div class="dropdown" id="siteInfoMenu" style="left:156px;right:auto;width:300px;padding:12px;">
     <div id="siteInfoBody"></div>
+  </div>
+
+  <!-- QR Code Share Popover (Chrome/Edge style) -->
+  <div class="dropdown" id="qrMenu" style="right:180px;width:276px;padding:14px;">
+    <div class="row-between" style="margin-bottom:8px;">
+      <b style="font-size:14px;">Código QR</b>
+      <button class="icon-btn sq" style="width:28px;height:28px;" onclick="closeMenus()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div id="qrMenuBody"></div>
+  </div>
+
+  <!-- Reading List & Collections Popover (Chrome/Edge style) -->
+  <div class="dropdown" id="readingHubMenu" style="right:136px;width:360px;padding:12px;">
+    <div class="row-between" style="margin-bottom:10px;">
+      <div class="seg-row" style="gap:6px;">
+        <button class="seg-chip active" id="rhTabReading" onclick="switchReadingHubTab('reading')">Lista de lectura</button>
+        <button class="seg-chip" id="rhTabCollections" onclick="switchReadingHubTab('collections')">Colecciones</button>
+      </div>
+      <button class="icon-btn sq" style="width:28px;height:28px;" onclick="closeMenus()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div id="readingHubBody" style="max-height:390px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;"></div>
   </div>
 
   <!-- Downloads Popover (Chrome/Edge style) -->
@@ -1963,7 +2046,7 @@
     function closeMenus() {
       const dlSub = document.getElementById('dlMoreSubmenu');
       if (dlSub) dlSub.classList.remove('open');
-      const ids = ['overflowMenu', 'adDockMenu', 'profileMenu', 'tabContextMenu', 'tabSearchMenu', 'siteInfoMenu', 'downloadsMenu', 'ytDownloadMenu'];
+      const ids = ['overflowMenu', 'adDockMenu', 'profileMenu', 'tabContextMenu', 'tabSearchMenu', 'siteInfoMenu', 'downloadsMenu', 'ytDownloadMenu', 'qrMenu', 'readingHubMenu'];
       const els = ids.map(id => document.getElementById(id)).filter(Boolean);
       const anyOpen = els.some(el => el.classList.contains('open'));
       document.getElementById('menuBackdrop').style.display = 'none';
@@ -2009,6 +2092,7 @@
         <button class="menu-item" onclick="closeMenus();sendIpc('pin_tab',{id:'${tab.id}'})"><span>${tab.is_pinned ? 'Desfijar pestaña' : 'Fijar pestaña'}</span></button>
         <button class="menu-item" onclick="closeMenus();sendIpc('mute_tab',{id:'${tab.id}'})"><span>${tab.is_muted ? 'Activar sonido del sitio' : 'Silenciar sitio'}</span></button>
         <button class="menu-item" onclick="closeMenus();sendIpc('toggle_split_view',{id:'${tab.id}'})"><span>Abrir en vista dividida</span></button>
+        <button class="menu-item" onclick="closeMenus();sendIpc('sleep_tab',{id:'${tab.id}'})"><span>Suspender pestaña (ahorrar RAM)</span></button>
         ${tab.group_id
           ? `<button class="menu-item" onclick="closeMenus();sendIpc('remove_from_group',{tab_id:'${tab.id}'})"><span>Quitar del grupo</span></button>`
           : `<button class="menu-item" onclick="closeMenus();sendIpc('create_tab_group',{tab_id:'${tab.id}',name:'Grupo',color:'#4F6D7A'})"><span>Agregar a nuevo grupo</span></button>`}
@@ -2034,6 +2118,88 @@
         document.getElementById('menuBackdrop').style.display = 'block';
         sendIpc('set_menu_open', { open: true });
         if (id === 'adDockMenu') sendIpc('fetch_yt_for_addocks');
+        if (id === 'qrMenu') renderQrMenu();
+        if (id === 'readingHubMenu') renderReadingHub();
+      }
+    }
+
+    let readingHubTab = 'reading';
+    function switchReadingHubTab(tab) {
+      readingHubTab = tab;
+      const rBtn = document.getElementById('rhTabReading');
+      const cBtn = document.getElementById('rhTabCollections');
+      if (rBtn) rBtn.classList.toggle('active', tab === 'reading');
+      if (cBtn) cBtn.classList.toggle('active', tab === 'collections');
+      renderReadingHub();
+    }
+
+    function renderQrMenu() {
+      const box = document.getElementById('qrMenuBody');
+      if (!box || !S) return;
+      const u = (S.active_url || '').startsWith('http') ? S.active_url : 'https://github.com/TRYN28/Parrot';
+      const qrSrc = 'https://api.qrserver.com/v1/create-qr-code/?size=196x196&margin=6&data=' + encodeURIComponent(u);
+      box.innerHTML = `
+        <div class="qr-wrap">
+          <div class="qr-frame"><img src="${qrSrc}" alt="QR" style="width:184px;height:184px;display:block;border-radius:6px;" /></div>
+          <div style="font-size:11.5px;color:var(--text-muted);text-align:center;word-break:break-all;max-height:36px;overflow:hidden;">${escapeHtml(u)}</div>
+          <button class="pill-btn soft" style="width:100%;" onclick="navigator.clipboard&&navigator.clipboard.writeText('${escapeHtml(u)}');showToast('Enlace copiado al portapapeles');closeMenus();">Copiar enlace</button>
+        </div>
+      `;
+    }
+
+    function renderReadingHub() {
+      const box = document.getElementById('readingHubBody');
+      if (!box || !S) return;
+      if (readingHubTab === 'reading') {
+        const list = S.reading_list || [];
+        const unread = list.filter(x => !x.read);
+        const read = list.filter(x => x.read);
+        box.innerHTML = `
+          <button class="pill-btn" style="width:100%;" onclick="sendIpc('reading_list_add')">+ Guardar pestaña actual para leer después</button>
+          ${list.length === 0 ? `<div style="text-align:center;padding:24px 10px;color:var(--text-muted);font-size:12.5px;">Tu lista de lectura está vacía. Guarda artículos para leerlos cuando quieras.</div>` : ''}
+          ${unread.length ? `<div style="font-size:11px;font-weight:700;color:var(--text-muted);padding:4px 2px;">Sin leer (${unread.length})</div>` + unread.map(r => `
+            <div class="rh-item" onclick="closeMenus();sendIpc('navigate',{input:'${escapeHtml(r.url)}'})">
+              <div style="flex:1;min-width:0;">
+                <div style="font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(r.title || r.url)}</div>
+                <div style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(r.url)}</div>
+              </div>
+              <button class="pill-btn soft" style="padding:4px 8px;font-size:11px;" onclick="event.stopPropagation();sendIpc('reading_list_toggle',{id:'${r.id}'})">Leído</button>
+              <button class="icon-btn sq" style="width:26px;height:26px;" onclick="event.stopPropagation();sendIpc('reading_list_remove',{id:'${r.id}'})" title="Quitar">×</button>
+            </div>`).join('') : ''}
+          ${read.length ? `<div style="font-size:11px;font-weight:700;color:var(--text-muted);padding:6px 2px 2px;">Leídos (${read.length})</div>` + read.map(r => `
+            <div class="rh-item" style="opacity:.72;" onclick="closeMenus();sendIpc('navigate',{input:'${escapeHtml(r.url)}'})">
+              <div style="flex:1;min-width:0;">
+                <div style="font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(r.title || r.url)}</div>
+                <div style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(r.url)}</div>
+              </div>
+              <button class="pill-btn muted" style="padding:4px 8px;font-size:11px;" onclick="event.stopPropagation();sendIpc('reading_list_toggle',{id:'${r.id}'})">No leído</button>
+              <button class="icon-btn sq" style="width:26px;height:26px;" onclick="event.stopPropagation();sendIpc('reading_list_remove',{id:'${r.id}'})" title="Quitar">×</button>
+            </div>`).join('') : ''}
+        `;
+      } else {
+        const cols = S.collections || [];
+        box.innerHTML = `
+          <div style="display:flex;gap:6px;">
+            <input class="field" id="newColName" placeholder="Nueva colección (ej. Investigación)..." style="flex:1;" onkeydown="if(event.key==='Enter'){sendIpc('collection_create',{name:this.value});this.value='';}" />
+            <button class="pill-btn" onclick="var el=document.getElementById('newColName');if(el&&el.value.trim()){sendIpc('collection_create',{name:el.value});el.value='';}">Crear</button>
+          </div>
+          ${cols.length === 0 ? `<div style="text-align:center;padding:22px 10px;color:var(--text-muted);font-size:12.5px;">Crea colecciones para organizar páginas web y notas como en Edge.</div>` : cols.map(c => `
+            <div class="rh-card">
+              <div class="row-between">
+                <b style="font-size:13px;">${escapeHtml(c.name)} (${(c.items || []).length})</b>
+                <div style="display:flex;gap:4px;">
+                  <button class="pill-btn soft" style="padding:4px 8px;font-size:11px;" onclick="sendIpc('collection_add_page',{collection_id:'${c.id}'})">+ Página</button>
+                  <button class="pill-btn muted" style="padding:4px 8px;font-size:11px;" onclick="var n=prompt('Escribe una nota rápida:');if(n&&n.trim())sendIpc('collection_add_note',{collection_id:'${c.id}',note:n});">+ Nota</button>
+                  ${(c.items || []).some(i => i.kind === 'link') ? `<button class="pill-btn muted" style="padding:4px 8px;font-size:11px;" onclick="closeMenus();sendIpc('collection_open_all',{collection_id:'${c.id}'})">Abrir todo</button>` : ''}
+                  <button class="icon-btn sq" style="width:24px;height:24px;" onclick="sendIpc('collection_delete',{id:'${c.id}'})" title="Eliminar colección">×</button>
+                </div>
+              </div>
+              ${(c.items || []).map(it => it.kind === 'note'
+                ? `<div class="rh-item" style="cursor:default;"><div style="flex:1;font-size:12px;color:var(--text);">${escapeHtml(it.note)}</div><button class="icon-btn sq" style="width:22px;height:22px;" onclick="sendIpc('collection_remove_item',{collection_id:'${c.id}',item_id:'${it.id}'})">×</button></div>`
+                : `<div class="rh-item" onclick="closeMenus();sendIpc('navigate',{input:'${escapeHtml(it.url)}'})"><div style="flex:1;min-width:0;"><div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(it.title || it.url)}</div><div style="font-size:10.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(it.url)}</div></div><button class="icon-btn sq" style="width:22px;height:22px;" onclick="event.stopPropagation();sendIpc('collection_remove_item',{collection_id:'${c.id}',item_id:'${it.id}'})">×</button></div>`
+              ).join('')}
+            </div>`).join('')}
+        `;
       }
     }
 
@@ -2522,6 +2688,7 @@
         }
         btn.classList.toggle('active', t.id === S.active_tab_id);
         btn.classList.toggle('pinned', !!t.is_pinned);
+        btn.classList.toggle('sleeping', !!t.is_sleeping);
         btn.querySelector('.tab-title').textContent = t.is_incognito ? 'Incógnito' : (t.title || 'Pestaña');
         const favImg = btn.querySelector('.tab-fav');
         const targetFav = t.favicon && t.favicon.startsWith('http') ? t.favicon : 'data:image/png;base64,__PARROT_LOGO_B64__';
@@ -2546,6 +2713,7 @@
       document.getElementById('mediaBarTitle').textContent = S.active_title || 'Parrot Media';
 
       if (S.status_message) showToast(S.status_message);
+      if (document.getElementById('readingHubMenu')?.classList.contains('open')) renderReadingHub();
       if (currentOverlay !== 'none') renderOverlay();
       const isSettingsTab = currentOverlay === 'none' && S.active_url === 'parrot://settings';
       const isDownloadsTab = currentOverlay === 'none' && S.active_url === 'parrot://downloads';
@@ -2760,7 +2928,9 @@
         </div></div>`;
       }
       if (sec === 'startup' || sec === 'all') {
-        html += `<div class="cs-pane"><div class="cs-pane-title">Al iniciar</div><div class="cs-card">
+        html += `<div class="cs-pane"><div class="cs-pane-title">Al iniciar y rendimiento</div><div class="cs-card">
+          <div class="cs-row"><div class="cs-row-ico">${ico.perf}</div><div class="cs-row-main"><div class="cs-row-title">Ahorro de memoria (Pestañas en suspensión)</div><div class="cs-row-sub">Libera RAM de pestañas inactivas y las restaura automáticamente al volver a ellas</div></div><label class="sw"><input type="checkbox" ${S.memory_saver_enabled !== false ? 'checked' : ''} onchange="sendIpc('set_memory_saver',{enabled:this.checked})" /><span></span></label></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.perf}</div><div class="cs-row-main"><div class="cs-row-title">Suspender pestañas inactivas ahora</div><div class="cs-row-sub">Descarga de la memoria las pestañas abiertas que no estás usando</div></div><button class="pill-btn soft" onclick="sendIpc('sleep_inactive_tabs')">Suspender</button></div>
           <div class="cs-row"><div class="cs-row-ico">${ico.perf}</div><div class="cs-row-main"><div class="cs-row-title">Comportamiento al abrir Parrot</div><div class="cs-row-sub">Elige si abrir pestaña nueva o restaurar tus pestañas anteriores</div></div>
             <div class="seg-row">
               <button class="seg-chip ${S.startup_mode !== 'continue' ? 'active' : ''}" onclick="sendIpc('set_startup_mode',{mode:'new_tab'})">Abrir página de inicio</button>
@@ -2809,7 +2979,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.7.11</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.8.0</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }

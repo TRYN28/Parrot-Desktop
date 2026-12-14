@@ -26,6 +26,33 @@ pub struct BrowserTab {
     pub favicon: String,
     #[serde(default)]
     pub group_id: Option<String>,
+    #[serde(default)]
+    pub is_sleeping: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReadingListItem {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub read: bool,
+    pub timestamp: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CollectionItem {
+    pub id: String,
+    pub kind: String, // "link" | "note"
+    pub title: String,
+    pub url: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CollectionGroup {
+    pub id: String,
+    pub name: String,
+    pub items: Vec<CollectionItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -162,6 +189,12 @@ pub struct PersistedState {
     pub autofill_enabled: bool,
     #[serde(default = "default_true")]
     pub offer_save_passwords: bool,
+    #[serde(default = "default_true")]
+    pub memory_saver_enabled: bool,
+    #[serde(default)]
+    pub reading_list: Vec<ReadingListItem>,
+    #[serde(default)]
+    pub collections: Vec<CollectionGroup>,
     pub bookmarks: Vec<BookmarkItem>,
     pub history: Vec<HistoryItem>,
     pub credentials: Vec<SavedCredential>,
@@ -201,6 +234,9 @@ impl Default for PersistedState {
             auto_detect_accounts: true,
             autofill_enabled: true,
             offer_save_passwords: true,
+            memory_saver_enabled: true,
+            reading_list: vec![],
+            collections: vec![],
             bookmarks: vec![
                 BookmarkItem { title: "Google".into(), url: "https://www.google.com".into() },
                 BookmarkItem { title: "Bing (Rewards)".into(), url: "https://www.bing.com".into() },
