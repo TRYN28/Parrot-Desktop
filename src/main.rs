@@ -288,6 +288,26 @@ fn create_tab_webview(
                   }}
                 }} catch(_){{}}
               }}, 500);
+              document.addEventListener('keydown', function(e){{
+                try {{
+                  if (e.code !== 'Space' && e.key !== ' ') return;
+                  var t = e.target;
+                  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+                  if (location.hostname.toLowerCase().includes('youtube.com') && location.pathname.indexOf('/shorts') === 0) {{
+                    var v = document.querySelector('ytd-reel-video-renderer[is-active] video, #shorts-player video');
+                    if (!v) {{
+                      var vids = Array.from(document.querySelectorAll('video'));
+                      v = vids.find(function(x){{ var r = x.getBoundingClientRect(); return r.height > 100 && r.top < window.innerHeight && r.bottom > 0; }}) || vids[0];
+                    }}
+                    if (v) {{
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.stopImmediatePropagation();
+                      if (v.paused) v.play(); else v.pause();
+                    }}
+                  }}
+                }} catch(_){{}}
+              }}, true);
             }})();
 
             // In-Page Google Translate (immune to CSP & proxy blocks)
