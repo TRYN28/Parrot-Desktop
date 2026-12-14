@@ -1,5 +1,5 @@
 #define MyAppName "Parrot Browser"
-#define MyAppVersion "1.7.2"
+#define MyAppVersion "1.7.3"
 #define MyAppPublisher "Parrot"
 #define MyAppURL "https://github.com/TRYN28/Parrot-Desktop"
 #define MyAppExeName "Parrot.exe"
@@ -36,6 +36,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "target\release\parrot_desktop.exe"; DestDir: "{app}"; DestName: "Parrot.exe"; Flags: ignoreversion
 Source: "assets\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "assets\parrot.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "assets\bin\yt-dlp.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "assets\bin\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\parrot.ico"

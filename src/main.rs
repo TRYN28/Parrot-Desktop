@@ -184,7 +184,7 @@ fn is_media_site(url: &str) -> bool {
 }
 
 fn is_yt_watch(url: &str) -> bool {
-    youtube::extract_video_id(url).is_some()
+    youtube::is_supported_media_url(url)
 }
 
 fn check_windows_default_browser() -> bool {

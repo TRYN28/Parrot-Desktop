@@ -3,6 +3,161 @@ use serde_json::{json, Value};
 use std::fs::File;
 use std::io;
 use std::path::PathBuf;
+use std::process::Command;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+fn find_tool(name: &str) -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let p = dir.join(name);
+            if p.exists() {
+                return Some(p);
+            }
+            let dev_p = dir.join("..").join("..").join("assets").join("bin").join(name);
+            if dev_p.exists() {
+                return Some(dev_p);
+            }
+        }
+    }
+    let cwd_p = PathBuf::from("assets").join("bin").join(name);
+    if cwd_p.exists() {
+        return Some(cwd_p);
+    }
+    Some(PathBuf::from(name))
+}
+
+fn has_yt_dlp() -> Option<PathBuf> {
+    let p = find_tool("yt-dlp.exe")?;
+    let mut cmd = Command::new(&p);
+    cmd.arg("--version");
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    if cmd.output().map(|o| o.status.success()).unwrap_or(false) {
+        Some(p)
+    } else {
+        None
+    }
+}
+
+pub fn is_supported_media_url(url: &str) -> bool {
+    if extract_video_id(url).is_some() {
+        return true;
+    }
+    let l = url.to_lowercase();
+    (l.contains("tiktok.com/") && (l.contains("/video/") || l.contains("/photo/") || l.contains("vm.tiktok.com")))
+        || (l.contains("instagram.com/") && (l.contains("/reel/") || l.contains("/p/") || l.contains("/tv/")))
+        || (l.contains("soundcloud.com/") && l.matches('/').count() >= 4)
+        || (l.contains("twitch.tv/") && (l.contains("/videos/") || l.contains("/clip/")))
+        || ((l.contains("x.com/") || l.contains("twitter.com/")) && l.contains("/status/"))
+        || (l.contains("facebook.com/") && (l.contains("/videos/") || l.contains("/reel/") || l.contains("/watch")))
+}
+
+fn query_yt_dlp_json(url: &str) -> Option<Value> {
+    let ytdlp = has_yt_dlp()?;
+    let mut cmd = Command::new(ytdlp);
+    cmd.args(["-J", "--no-warnings", "--no-playlist", url]);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    serde_json::from_slice::<Value>(&out.stdout).ok()
+}
+
+fn download_with_yt_dlp(url: &str, option_id: &str, downloads_dir: &PathBuf) -> Result<(String, PathBuf, String), String> {
+    let ytdlp = has_yt_dlp().ok_or_else(|| "yt-dlp.exe no encontrado".to_string())?;
+    let ffmpeg = find_tool("ffmpeg.exe");
+    let _ = std::fs::create_dir_all(downloads_dir);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let out_tmpl = downloads_dir
+        .join(format!("%(title).55B_{option_id}_{ts}.%(ext)s"))
+        .to_string_lossy()
+        .to_string();
+
+    let mut args: Vec<String> = vec![
+        "--no-warnings".into(),
+        "--no-playlist".into(),
+        "--restrict-filenames".into(),
+        "-o".into(),
+        out_tmpl,
+        "--print".into(),
+        "after_move:filepath".into(),
+    ];
+    if let Some(ref ff) = ffmpeg {
+        if ff.exists() {
+            if let Some(dir) = ff.parent() {
+                args.push("--ffmpeg-location".into());
+                args.push(dir.to_string_lossy().to_string());
+            }
+        }
+    }
+
+    if option_id.starts_with("audio_") {
+        args.push("-x".into());
+        match option_id {
+            "audio_min" => {
+                args.extend(["--audio-format".into(), "mp3".into(), "--audio-quality".into(), "64K".into()]);
+            }
+            "audio_128" => {
+                args.extend(["--audio-format".into(), "m4a".into(), "--audio-quality".into(), "128K".into()]);
+            }
+            "audio_320" => {
+                args.extend(["--audio-format".into(), "mp3".into(), "--audio-quality".into(), "320K".into()]);
+            }
+            "audio_opus" => {
+                args.extend(["--audio-format".into(), "opus".into(), "--audio-quality".into(), "0".into()]);
+            }
+            "audio_flac" => {
+                args.extend(["--audio-format".into(), "flac".into(), "--audio-quality".into(), "0".into()]);
+            }
+            "audio_wav" => {
+                args.extend(["--audio-format".into(), "wav".into(), "--audio-quality".into(), "0".into()]);
+            }
+            _ => {
+                args.extend(["--audio-format".into(), "mp3".into(), "--audio-quality".into(), "0".into()]);
+            }
+        }
+    } else {
+        let fmt = if option_id == "video_min" {
+            "worstvideo[ext=mp4]+worstaudio[ext=m4a]/worst[ext=mp4]/worst".to_string()
+        } else if option_id == "video_best" {
+            "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best".to_string()
+        } else if let Some(h) = option_id.strip_prefix("video_").and_then(|s| s.parse::<i64>().ok()) {
+            format!("bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best")
+        } else {
+            "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best".to_string()
+        };
+        args.extend(["-f".into(), fmt, "--merge-output-format".into(), "mp4".into()]);
+    }
+    args.push(url.to_string());
+
+    let mut cmd = Command::new(ytdlp);
+    cmd.args(&args);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().map_err(|e| format!("Error ejecutando yt-dlp: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() { "Error descargando multimedia".into() } else { err });
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let path_str = stdout.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    let final_path = PathBuf::from(path_str);
+    let fname = final_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("AdDock_Media")
+        .to_string();
+    Ok((fname, final_path, url.to_string()))
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MediaFormatOption {
@@ -151,13 +306,43 @@ pub fn fetch_youtube_formats_with_fallback(
     url: &str,
     captured: Option<(String, String, String)>,
 ) -> YouTubeFormatsResult {
+    if !is_supported_media_url(url) {
+        return YouTubeFormatsResult {
+            ok: false,
+            title: String::new(),
+            audio_options: vec![],
+            video_options: vec![],
+            error: Some("Abre un video o canción en YouTube, TikTok, Instagram o SoundCloud.".into()),
+        };
+    }
+
+    // 1. Try yt-dlp.exe first (supports YouTube, YouTube Music, TikTok, Instagram, SoundCloud, etc.)
+    if let Some(yd) = query_yt_dlp_json(url) {
+        let title = yd["title"].as_str().unwrap_or("Multimedia").to_string();
+        let mut heights: Vec<i64> = Vec::new();
+        if let Some(arr) = yd["formats"].as_array() {
+            for f in arr {
+                if let Some(h) = f["height"].as_i64() {
+                    if h > 0 && !heights.contains(&h) {
+                        heights.push(h);
+                    }
+                }
+            }
+        }
+        heights.sort_unstable();
+        if heights.is_empty() {
+            heights.extend([360, 720, 1080]);
+        }
+        return build_formats_result(title, heights);
+    }
+
     let Some(video_id) = extract_video_id(url) else {
         return YouTubeFormatsResult {
             ok: false,
             title: String::new(),
             audio_options: vec![],
             video_options: vec![],
-            error: Some("URL de YouTube inválida".into()),
+            error: Some("No se pudo analizar este enlace multimedia.".into()),
         };
     };
 
@@ -197,6 +382,11 @@ pub fn fetch_youtube_formats_with_fallback(
         }
         (if cap_title.is_empty() { "YouTube".into() } else { cap_title }, hs)
     };
+    heights.sort_unstable();
+    build_formats_result(title, heights)
+}
+
+fn build_formats_result(title: String, mut heights: Vec<i64>) -> YouTubeFormatsResult {
     heights.sort_unstable();
 
     let mut video_options = Vec::new();
@@ -292,7 +482,10 @@ pub fn download_youtube_media_with_fallback(
     downloads_dir: &PathBuf,
     captured: Option<(String, String, String)>,
 ) -> Result<(String, PathBuf, String), String> {
-    let video_id = extract_video_id(url).ok_or_else(|| "URL de YouTube inválida".to_string())?;
+    if let Ok(res) = download_with_yt_dlp(url, option_id, downloads_dir) {
+        return Ok(res);
+    }
+    let video_id = extract_video_id(url).ok_or_else(|| "URL multimedia no soportada sin yt-dlp".to_string())?;
     let innertube = query_innertube(&video_id);
     let (raw_title, chosen_url, ext, dl_ua) = if let Some(data) = innertube {
         let rt = data["videoDetails"]["title"].as_str().unwrap_or("AdDock_Media").to_string();
