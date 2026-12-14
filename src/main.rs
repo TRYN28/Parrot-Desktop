@@ -669,7 +669,7 @@ fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect, Rect) {
         .tabs
         .iter()
         .find(|t| t.id == state.active_tab_id)
-        .map(|t| t.url == "parrot://settings" || t.url == "parrot://newtab")
+        .map(|t| t.url == "parrot://settings" || t.url == "parrot://newtab" || t.url == "parrot://downloads")
         .unwrap_or(false);
     let full_shell = state.overlay != "none" || state.menu_open || is_internal_tab;
     let sidebar_w = if state.persisted.vertical_tabs && !full_shell {
@@ -737,6 +737,7 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "developer_mode": state.persisted.developer_mode,
         "show_default_ext_icon": state.persisted.show_default_ext_icon,
         "show_media_dock": state.persisted.show_media_dock,
+        "show_downloads_btn": state.persisted.show_downloads_btn,
         "show_bookmarks_bar": state.persisted.show_bookmarks_bar,
         "vertical_tabs": state.persisted.vertical_tabs,
         "startup_mode": state.persisted.startup_mode,
@@ -994,7 +995,7 @@ fn main() {
                         .find(|t| t.id == st.active_tab_id)
                         .map(|t| t.url.clone())
                         .unwrap_or_default();
-                    let is_internal_tab = active_url == "parrot://settings" || active_url == "parrot://newtab";
+                    let is_internal_tab = active_url == "parrot://settings" || active_url == "parrot://newtab" || active_url == "parrot://downloads";
                     let hide_tabs = st.overlay != "none" || is_internal_tab;
                     let split_id = st.split_tab_id.clone().filter(|sid| sid != &st.active_tab_id && tab_webviews.contains_key(sid));
                     let phys = window.inner_size();
@@ -1326,6 +1327,41 @@ fn main() {
                                 } else {
                                     return;
                                 }
+                            }
+                        }
+                        "open_downloads_tab" => {
+                            let existing_id = {
+                                let st = state.lock().unwrap();
+                                st.tabs.iter().find(|t| t.url == "parrot://downloads").map(|t| t.id.clone())
+                            };
+                            if let Some(eid) = existing_id {
+                                let mut st = state.lock().unwrap();
+                                st.active_tab_id = eid;
+                                st.overlay = "none".into();
+                            } else {
+                                let id = format!(
+                                    "tab-{}",
+                                    std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.as_millis())
+                                        .unwrap_or(0)
+                                );
+                                let mut st = state.lock().unwrap();
+                                st.tabs.push(BrowserTab {
+                                    id: id.clone(),
+                                    title: "Descargas".into(),
+                                    url: "parrot://downloads".into(),
+                                    is_incognito: false,
+                                    is_desktop: false,
+                                    is_loading: false,
+                                    is_pinned: false,
+                                    is_muted: false,
+                                    is_playing_audio: false,
+                                    favicon: String::new(),
+                                    group_id: None,
+                                });
+                                st.active_tab_id = id;
+                                st.overlay = "none".into();
                             }
                         }
                         "open_settings_tab" => {
@@ -1846,7 +1882,7 @@ fn main() {
                                     }
                                 };
                                 if let Some((dup, ua, tr, zoom)) = dup_opt {
-                                    if dup.url != "parrot://settings" && dup.url != "parrot://newtab" {
+                                    if dup.url != "parrot://settings" && dup.url != "parrot://newtab" && dup.url != "parrot://downloads" {
                                         if let Some(wv) = create_tab_webview(&window, &dup, &ua, &paths, proxy.clone(), tr) {
                                             let _ = wv.zoom(zoom as f64 / 100.0);
                                             tab_webviews.insert(new_id, wv);
@@ -2051,6 +2087,37 @@ fn main() {
                         "open_folder" => {
                             let _ = open::that(&paths.downloads_dir);
                         }
+                        "show_in_folder" => {
+                            let p = v["path"].as_str().unwrap_or("");
+                            if !p.is_empty() && std::path::Path::new(p).exists() {
+                                let _ = Command::new("explorer").args(["/select,", p]).spawn();
+                            } else {
+                                let _ = open::that(&paths.downloads_dir);
+                            }
+                        }
+                        "remove_download" => {
+                            let id = v["id"].as_str().unwrap_or("");
+                            let mut st = state.lock().unwrap();
+                            if let Some(pos) = st.persisted.downloads.iter().position(|d| d.id == id) {
+                                if st.persisted.downloads[pos].removed {
+                                    st.persisted.downloads.remove(pos);
+                                } else {
+                                    st.persisted.downloads[pos].removed = true;
+                                }
+                                save_persisted(&paths.state_file, &st.persisted);
+                            }
+                        }
+                        "clear_downloads" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.downloads.clear();
+                            save_persisted(&paths.state_file, &st.persisted);
+                            st.status_message = Some("Historial de descargas borrado".into());
+                        }
+                        "set_show_downloads_btn" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.show_downloads_btn = v["enabled"].as_bool().unwrap_or(true);
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
                         "clear_site_cookies" => {
                             let tid = state.lock().unwrap().active_tab_id.clone();
                             if let Some(wv) = tab_webviews.get(&tid) {
@@ -2135,6 +2202,7 @@ fn main() {
                                                 url: stream_url,
                                                 path: out_path.to_string_lossy().to_string(),
                                                 timestamp: 0,
+                                                removed: false,
                                             },
                                         );
                                         save_persisted(&state_file, &st.persisted);

@@ -57,6 +57,8 @@ pub struct DownloadEntry {
     pub url: String,
     pub path: String,
     pub timestamp: u64,
+    #[serde(default)]
+    pub removed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,6 +129,8 @@ pub struct PersistedState {
     pub show_default_ext_icon: bool,
     #[serde(default = "default_true")]
     pub show_media_dock: bool,
+    #[serde(default = "default_true")]
+    pub show_downloads_btn: bool,
     #[serde(default = "default_false")]
     pub show_bookmarks_bar: bool,
     #[serde(default = "default_false")]
@@ -176,6 +180,7 @@ impl Default for PersistedState {
             developer_mode: false,
             show_default_ext_icon: true,
             show_media_dock: true,
+            show_downloads_btn: true,
             show_bookmarks_bar: false,
             vertical_tabs: false,
             startup_mode: "new_tab".to_string(),
