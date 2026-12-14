@@ -704,20 +704,80 @@ fn is_newer_version(remote: &str, current: &str) -> bool {
     false
 }
 
+fn fetch_latest_release_info() -> Option<AppUpdateInfo> {
+    // 1. Primary: GitHub web /releases/latest redirect (never rate-limited)
+    if let Ok(resp) = ureq::get("https://github.com/TRYN28/Parrot-Desktop/releases/latest")
+        .set("User-Agent", "Parrot-Desktop-Updater")
+        .call()
+    {
+        let final_url = resp.get_url().to_string();
+        if let Some(tag_part) = final_url.split("/releases/tag/").nth(1) {
+            let tag = tag_part.split(['?', '#', '/']).next().unwrap_or("").trim_start_matches('v').to_string();
+            if !tag.is_empty() && is_newer_version(&tag, env!("CARGO_PKG_VERSION")) {
+                return Some(AppUpdateInfo {
+                    version: tag.clone(),
+                    notes: String::new(),
+                    download_url: format!("https://github.com/TRYN28/Parrot-Desktop/releases/download/v{tag}/Parrot-Setup-v{tag}.exe"),
+                });
+            }
+        }
+    }
+    // 2. Fallback: GitHub REST API
+    if let Ok(resp) = ureq::get("https://api.github.com/repos/TRYN28/Parrot-Desktop/releases/latest")
+        .set("Accept", "application/vnd.github+json")
+        .set("User-Agent", "Parrot-Desktop-Updater")
+        .call()
+    {
+        if let Ok(v) = resp.into_json::<Value>() {
+            let tag = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v');
+            if !tag.is_empty() && is_newer_version(tag, env!("CARGO_PKG_VERSION")) {
+                if let Some(url) = v["assets"]
+                    .as_array()
+                    .and_then(|arr| arr.iter().find(|a| a["name"].as_str().unwrap_or("").ends_with(".exe")))
+                    .and_then(|a| a["browser_download_url"].as_str())
+                {
+                    return Some(AppUpdateInfo {
+                        version: tag.to_string(),
+                        notes: v["body"].as_str().unwrap_or("").to_string(),
+                        download_url: url.to_string(),
+                    });
+                }
+            }
+        }
+    }
+    None
+}
+
 fn spawn_auto_update(tag: String, download_url: String, proxy: EventLoopProxy<UserEvent>) {
+    static UPDATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if UPDATING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     std::thread::spawn(move || {
         let _ = proxy.send_event(UserEvent::Toast(format!("Descargando actualización automática v{tag}...")));
         let dest = std::env::temp_dir().join(format!("Parrot-Setup-v{tag}.exe"));
+        let mut ok = false;
         if let Ok(resp) = ureq::get(&download_url).set("User-Agent", "Parrot-Desktop-Updater").call() {
             let mut reader = resp.into_reader();
             if let Ok(mut file) = std::fs::File::create(&dest) {
-                if std::io::copy(&mut reader, &mut file).is_ok() {
-                    let _ = proxy.send_event(UserEvent::Toast(format!("Instalando Parrot v{tag} automáticamente...")));
-                    let _ = Command::new(&dest)
-                        .args(["/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
-                        .spawn();
+                if let Ok(bytes) = std::io::copy(&mut reader, &mut file) {
+                    ok = bytes > 1_000_000;
                 }
             }
+        }
+        if ok {
+            let _ = proxy.send_event(UserEvent::Toast(format!("Instalando Parrot v{tag} automáticamente...")));
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            if Command::new(&dest)
+                .args(["/SILENT", "/FORCECLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
+                .spawn()
+                .is_ok()
+            {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                std::process::exit(0);
+            }
+        } else {
+            UPDATING.store(false, std::sync::atomic::Ordering::SeqCst);
         }
     });
 }
@@ -994,31 +1054,15 @@ fn main() {
         sync_shell(&shell_wv, &st, &paths);
     }
 
-    // Background GitHub update check
+    // Background GitHub update check (waits briefly so UI is ready, then checks + auto-updates)
     let proxy_upd = proxy.clone();
     std::thread::spawn(move || {
-        if let Ok(resp) = ureq::get("https://api.github.com/repos/TRYN28/Parrot-Desktop/releases/latest")
-            .set("Accept", "application/vnd.github+json")
-            .set("User-Agent", "Parrot-Desktop-Updater")
-            .call()
-        {
-            if let Ok(v) = resp.into_json::<Value>() {
-                let tag = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v');
-                if !tag.is_empty() && is_newer_version(tag, env!("CARGO_PKG_VERSION")) {
-                    if let Some(url) = v["assets"]
-                        .as_array()
-                        .and_then(|arr| arr.iter().find(|a| a["name"].as_str().unwrap_or("").ends_with(".exe")))
-                        .and_then(|a| a["browser_download_url"].as_str())
-                    {
-                        let _ = proxy_upd.send_event(UserEvent::UpdateAvailable(AppUpdateInfo {
-                            version: tag.to_string(),
-                            notes: v["body"].as_str().unwrap_or("").to_string(),
-                            download_url: url.to_string(),
-                        }));
-                        spawn_auto_update(tag.to_string(), url.to_string(), proxy_upd.clone());
-                    }
-                }
-            }
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        if let Some(info) = fetch_latest_release_info() {
+            let ver = info.version.clone();
+            let dl = info.download_url.clone();
+            let _ = proxy_upd.send_event(UserEvent::UpdateAvailable(info));
+            spawn_auto_update(ver, dl, proxy_upd.clone());
         }
     });
 
@@ -2410,40 +2454,20 @@ fn main() {
                         "check_updates" => {
                             let proxy_chk = proxy.clone();
                             std::thread::spawn(move || {
-                                let mut found = false;
-                                if let Ok(resp) = ureq::get("https://api.github.com/repos/TRYN28/Parrot-Desktop/releases/latest")
-                                    .set("Accept", "application/vnd.github+json")
-                                    .set("User-Agent", "Parrot-Desktop-Updater")
-                                    .call()
-                                {
-                                    if let Ok(v) = resp.into_json::<Value>() {
-                                        let tag = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v');
-                                        if !tag.is_empty() && is_newer_version(tag, env!("CARGO_PKG_VERSION")) {
-                                            if let Some(url) = v["assets"]
-                                                .as_array()
-                                                .and_then(|arr| arr.iter().find(|a| a["name"].as_str().unwrap_or("").ends_with(".exe")))
-                                                .and_then(|a| a["browser_download_url"].as_str())
-                                            {
-                                                found = true;
-                                                let _ = proxy_chk.send_event(UserEvent::UpdateAvailable(AppUpdateInfo {
-                                                    version: tag.to_string(),
-                                                    notes: v["body"].as_str().unwrap_or("").to_string(),
-                                                    download_url: url.to_string(),
-                                                }));
-                                                spawn_auto_update(tag.to_string(), url.to_string(), proxy_chk.clone());
-                                            }
-                                        }
-                                    }
-                                }
-                                if !found {
+                                if let Some(info) = fetch_latest_release_info() {
+                                    let ver = info.version.clone();
+                                    let dl = info.download_url.clone();
+                                    let _ = proxy_chk.send_event(UserEvent::UpdateAvailable(info));
+                                    spawn_auto_update(ver, dl, proxy_chk.clone());
+                                } else {
                                     let _ = proxy_chk.send_event(UserEvent::Toast("Ya tienes la última versión de Parrot".into()));
                                 }
                             });
                         }
                         "download_update" => {
-                            let url = state.lock().unwrap().available_update.as_ref().map(|u| u.download_url.clone());
-                            if let Some(u) = url {
-                                let _ = open::that(u);
+                            let upd = state.lock().unwrap().available_update.clone();
+                            if let Some(u) = upd {
+                                spawn_auto_update(u.version, u.download_url, proxy.clone());
                             }
                         }
                         "dismiss_update" => {
