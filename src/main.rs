@@ -35,6 +35,7 @@ enum UserEvent {
     TranslateBatch { tab_id: String, texts: Vec<String>, tl: String },
     TranslateResult { tab_id: String, translations: Vec<String> },
     YtStreams { url: String, title: String, audio_url: String, video_url: String },
+    DownloadProgress(Option<u8>),
     YtFormats(youtube::YouTubeFormatsResult),
     Toast(String),
     UpdateAvailable(AppUpdateInfo),
@@ -85,6 +86,7 @@ struct RuntimeState {
     split_tab_id: Option<String>,
     is_maximized: bool,
     status_message: Option<String>,
+    download_progress: Option<u8>,
     captured_yt_streams: HashMap<String, (String, String, String)>,
 }
 
@@ -638,27 +640,66 @@ fn create_tab_webview(
 }
 
 fn build_dock_html() -> &'static str {
-    r#"<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+    r##"<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
     :root{--surface:#FFFFFF;--text:#232524;--primary:#C43E37;--on-primary:#FAF9F7;--green:#288E56;}
     body.dark{--surface:#212325;--text:#E6E8E7;--primary:#D96B64;--on-primary:#1A1515;--green:#32A866;}
     *{box-sizing:border-box;margin:0;padding:0;user-select:none;}
     html,body{width:100%;height:100%;background:transparent;overflow:hidden;display:flex;flex-direction:column;align-items:flex-end;justify-content:flex-end;padding:6px 10px 10px 6px;gap:8px;}
     button{border:none;outline:none;cursor:pointer;display:grid;place-items:center;transition:transform .16s cubic-bezier(.22,1,.36,1),background .15s;}
     button:active{transform:scale(.9);}
-    .fab-green{width:44px;height:44px;border-radius:22px;background:var(--green);color:#fff;position:relative;box-shadow:0 6px 16px rgba(40,142,86,.35);}
+    .fab-green{width:46px;height:46px;border-radius:23px;background:var(--green);color:#fff;position:relative;box-shadow:0 6px 16px rgba(40,142,86,.35);}
     .fab-dot{position:absolute;top:1px;right:1px;width:11px;height:11px;border-radius:6px;background:#63E69A;animation:pulse 1.6s infinite ease-in-out;}
+    .fab-ring{position:absolute;inset:-3px;width:52px;height:52px;pointer-events:none;transform:rotate(-90deg);}
+    .fab-pct{position:absolute;inset:0;display:none;place-items:center;font-size:11px;font-weight:800;font-family:-apple-system,Segoe UI,sans-serif;background:rgba(20,90,50,.92);border-radius:23px;}
     .fab-circle{width:42px;height:42px;border-radius:21px;background:var(--surface);color:var(--text);box-shadow:0 6px 16px rgba(0,0,0,.18);}
     .fab-circle.active{background:var(--primary);color:var(--on-primary);}
     svg{width:19px;height:19px;}
     @keyframes pulse{0%,100%{transform:scale(.9);opacity:.7;}50%{transform:scale(1.15);opacity:1;}}
     </style></head><body>
-    <button class="fab-green" id="btnDl" style="display:none;" title="Descargar música o video" onclick="sendIpc('open_yt_download')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg><span class="fab-dot"></span></button>
+    <button class="fab-green" id="btnDl" style="display:none;" title="Descargar música o video" onclick="sendIpc('open_yt_download')"><svg class="fab-ring" id="dlRing" viewBox="0 0 36 36" style="display:none;"><circle cx="18" cy="18" r="16" fill="none" stroke="rgba(255,255,255,.28)" stroke-width="2.6"/><circle id="dlRingArc" cx="18" cy="18" r="16" fill="none" stroke="#8CF4B8" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="100.53" stroke-dashoffset="100.53"/></svg><svg id="dlArrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg><span class="fab-pct" id="dlPct">0%</span><span class="fab-dot" id="dlDot"></span></button>
     <button class="fab-circle" id="btnPip" title="Mini Ventana" onclick="sendIpc('toggle_pip')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="7" height="5" rx="1" fill="currentColor"/></svg></button>
     <button class="fab-circle" id="btnBg" title="Reproducción en segundo plano" onclick="sendIpc('toggle_bg_audio')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="7" rx="1.5"/><rect x="17" y="13" width="4" height="7" rx="1.5"/></svg></button>
     <script>
     function sendIpc(cmd){const m=JSON.stringify({cmd});if(window.ipc&&window.ipc.postMessage)window.ipc.postMessage(m);else if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage(m);}
-    window.onDockState=function(d){document.body.classList.toggle('dark',!!d.is_dark);document.getElementById('btnDl').style.display=d.is_yt_watch?'grid':'none';document.getElementById('btnBg').classList.toggle('active',!!d.bg);};
-    </script></body></html>"#
+    window.onDockState=function(d){document.body.classList.toggle('dark',!!d.is_dark);document.getElementById('btnDl').style.display=d.is_yt_watch?'grid':'none';document.getElementById('btnBg').classList.toggle('active',!!d.bg);var p=d.dl_progress;var ring=document.getElementById('dlRing'),arc=document.getElementById('dlRingArc'),pct=document.getElementById('dlPct'),arr=document.getElementById('dlArrow'),dot=document.getElementById('dlDot');if(typeof p==='number'){ring.style.display='block';pct.style.display='grid';pct.textContent=p+'%';arr.style.opacity='0';dot.style.display='none';arc.setAttribute('stroke-dashoffset',String(100.53-(100.53*Math.min(100,Math.max(0,p))/100)));}else{ring.style.display='none';pct.style.display='none';arr.style.opacity='1';dot.style.display='block';}};
+    </script></body></html>"##
+}
+
+fn is_newer_version(remote: &str, current: &str) -> bool {
+    let parse = |s: &str| -> Vec<u32> {
+        s.trim_start_matches('v')
+            .split('.')
+            .map(|p| p.parse::<u32>().unwrap_or(0))
+            .collect()
+    };
+    let r = parse(remote);
+    let c = parse(current);
+    for i in 0..r.len().max(c.len()) {
+        let rv = *r.get(i).unwrap_or(&0);
+        let cv = *c.get(i).unwrap_or(&0);
+        if rv != cv {
+            return rv > cv;
+        }
+    }
+    false
+}
+
+fn spawn_auto_update(tag: String, download_url: String, proxy: EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        let _ = proxy.send_event(UserEvent::Toast(format!("Descargando actualización automática v{tag}...")));
+        let dest = std::env::temp_dir().join(format!("Parrot-Setup-v{tag}.exe"));
+        if let Ok(resp) = ureq::get(&download_url).set("User-Agent", "Parrot-Desktop-Updater").call() {
+            let mut reader = resp.into_reader();
+            if let Ok(mut file) = std::fs::File::create(&dest) {
+                if std::io::copy(&mut reader, &mut file).is_ok() {
+                    let _ = proxy.send_event(UserEvent::Toast(format!("Instalando Parrot v{tag} automáticamente...")));
+                    let _ = Command::new(&dest)
+                        .args(["/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
+                        .spawn();
+                }
+            }
+        }
+    });
 }
 
 fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect, Rect) {
@@ -694,13 +735,14 @@ fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect, Rect) {
         )
         .into(),
     };
-    let dock_w = (68.0 * scale).round() as u32;
-    let dock_h = (168.0 * scale).round() as u32;
-    let margin = (8.0 * scale).round() as i32;
+    let dock_w = (62.0 * scale).round() as u32;
+    let dock_h = (164.0 * scale).round() as u32;
+    let margin_r = (22.0 * scale).round() as i32;
+    let margin_b = (22.0 * scale).round() as i32;
     let dock_rect = Rect {
         position: PhysicalPosition::new(
-            (phys.width as i32 - dock_w as i32 - margin).max(0),
-            (phys.height as i32 - dock_h as i32 - margin).max(top_h as i32),
+            (phys.width as i32 - dock_w as i32 - margin_r).max(0),
+            (phys.height as i32 - dock_h as i32 - margin_b).max(top_h as i32),
         )
         .into(),
         size: PhysicalSize::new(dock_w, dock_h).into(),
@@ -773,6 +815,7 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "credentials": state.persisted.credentials,
         "downloads": state.persisted.downloads,
         "status_message": state.status_message,
+        "download_progress": state.download_progress,
     });
     let _ = shell.evaluate_script(&format!("if(window.onParrotState)window.onParrotState({payload});"));
 }
@@ -855,6 +898,7 @@ fn main() {
         split_tab_id: None,
         is_maximized: false,
         status_message: None,
+        download_progress: None,
         captured_yt_streams: HashMap::new(),
     }));
 
@@ -940,7 +984,7 @@ fn main() {
         {
             if let Ok(v) = resp.into_json::<Value>() {
                 let tag = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v');
-                if !tag.is_empty() && tag != env!("CARGO_PKG_VERSION") {
+                if !tag.is_empty() && is_newer_version(tag, env!("CARGO_PKG_VERSION")) {
                     if let Some(url) = v["assets"]
                         .as_array()
                         .and_then(|arr| arr.iter().find(|a| a["name"].as_str().unwrap_or("").ends_with(".exe")))
@@ -951,6 +995,7 @@ fn main() {
                             notes: v["body"].as_str().unwrap_or("").to_string(),
                             download_url: url.to_string(),
                         }));
+                        spawn_auto_update(tag.to_string(), url.to_string(), proxy_upd.clone());
                     }
                 }
             }
@@ -1044,6 +1089,7 @@ fn main() {
                             "is_dark": is_dark,
                             "is_yt_watch": is_yt_watch(&active_url),
                             "bg": st.persisted.background_playback_enabled,
+                            "dl_progress": st.download_progress,
                         });
                         let _ = dock_wv.evaluate_script(&format!("if(window.onDockState)window.onDockState({dock_payload});"));
                         if !dock_hwnd.is_null() {
@@ -1297,6 +1343,10 @@ fn main() {
                         drop(st);
                         let _ = proxy.send_event(UserEvent::SyncUi);
                     }
+                }
+                UserEvent::DownloadProgress(pct) => {
+                    state.lock().unwrap().download_progress = pct;
+                    let _ = proxy.send_event(UserEvent::SyncUi);
                 }
                 UserEvent::YtStreams { url, title, audio_url, video_url } => {
                     if let Some(vid) = youtube::extract_video_id(&url) {
@@ -1588,6 +1638,7 @@ fn main() {
                             save_persisted(&paths.state_file, &st.persisted);
                         }
                         "open_yt_download" => {
+                            state.lock().unwrap().menu_open = true;
                             let _ = shell_wv.evaluate_script("openOverlay('yt_download');");
                         }
                         "toggle_pip" => {
@@ -2009,20 +2060,74 @@ fn main() {
                         }
                         "toggle_split_view" => {
                             let target = v["id"].as_str().map(|s| s.to_string());
-                            let mut st = state.lock().unwrap();
-                            if st.split_tab_id.is_some() && target.is_none() {
-                                st.split_tab_id = None;
-                            } else if let Some(tid) = target {
-                                if st.split_tab_id.as_deref() == Some(&tid) {
+                            let mut new_split_tab: Option<(BrowserTab, String, i32)> = None;
+                            {
+                                let mut st = state.lock().unwrap();
+                                if st.split_tab_id.is_some() && target.is_none() {
                                     st.split_tab_id = None;
+                                } else if let Some(tid) = target {
+                                    if st.split_tab_id.as_deref() == Some(&tid) {
+                                        st.split_tab_id = None;
+                                    } else {
+                                        st.split_tab_id = Some(tid);
+                                    }
                                 } else {
-                                    st.split_tab_id = Some(tid);
+                                    let active_id = st.active_tab_id.clone();
+                                    let home_url = search_home(&st.persisted.search_engine).to_string();
+                                    if let Some(at) = st.tabs.iter_mut().find(|t| t.id == active_id) {
+                                        if at.url.starts_with("parrot://") {
+                                            at.url = home_url.clone();
+                                            at.title = "Inicio".into();
+                                            if let Some(wv) = tab_webviews.get(&active_id) {
+                                                let _ = wv.load_url(&home_url);
+                                            }
+                                        }
+                                    }
+                                    let existing_other = st
+                                        .tabs
+                                        .iter()
+                                        .find(|t| t.id != active_id && !t.url.starts_with("parrot://"))
+                                        .map(|t| t.id.clone());
+                                    if let Some(oid) = existing_other {
+                                        st.split_tab_id = Some(oid);
+                                    } else {
+                                        let new_id = format!(
+                                            "tab-{}",
+                                            std::time::SystemTime::now()
+                                                .duration_since(std::time::UNIX_EPOCH)
+                                                .map(|d| d.as_millis())
+                                                .unwrap_or(0)
+                                        );
+                                        let tab = BrowserTab {
+                                            id: new_id.clone(),
+                                            title: "Google".into(),
+                                            url: home_url.clone(),
+                                            is_incognito: false,
+                                            is_desktop: false,
+                                            is_loading: false,
+                                            is_pinned: false,
+                                            is_muted: false,
+                                            is_playing_audio: false,
+                                            favicon: String::new(),
+                                            group_id: None,
+                                        };
+                                        let ua = ua_string(&st.persisted.ua_profile, &home_url, false).to_string();
+                                        let zoom = st.persisted.text_zoom;
+                                        st.tabs.push(tab.clone());
+                                        st.split_tab_id = Some(new_id);
+                                        new_split_tab = Some((tab, ua, zoom));
+                                    }
                                 }
-                            } else if st.tabs.len() > 1 {
-                                let other = st.tabs.iter().find(|t| t.id != st.active_tab_id).map(|t| t.id.clone());
-                                st.split_tab_id = other;
-                            } else {
-                                st.status_message = Some("Abre al menos 2 pestañas para usar Vista dividida".into());
+                            }
+                            if let Some((tab, ua, zoom)) = new_split_tab {
+                                let (_, tr, _) = {
+                                    let st = state.lock().unwrap();
+                                    layout_bounds(&window, &st)
+                                };
+                                if let Some(wv) = create_tab_webview(&window, &tab, &ua, &paths, proxy.clone(), tr) {
+                                    let _ = wv.zoom(zoom as f64 / 100.0);
+                                    tab_webviews.insert(tab.id, wv);
+                                }
                             }
                         }
                         "create_tab_group" => {
@@ -2188,9 +2293,15 @@ fn main() {
                             let st_arc = Arc::clone(&state);
                             let state_file = paths.state_file.clone();
                             let p = proxy.clone();
+                            let p2 = proxy.clone();
+                            let _ = p.send_event(UserEvent::DownloadProgress(Some(1)));
                             let _ = p.send_event(UserEvent::Toast("Descargando archivo...".into()));
                             std::thread::spawn(move || {
-                                match youtube::download_youtube_media_with_fallback(&url, &option_id, &dl_dir, captured) {
+                                let res = youtube::download_youtube_media_with_fallback(&url, &option_id, &dl_dir, captured, |pct| {
+                                    let _ = p2.send_event(UserEvent::DownloadProgress(Some(pct)));
+                                });
+                                let _ = p.send_event(UserEvent::DownloadProgress(None));
+                                match res {
                                     Ok((fname, out_path, stream_url)) => {
                                         let mut st = st_arc.lock().unwrap();
                                         let dl_id = format!("dl-{}", st.persisted.downloads.len() + 1);
@@ -2287,7 +2398,7 @@ fn main() {
                                 {
                                     if let Ok(v) = resp.into_json::<Value>() {
                                         let tag = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v');
-                                        if !tag.is_empty() && tag != env!("CARGO_PKG_VERSION") {
+                                        if !tag.is_empty() && is_newer_version(tag, env!("CARGO_PKG_VERSION")) {
                                             if let Some(url) = v["assets"]
                                                 .as_array()
                                                 .and_then(|arr| arr.iter().find(|a| a["name"].as_str().unwrap_or("").ends_with(".exe")))
@@ -2299,6 +2410,7 @@ fn main() {
                                                     notes: v["body"].as_str().unwrap_or("").to_string(),
                                                     download_url: url.to_string(),
                                                 }));
+                                                spawn_auto_update(tag.to_string(), url.to_string(), proxy_chk.clone());
                                             }
                                         }
                                     }

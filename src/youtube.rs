@@ -1,9 +1,9 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::fs::File;
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
@@ -69,7 +69,12 @@ fn query_yt_dlp_json(url: &str) -> Option<Value> {
     serde_json::from_slice::<Value>(&out.stdout).ok()
 }
 
-fn download_with_yt_dlp(url: &str, option_id: &str, downloads_dir: &PathBuf) -> Result<(String, PathBuf, String), String> {
+fn download_with_yt_dlp<F: Fn(u8)>(
+    url: &str,
+    option_id: &str,
+    downloads_dir: &PathBuf,
+    on_progress: &F,
+) -> Result<(String, PathBuf, String), String> {
     let ytdlp = has_yt_dlp().ok_or_else(|| "yt-dlp.exe no encontrado".to_string())?;
     let ffmpeg = find_tool("ffmpeg.exe");
     let _ = std::fs::create_dir_all(downloads_dir);
@@ -85,11 +90,12 @@ fn download_with_yt_dlp(url: &str, option_id: &str, downloads_dir: &PathBuf) -> 
     let mut args: Vec<String> = vec![
         "--no-warnings".into(),
         "--no-playlist".into(),
+        "--newline".into(),
         "--restrict-filenames".into(),
         "-o".into(),
         out_tmpl,
         "--print".into(),
-        "after_move:filepath".into(),
+        "after_move:__PARROT_OUT__:%(filepath)s".into(),
     ];
     if let Some(ref ff) = ffmpeg {
         if ff.exists() {
@@ -140,17 +146,44 @@ fn download_with_yt_dlp(url: &str, option_id: &str, downloads_dir: &PathBuf) -> 
     args.push(url.to_string());
 
     let mut cmd = Command::new(ytdlp);
-    cmd.args(&args);
+    cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
-    let out = cmd.output().map_err(|e| format!("Error ejecutando yt-dlp: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let mut child = cmd.spawn().map_err(|e| format!("Error ejecutando yt-dlp: {e}"))?;
+    on_progress(1);
+
+    let mut final_path_str = String::new();
+    if let Some(stdout) = child.stdout.take() {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            let trimmed = line.trim();
+            if let Some(p) = trimmed.strip_prefix("__PARROT_OUT__:") {
+                final_path_str = p.trim().to_string();
+            } else if trimmed.starts_with("[download]") && trimmed.contains('%') {
+                if let Some(pct_pos) = trimmed.find('%') {
+                    let before = trimmed[..pct_pos].split_whitespace().last().unwrap_or("");
+                    if let Ok(val) = before.parse::<f32>() {
+                        let clamped = val.round().clamp(1.0, 99.0) as u8;
+                        on_progress(clamped);
+                    }
+                }
+            } else if trimmed.starts_with("[ExtractAudio]") || trimmed.starts_with("[Merger]") {
+                on_progress(99);
+            }
+        }
+    }
+
+    let status = child.wait().map_err(|e| format!("Error esperando yt-dlp: {e}"))?;
+    if !status.success() {
+        let mut err_msg = String::new();
+        if let Some(mut stderr) = child.stderr.take() {
+            let _ = io::Read::read_to_string(&mut stderr, &mut err_msg);
+        }
+        let err = err_msg.trim().to_string();
         return Err(if err.is_empty() { "Error descargando multimedia".into() } else { err });
     }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let path_str = stdout.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
-    let final_path = PathBuf::from(path_str);
+    on_progress(100);
+    let final_path = PathBuf::from(final_path_str.trim());
     let fname = final_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -473,16 +506,17 @@ fn build_formats_result(title: String, mut heights: Vec<i64>) -> YouTubeFormatsR
 }
 
 pub fn download_youtube_media(url: &str, option_id: &str, downloads_dir: &PathBuf) -> Result<(String, PathBuf, String), String> {
-    download_youtube_media_with_fallback(url, option_id, downloads_dir, None)
+    download_youtube_media_with_fallback(url, option_id, downloads_dir, None, |_| {})
 }
 
-pub fn download_youtube_media_with_fallback(
+pub fn download_youtube_media_with_fallback<F: Fn(u8)>(
     url: &str,
     option_id: &str,
     downloads_dir: &PathBuf,
     captured: Option<(String, String, String)>,
+    on_progress: F,
 ) -> Result<(String, PathBuf, String), String> {
-    if let Ok(res) = download_with_yt_dlp(url, option_id, downloads_dir) {
+    if let Ok(res) = download_with_yt_dlp(url, option_id, downloads_dir, &on_progress) {
         return Ok(res);
     }
     let video_id = extract_video_id(url).ok_or_else(|| "URL multimedia no soportada sin yt-dlp".to_string())?;
@@ -592,9 +626,28 @@ pub fn download_youtube_media_with_fallback(
         .set("Referer", "https://www.youtube.com/")
         .call()
         .map_err(|e| format!("Error descargando stream: {e}"))?;
+    let total_bytes = resp.header("Content-Length").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
     let mut reader = resp.into_reader();
     let mut file = File::create(&out_path).map_err(|e| format!("Error creando archivo: {e}"))?;
-    io::copy(&mut reader, &mut file).map_err(|e| format!("Error guardando archivo: {e}"))?;
+    let mut buf = [0u8; 32768];
+    let mut downloaded = 0u64;
+    let mut last_pct = 0u8;
+    loop {
+        let n = io::Read::read(&mut reader, &mut buf).map_err(|e| format!("Error leyendo stream: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        io::Write::write_all(&mut file, &buf[..n]).map_err(|e| format!("Error guardando archivo: {e}"))?;
+        downloaded += n as u64;
+        if total_bytes > 0 {
+            let pct = ((downloaded * 100) / total_bytes).min(99) as u8;
+            if pct != last_pct {
+                last_pct = pct;
+                on_progress(pct);
+            }
+        }
+    }
+    on_progress(100);
 
     Ok((file_name, out_path, chosen_url))
 }

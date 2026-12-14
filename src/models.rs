@@ -187,7 +187,7 @@ impl Default for PersistedState {
             home_style: "chrome".to_string(),
             saved_session_urls: vec![],
             tab_groups: vec![],
-            text_zoom: 115,
+            text_zoom: 100,
             block_third_party_cookies: false,
             do_not_track: true,
             rewards_auto_enabled: false,
