@@ -32,6 +32,8 @@ enum UserEvent {
     AccountDetected { provider: String, email: String, name: String },
     CaptureLogin { site: String, username: String, password: String },
     CtxAction { tab_id: String, action: String, url: String },
+    TranslateBatch { tab_id: String, texts: Vec<String>, tl: String },
+    TranslateResult { tab_id: String, translations: Vec<String> },
     YtFormats(youtube::YouTubeFormatsResult),
     Toast(String),
     UpdateAvailable(AppUpdateInfo),
@@ -216,6 +218,138 @@ fn create_tab_webview(
         r#"
         (function(){{
           try {{
+            // Native Multi-Platform Video/Music/Web AdBlocker at document_start
+            (function(){{
+              var AD_RE = /doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google|pagead2\.googlesyndication|youtube\.com\/(pagead|ptracking|api\/stats\/ads)|googlevideo\.com\/videoplayback.*(&oad=|ctier=L|adformat=)|spclient\.wg\.spotify\.com\/ads|adeventtracker\.spotify\.com|audio-ak-spotify-com.*\/ad|gql\.twitch\.tv.*Ad|usher\.ttvnw\.net.*stitched-ad|imasdk\.googleapis\.com|adnxs\.com|taboola\.com|outbrain\.com|criteo\.com|pubmatic\.com|rubiconproject\.com|openx\.net|amazon-adsystem\.com|popads\.net|popcash\.net|exoclick\.com|propellerads\.com|adsterra\.com|scorecardresearch\.com|quantserve\.com|mgid\.com|revcontent\.com/i;
+              function stripYtAds(obj){{
+                if (!obj || typeof obj !== 'object') return obj;
+                try {{
+                  delete obj.adPlacements;
+                  delete obj.playerAds;
+                  delete obj.adSlots;
+                  delete obj.adBreakHeartbeatParams;
+                  if (obj.playerResponse && typeof obj.playerResponse === 'object') stripYtAds(obj.playerResponse);
+                }} catch(_){{}}
+                return obj;
+              }}
+              try {{
+                var _ytInit = undefined;
+                Object.defineProperty(window, 'ytInitialPlayerResponse', {{
+                  configurable: true,
+                  get: function(){{ return _ytInit; }},
+                  set: function(v){{ _ytInit = stripYtAds(v); }}
+                }});
+              }} catch(_){{}}
+              var origFetch = window.fetch;
+              if (origFetch) {{
+                window.fetch = function(input, init){{
+                  var u = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                  if (u && AD_RE.test(u)) {{
+                    return Promise.resolve(new Response('', {{ status: 204, statusText: 'No Content' }}));
+                  }}
+                  var p = origFetch.apply(this, arguments);
+                  if (u && /youtubei\/v1\/(player|next)/i.test(u)) {{
+                    return p.then(function(res){{
+                      try {{
+                        var cloned = res.clone();
+                        return cloned.text().then(function(txt){{
+                          try {{
+                            var data = stripYtAds(JSON.parse(txt));
+                            return new Response(JSON.stringify(data), {{ status: res.status, statusText: res.statusText, headers: res.headers }});
+                          }} catch(_){{ return res; }}
+                        }});
+                      }} catch(_){{ return res; }}
+                    }});
+                  }}
+                  return p;
+                }};
+              }}
+              var origXhrOpen = XMLHttpRequest.prototype.open;
+              XMLHttpRequest.prototype.open = function(method, url){{
+                if (typeof url === 'string' && AD_RE.test(url)) {{
+                  url = 'about:blank';
+                }}
+                return origXhrOpen.apply(this, [method, url].concat(Array.prototype.slice.call(arguments, 2)));
+              }};
+              if (navigator.sendBeacon) {{
+                var origBeacon = navigator.sendBeacon.bind(navigator);
+                navigator.sendBeacon = function(url, data){{
+                  if (typeof url === 'string' && AD_RE.test(url)) return true;
+                  return origBeacon(url, data);
+                }};
+              }}
+              var origWinOpen = window.open;
+              window.open = function(url){{
+                if (typeof url === 'string' && AD_RE.test(url)) return null;
+                return origWinOpen ? origWinOpen.apply(window, arguments) : null;
+              }};
+              setInterval(function(){{
+                try {{
+                  var h = location.hostname.toLowerCase();
+                  if (h.includes('youtube.com')) {{
+                    var player = document.querySelector('#movie_player');
+                    var v = document.querySelector('video');
+                    if (player && player.classList.contains('ad-showing') && v) {{
+                      v.muted = true;
+                      if (isFinite(v.duration) && v.duration > 0) v.currentTime = Math.max(0, v.duration - 0.1);
+                      else v.playbackRate = 16;
+                    }}
+                    var skipBtn = document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,.ytp-ad-overlay-close-button');
+                    if (skipBtn) skipBtn.click();
+                    document.querySelectorAll('ytd-ad-slot-renderer,ytd-banner-promo-renderer,ytmusic-mealbar-promo-renderer,#player-ads,.ytp-ad-module,.ytd-promoted-sparkles-web-renderer').forEach(function(el){{ el.style.display='none'; }});
+                  }} else if (h.includes('twitch.tv') || h.includes('dailymotion.com') || h.includes('soundcloud.com') || h.includes('deezer.com')) {{
+                    document.querySelectorAll('[class*="ad-banner"],[class*="adBanner"],[id*="ad-slot"],[data-a-target="video-ad-label"]').forEach(function(el){{ el.style.display='none'; }});
+                  }}
+                }} catch(_){{}}
+              }}, 350);
+            }})();
+
+            // In-Page Google Translate (immune to CSP & proxy blocks)
+            window.__parrotOrigNodes = [];
+            window.__parrotStartTranslate = function(tl){{
+              try {{
+                if (!document.body) return;
+                window.__parrotOrigNodes = [];
+                var texts = [];
+                var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+                var n;
+                while ((n = walker.nextNode())) {{
+                  var p = n.parentElement;
+                  if (!p) continue;
+                  var tag = p.tagName;
+                  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'CODE' || tag === 'PRE' || tag === 'TEXTAREA' || tag === 'INPUT') continue;
+                  if (p.closest && p.closest('#__parrot_tr_pill,#__parrot_ctx_menu')) continue;
+                  var t = (n.nodeValue || '').trim();
+                  if (t.length < 2 || /^[\d\s.,:%+\-/$€]+$/.test(t)) continue;
+                  window.__parrotOrigNodes.push({{ node: n, orig: n.nodeValue }});
+                  texts.push(t);
+                  if (texts.length >= 220) break;
+                }}
+                if (texts.length && window.ipc) {{
+                  window.ipc.postMessage(JSON.stringify({{ type: 'translate_batch', texts: texts, tl: tl || 'es' }}));
+                }}
+              }} catch(_){{}}
+            }};
+            window.__parrotApplyTranslations = function(arr){{
+              try {{
+                if (!Array.isArray(arr) || !window.__parrotOrigNodes) return;
+                for (var i = 0; i < window.__parrotOrigNodes.length && i < arr.length; i++) {{
+                  if (arr[i]) window.__parrotOrigNodes[i].node.nodeValue = arr[i];
+                }}
+                var old = document.getElementById('__parrot_tr_pill');
+                if (old) old.remove();
+                var pill = document.createElement('div');
+                pill.id = '__parrot_tr_pill';
+                pill.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483647;background:#ffffff;color:#1f2328;padding:8px 14px;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,.18);font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:12.5px;display:flex;align-items:center;gap:10px;';
+                pill.innerHTML = '<span>Traducido al Español</span><button type="button" style="border:none;background:#EDEBE7;color:#1f2328;padding:4px 10px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:600;">Original</button>';
+                pill.querySelector('button').onclick = function(){{
+                  window.__parrotOrigNodes.forEach(function(item){{ item.node.nodeValue = item.orig; }});
+                  pill.remove();
+                }};
+                document.documentElement.appendChild(pill);
+              }} catch(_){{}}
+            }};
+
             if (location.hostname.includes('chromewebstore.google.com') || location.hostname.includes('microsoftedge.microsoft.com')) {{
               Object.defineProperty(navigator, 'platform', {{ get: () => 'Win32', configurable: true }});
               Object.defineProperty(navigator, 'maxTouchPoints', {{ get: () => 0, configurable: true }});
@@ -484,6 +618,17 @@ fn create_tab_webview(
                         tab_id: tab_id_ipc.clone(),
                         action: v["action"].as_str().unwrap_or("").to_string(),
                         url: v["url"].as_str().unwrap_or("").to_string(),
+                    });
+                } else if kind == "translate_batch" {
+                    let texts = v["texts"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                        .unwrap_or_default();
+                    let tl = v["tl"].as_str().unwrap_or("es").to_string();
+                    let _ = proxy_ipc.send_event(UserEvent::TranslateBatch {
+                        tab_id: tab_id_ipc.clone(),
+                        texts,
+                        tl,
                     });
                 }
             }
@@ -1067,6 +1212,85 @@ fn main() {
                             }
                         }
                         _ => {}
+                    }
+                }
+                UserEvent::TranslateBatch { tab_id, texts, tl } => {
+                    let p = proxy.clone();
+                    std::thread::spawn(move || {
+                        fn pct_encode(s: &str) -> String {
+                            let mut out = String::with_capacity(s.len() * 2);
+                            for b in s.as_bytes() {
+                                match b {
+                                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
+                                    _ => out.push_str(&format!("%{:02X}", b)),
+                                }
+                            }
+                            out
+                        }
+                        let mut translated: Vec<String> = Vec::with_capacity(texts.len());
+                        let mut idx = 0;
+                        while idx < texts.len() {
+                            let mut chunk = Vec::new();
+                            let mut chars = 0usize;
+                            while idx < texts.len() && (chars + texts[idx].len() < 1800 || chunk.is_empty()) && chunk.len() < 25 {
+                                chars += texts[idx].len() + 6;
+                                chunk.push(texts[idx].clone());
+                                idx += 1;
+                            }
+                            let joined = chunk.join("\n|||\n");
+                            let api_url = format!(
+                                "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={}&dt=t&q={}",
+                                tl,
+                                pct_encode(&joined)
+                            );
+                            let mut got_chunk: Option<Vec<String>> = None;
+                            if let Ok(resp) = ureq::get(&api_url).set("User-Agent", "Mozilla/5.0").call() {
+                                if let Ok(v) = resp.into_json::<Value>() {
+                                    if let Some(segs) = v[0].as_array() {
+                                        let full: String = segs
+                                            .iter()
+                                            .filter_map(|s| s[0].as_str())
+                                            .collect::<Vec<_>>()
+                                            .join("");
+                                        let parts: Vec<String> = full.split("|||").map(|s| s.trim().to_string()).collect();
+                                        if parts.len() == chunk.len() {
+                                            got_chunk = Some(parts);
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(parts) = got_chunk {
+                                translated.extend(parts);
+                            } else {
+                                for item in chunk {
+                                    let single_url = format!(
+                                        "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={}&dt=t&q={}",
+                                        tl,
+                                        pct_encode(&item)
+                                    );
+                                    let tr = ureq::get(&single_url)
+                                        .set("User-Agent", "Mozilla/5.0")
+                                        .call()
+                                        .ok()
+                                        .and_then(|r| r.into_json::<Value>().ok())
+                                        .and_then(|v| {
+                                            v[0].as_array().map(|segs| {
+                                                segs.iter().filter_map(|s| s[0].as_str()).collect::<Vec<_>>().join("")
+                                            })
+                                        })
+                                        .unwrap_or(item);
+                                    translated.push(tr);
+                                }
+                            }
+                        }
+                        let _ = p.send_event(UserEvent::TranslateResult { tab_id, translations: translated });
+                    });
+                }
+                UserEvent::TranslateResult { tab_id, translations } => {
+                    if let Some(wv) = tab_webviews.get(&tab_id) {
+                        if let Ok(json) = serde_json::to_string(&translations) {
+                            let _ = wv.evaluate_script(&format!("if(window.__parrotApplyTranslations)window.__parrotApplyTranslations({json});"));
+                        }
                     }
                 }
                 UserEvent::TabMedia { tab_id, has_media, is_playing } => {
@@ -1812,16 +2036,9 @@ fn main() {
                             }
                         }
                         "translate_page" => {
-                            let (tid, cur_url) = {
-                                let st = state.lock().unwrap();
-                                let u = st.tabs.iter().find(|t| t.id == st.active_tab_id).map(|t| t.url.clone()).unwrap_or_default();
-                                (st.active_tab_id.clone(), u)
-                            };
-                            if cur_url.starts_with("http") {
-                                if let Some(wv) = tab_webviews.get(&tid) {
-                                    let target = format!("https://translate.google.com/translate?sl=auto&tl=es&u={}", cur_url);
-                                    let _ = wv.load_url(&target);
-                                }
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("if(window.__parrotStartTranslate)window.__parrotStartTranslate('es');");
                             }
                         }
                         "save_page" => {

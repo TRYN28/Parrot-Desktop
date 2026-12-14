@@ -193,9 +193,103 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn build_content_script_bundle(extensions_dir: &Path, url: &str) -> String {
-    let mut bundle = String::new();
-    let lower_url = url.to_lowercase();
+pub fn build_content_script_bundle(extensions_dir: &Path, _url: &str) -> String {
+    let mut bundle = String::from(
+        r#"
+(function(){
+  if (window.__parrotChromeShimReady) return;
+  window.__parrotChromeShimReady = true;
+  var STORE_KEY = '__parrot_ext_storage_v1';
+  var DEFAULTS = {
+    enabled: true, hyperSpeed: true, muteAds: true, autoSkip: true,
+    showMiniDock: true, netBlocking: true, blockPopups: true, cleanCookies: true,
+    parallelPlayback: false, tabMute: false, hideShorts: false, hideEndCards: false,
+    cleanUrls: false, returnDislike: true, pausedUntil: 0,
+    theme: 'slate', accent: 'sage', compactDock: false, dockOpacity: 0.94, dockBlur: 14,
+    cinemaMode: false, ytCustomPlayer: false, ytBgImage: '', ytBgOpacity: 0.35, ytBgBlur: 4,
+    dockPosition: null, enabledSites: {}, customSelectors: {}, siteStats: {},
+    totalAdsHandled: 0, totalSecondsSaved: 0
+  };
+  function readStore(){
+    try {
+      var raw = localStorage.getItem(STORE_KEY);
+      return Object.assign({}, DEFAULTS, raw ? JSON.parse(raw) : {});
+    } catch(_) { return Object.assign({}, DEFAULTS); }
+  }
+  function writeStore(obj){
+    try {
+      var cur = readStore();
+      var next = Object.assign({}, cur, obj || {});
+      localStorage.setItem(STORE_KEY, JSON.stringify(next));
+      return next;
+    } catch(_) { return readStore(); }
+  }
+  var storageListeners = [];
+  var msgListeners = [];
+  window.chrome = window.chrome || {};
+  window.chrome.storage = window.chrome.storage || {
+    local: {
+      get: function(keys, cb){
+        var st = readStore();
+        var res = {};
+        if (!keys) { res = st; }
+        else if (Array.isArray(keys)) { keys.forEach(function(k){ res[k] = st[k]; }); }
+        else if (typeof keys === 'string') { res[keys] = st[keys]; }
+        else if (typeof keys === 'object') {
+          Object.keys(keys).forEach(function(k){ res[k] = st[k] !== undefined ? st[k] : keys[k]; });
+        }
+        if (cb) cb(res);
+        return Promise.resolve(res);
+      },
+      set: function(items, cb){
+        var prev = readStore();
+        var next = writeStore(items);
+        var changes = {};
+        Object.keys(items || {}).forEach(function(k){ changes[k] = { oldValue: prev[k], newValue: next[k] }; });
+        storageListeners.forEach(function(fn){ try{ fn(changes, 'local'); }catch(_){} });
+        if (cb) cb();
+        return Promise.resolve();
+      }
+    },
+    onChanged: {
+      addListener: function(fn){ if (typeof fn === 'function') storageListeners.push(fn); }
+    }
+  };
+  window.chrome.runtime = window.chrome.runtime || {
+    id: 'addocks_ext',
+    getURL: function(p){ return p || ''; },
+    sendMessage: function(msg, cb){
+      var p = Promise.resolve({ ok: true });
+      if (msg && msg.type === 'FETCH_DISLIKES' && msg.videoId) {
+        p = fetch('https://returnyoutubedislikeapi.com/votes?videoId=' + encodeURIComponent(msg.videoId))
+          .then(function(r){ return r.json(); })
+          .catch(function(){ return { dislikes: 0 }; });
+      }
+      if (cb) p.then(cb);
+      return p;
+    },
+    onMessage: {
+      addListener: function(fn){ if (typeof fn === 'function') msgListeners.push(fn); }
+    }
+  };
+  window.__parrotMatchPatterns = function(patterns, excludes){
+    var href = (location.href || '').toLowerCase();
+    var host = (location.hostname || '').toLowerCase();
+    if (!href.startsWith('http')) return false;
+    function matchOne(pat){
+      if (!pat) return false;
+      if (pat === '<all_urls>' || pat.indexOf('://*/*') >= 0) return true;
+      var hp = pat.split('://')[1] || pat;
+      hp = hp.split('/')[0].replace(/^\*\./, '').toLowerCase();
+      return hp ? (host === hp || host.endsWith('.' + hp) || href.indexOf(hp) >= 0) : false;
+    }
+    if (Array.isArray(excludes) && excludes.some(matchOne)) return false;
+    return Array.isArray(patterns) && patterns.some(matchOne);
+  };
+})();
+"#,
+    );
+
     for ext in list_extensions(extensions_dir) {
         if !ext.enabled {
             continue;
@@ -211,32 +305,16 @@ pub fn build_content_script_bundle(extensions_dir: &Path, url: &str) -> String {
             continue;
         };
         for cs in scripts {
-            let matches = cs["matches"]
-                .as_array()
-                .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>())
-                .unwrap_or_default();
-            let matched = matches.iter().any(|pat| {
-                if *pat == "<all_urls>" || pat.contains("://*/*") {
-                    return true;
-                }
-                let host_pat = pat
-                    .split("://")
-                    .nth(1)
-                    .unwrap_or(pat)
-                    .split('/')
-                    .next()
-                    .unwrap_or("")
-                    .trim_start_matches("*.");
-                !host_pat.is_empty() && lower_url.contains(host_pat)
-            });
-            if !matched {
-                continue;
-            }
+            let matches_json = serde_json::to_string(&cs["matches"]).unwrap_or_else(|_| "[]".into());
+            let excludes_json = serde_json::to_string(&cs["exclude_matches"]).unwrap_or_else(|_| "[]".into());
+            let run_at = cs["run_at"].as_str().unwrap_or("document_idle");
+
+            let mut block = String::new();
             if let Some(css_arr) = cs["css"].as_array() {
                 for css_file in css_arr.iter().filter_map(|v| v.as_str()) {
                     if let Ok(css) = fs::read_to_string(root.join(css_file)) {
                         let escaped = serde_json::to_string(&css).unwrap_or_default();
-                        bundle.push_str(&format!(
+                        block.push_str(&format!(
                             "(function(){{var s=document.createElement('style');s.textContent={escaped};(document.head||document.documentElement).appendChild(s);}})();\n"
                         ));
                     }
@@ -245,12 +323,25 @@ pub fn build_content_script_bundle(extensions_dir: &Path, url: &str) -> String {
             if let Some(js_arr) = cs["js"].as_array() {
                 for js_file in js_arr.iter().filter_map(|v| v.as_str()) {
                     if let Ok(js) = fs::read_to_string(root.join(js_file)) {
-                        bundle.push_str("(function(){\n");
-                        bundle.push_str(&js);
-                        bundle.push_str("\n})();\n");
+                        block.push_str("(function(){\n");
+                        block.push_str(&js);
+                        block.push_str("\n})();\n");
                     }
                 }
             }
+            if block.is_empty() {
+                continue;
+            }
+            let runner = if run_at == "document_start" {
+                format!(
+                    "if (window.__parrotMatchPatterns({matches_json}, {excludes_json})) {{\n{block}\n}}\n"
+                )
+            } else {
+                format!(
+                    "if (window.__parrotMatchPatterns({matches_json}, {excludes_json})) {{\n  var __run = function(){{\n{block}\n  }};\n  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', __run, {{once:true}});\n  else __run();\n}}\n"
+                )
+            };
+            bundle.push_str(&runner);
         }
     }
     bundle
