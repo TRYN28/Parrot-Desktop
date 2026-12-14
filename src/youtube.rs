@@ -591,6 +591,39 @@ pub fn download_youtube_media_with_fallback<F: Fn(DownloadProgressInfo)>(
     if let Ok(res) = download_with_yt_dlp(url, option_id, downloads_dir, &on_progress) {
         return Ok(res);
     }
+    // Retry yt-dlp with clean client args (android_vr / tv) without optional subtitle flags in case subs/postproc errored
+    if let Some(ytdlp) = has_yt_dlp() {
+        let ffmpeg = find_tool("ffmpeg.exe");
+        let out_tmpl = downloads_dir.join("%(title).90s.%(ext)s").to_string_lossy().to_string();
+        let mut args: Vec<String> = vec![
+            "--no-warnings".into(), "--no-playlist".into(), "--windows-filenames".into(), "--no-overwrites".into(),
+            "--extractor-args".into(), "youtube:player_client=android_vr,tv,default".into(),
+            "-o".into(), out_tmpl, "--print".into(), "after_move:__PARROT_OUT__:%(filepath)s".into(),
+        ];
+        if let Some(ref ff) = ffmpeg {
+            if let Some(dir) = ff.parent() { args.extend(["--ffmpeg-location".into(), dir.to_string_lossy().to_string()]); }
+        }
+        if option_id.starts_with("audio_") {
+            args.extend(["-x".into(), "--audio-format".into(), if option_id == "audio_wav" { "wav" } else if option_id == "audio_flac" { "flac" } else if option_id == "audio_opus" { "opus" } else if option_id == "audio_128" { "m4a" } else { "mp3" }.into()]);
+        } else {
+            args.extend(["-f".into(), "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best".into(), "--merge-output-format".into(), "mp4".into()]);
+        }
+        args.push(url.to_string());
+        let mut cmd = Command::new(ytdlp);
+        cmd.args(&args);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout);
+                if let Some(p) = s.lines().find_map(|l| l.trim().strip_prefix("__PARROT_OUT__:")) {
+                    let fp = PathBuf::from(p.trim());
+                    let fnm = fp.file_name().and_then(|n| n.to_str()).unwrap_or("Multimedia").to_string();
+                    return Ok((fnm, fp, url.to_string()));
+                }
+            }
+        }
+    }
     let video_id = extract_video_id(url).ok_or_else(|| "URL multimedia no soportada sin yt-dlp".to_string())?;
     let innertube = query_innertube(&video_id);
     let (raw_title, chosen_url, ext, dl_ua) = if let Some(data) = innertube {
