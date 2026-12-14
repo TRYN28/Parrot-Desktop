@@ -1086,6 +1086,11 @@ fn main() {
 
     let _ = proxy.send_event(UserEvent::SyncUi);
 
+    let mut last_shell_key = String::new();
+    let mut last_dock_key = String::new();
+    let mut last_dock_vis: Option<bool> = None;
+    let mut last_tab_keys: HashMap<String, (bool, String)> = HashMap::new();
+
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
@@ -1114,8 +1119,16 @@ fn main() {
                 UserEvent::SyncUi => {
                     let mut st = state.lock().unwrap();
                     let (sr, tr, dr) = layout_bounds(&window, &st);
-                    let _ = shell_wv.set_bounds(sr);
-                    let _ = dock_wv.set_bounds(dr);
+                    let sr_k = format!("{:?}", sr);
+                    if sr_k != last_shell_key {
+                        last_shell_key = sr_k;
+                        let _ = shell_wv.set_bounds(sr);
+                    }
+                    let dr_k = format!("{:?}", dr);
+                    if dr_k != last_dock_key {
+                        last_dock_key = dr_k;
+                        let _ = dock_wv.set_bounds(dr);
+                    }
                     let active_url = st
                         .tabs
                         .iter()
@@ -1137,22 +1150,36 @@ fn main() {
                             let is_left = id == &st.active_tab_id;
                             let is_right = id == sid;
                             let show_tab = !hide_tabs && (is_left || is_right);
-                            if show_tab {
+                            let r = if show_tab {
                                 let half_w = (avail_w / 2).saturating_sub(2).max(100);
                                 let rx = if is_left { sidebar_w as i32 } else { (sidebar_w + half_w + 4) as i32 };
-                                let r = Rect {
+                                Rect {
                                     position: PhysicalPosition::new(rx, top_h as i32).into(),
                                     size: PhysicalSize::new(half_w, avail_h).into(),
-                                };
-                                let _ = wv.set_bounds(r);
+                                }
+                            } else {
+                                tr
+                            };
+                            let rk = format!("{:?}", r);
+                            let prev = last_tab_keys.get(id).cloned();
+                            if prev.as_ref().map(|p| p.0) != Some(show_tab) || (show_tab && prev.as_ref().map(|p| &p.1) != Some(&rk)) {
+                                if show_tab {
+                                    let _ = wv.set_bounds(r);
+                                }
+                                let _ = wv.set_visible(show_tab);
+                                last_tab_keys.insert(id.clone(), (show_tab, rk));
                             }
-                            let _ = wv.set_visible(show_tab);
                         } else {
                             let show_tab = !hide_tabs && id == &st.active_tab_id;
-                            if show_tab {
-                                let _ = wv.set_bounds(tr);
+                            let rk = format!("{:?}", tr);
+                            let prev = last_tab_keys.get(id).cloned();
+                            if prev.as_ref().map(|p| p.0) != Some(show_tab) || (show_tab && prev.as_ref().map(|p| &p.1) != Some(&rk)) {
+                                if show_tab {
+                                    let _ = wv.set_bounds(tr);
+                                }
+                                let _ = wv.set_visible(show_tab);
+                                last_tab_keys.insert(id.clone(), (show_tab, rk));
                             }
-                            let _ = wv.set_visible(show_tab);
                         }
                     }
                     if !shell_hwnd.is_null() {
@@ -1164,7 +1191,15 @@ fn main() {
                         }
                     }
                     let show_dock = st.persisted.show_media_dock && is_media_site(&active_url) && !full_shell;
-                    let _ = dock_wv.set_visible(show_dock);
+                    if last_dock_vis != Some(show_dock) {
+                        last_dock_vis = Some(show_dock);
+                        let _ = dock_wv.set_visible(show_dock);
+                        if show_dock && !dock_hwnd.is_null() {
+                            unsafe {
+                                SetWindowPos(dock_hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                            }
+                        }
+                    }
                     if show_dock {
                         let is_dark = st.persisted.theme_mode == "dark";
                         let dock_payload = json!({
@@ -1174,11 +1209,6 @@ fn main() {
                             "dl_progress": st.download_progress.as_ref().map(|(_, p)| p.pct),
                         });
                         let _ = dock_wv.evaluate_script(&format!("if(window.onDockState)window.onDockState({dock_payload});"));
-                        if !dock_hwnd.is_null() {
-                            unsafe {
-                                SetWindowPos(dock_hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                            }
-                        }
                     }
                     if false && full_shell && !shell_hwnd.is_null() {
                         unsafe {
@@ -1219,13 +1249,16 @@ fn main() {
                             }
                             let is_incog = tab.is_incognito;
                             if !is_incog && !url.is_empty() && !title.is_empty() {
-                                let ts = std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map(|d| d.as_secs())
-                                    .unwrap_or(0);
-                                st.persisted.history.insert(0, HistoryItem { title, url: url.clone(), timestamp: ts });
-                                st.persisted.history.truncate(200);
-                                save_persisted(&paths.state_file, &st.persisted);
+                                let same_top = st.persisted.history.first().map(|h| h.url == url).unwrap_or(false);
+                                if !same_top {
+                                    let ts = std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.as_secs())
+                                        .unwrap_or(0);
+                                    st.persisted.history.insert(0, HistoryItem { title, url: url.clone(), timestamp: ts });
+                                    st.persisted.history.truncate(200);
+                                    save_persisted(&paths.state_file, &st.persisted);
+                                }
                             }
                         }
                         if st.persisted.autofill_enabled {
@@ -1244,8 +1277,10 @@ fn main() {
                             "[]".into()
                         }
                     };
-                    if let Some(wv) = tab_webviews.get(&tab_id) {
-                        let _ = wv.evaluate_script(&format!("if(window.__parrotSetCreds)window.__parrotSetCreds({creds_json});"));
+                    if creds_json != "[]" {
+                        if let Some(wv) = tab_webviews.get(&tab_id) {
+                            let _ = wv.evaluate_script(&format!("if(window.__parrotSetCreds)window.__parrotSetCreds({creds_json});"));
+                        }
                     }
                     let _ = proxy.send_event(UserEvent::SyncUi);
                 }
