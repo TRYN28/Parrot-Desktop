@@ -34,6 +34,7 @@ enum UserEvent {
     CtxAction { tab_id: String, action: String, url: String },
     TranslateBatch { tab_id: String, texts: Vec<String>, tl: String },
     TranslateResult { tab_id: String, translations: Vec<String> },
+    YtStreams { url: String, title: String, audio_url: String, video_url: String },
     YtFormats(youtube::YouTubeFormatsResult),
     Toast(String),
     UpdateAvailable(AppUpdateInfo),
@@ -84,6 +85,7 @@ struct RuntimeState {
     split_tab_id: Option<String>,
     is_maximized: bool,
     status_message: Option<String>,
+    captured_yt_streams: HashMap<String, (String, String, String)>,
 }
 
 fn load_persisted(path: &PathBuf) -> PersistedState {
@@ -218,28 +220,33 @@ fn create_tab_webview(
         r#"
         (function(){{
           try {{
-            // Native Multi-Platform Video/Music/Web AdBlocker at document_start
+            // Native Multi-Platform Video/Music/Web AdBlocker + Live YouTube Stream Capturer
             (function(){{
-              var AD_RE = /doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google|pagead2\.googlesyndication|youtube\.com\/(pagead|ptracking|api\/stats\/ads)|googlevideo\.com\/videoplayback.*(&oad=|ctier=L|adformat=)|spclient\.wg\.spotify\.com\/ads|adeventtracker\.spotify\.com|audio-ak-spotify-com.*\/ad|gql\.twitch\.tv.*Ad|usher\.ttvnw\.net.*stitched-ad|imasdk\.googleapis\.com|adnxs\.com|taboola\.com|outbrain\.com|criteo\.com|pubmatic\.com|rubiconproject\.com|openx\.net|amazon-adsystem\.com|popads\.net|popcash\.net|exoclick\.com|propellerads\.com|adsterra\.com|scorecardresearch\.com|quantserve\.com|mgid\.com|revcontent\.com/i;
-              function stripYtAds(obj){{
-                if (!obj || typeof obj !== 'object') return obj;
-                try {{
-                  delete obj.adPlacements;
-                  delete obj.playerAds;
-                  delete obj.adSlots;
-                  delete obj.adBreakHeartbeatParams;
-                  if (obj.playerResponse && typeof obj.playerResponse === 'object') stripYtAds(obj.playerResponse);
-                }} catch(_){{}}
-                return obj;
+              var AD_RE = /doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google|pagead2\.googlesyndication|spclient\.wg\.spotify\.com\/ads|adeventtracker\.spotify\.com|audio-ak-spotify-com.*\/ad|gql\.twitch\.tv.*Ad|usher\.ttvnw\.net.*stitched-ad|imasdk\.googleapis\.com|adnxs\.com|taboola\.com|outbrain\.com|criteo\.com|pubmatic\.com|rubiconproject\.com|openx\.net|amazon-adsystem\.com|popads\.net|popcash\.net|exoclick\.com|propellerads\.com|adsterra\.com|scorecardresearch\.com|quantserve\.com|mgid\.com|revcontent\.com/i;
+              var capAudio = '', capVideo = '', capHref = '';
+              function cleanStreamUrl(u){{
+                return u.replace(/&range=[^&]+/g, '').replace(/\?range=[^&]+&?/, '?');
               }}
-              try {{
-                var _ytInit = undefined;
-                Object.defineProperty(window, 'ytInitialPlayerResponse', {{
-                  configurable: true,
-                  get: function(){{ return _ytInit; }},
-                  set: function(v){{ _ytInit = stripYtAds(v); }}
-                }});
-              }} catch(_){{}}
+              function maybeCaptureStream(u){{
+                if (!u || typeof u !== 'string' || u.indexOf('googlevideo.com/videoplayback') < 0) return;
+                if (location.href !== capHref) {{ capHref = location.href; capAudio = ''; capVideo = ''; }}
+                var cu = cleanStreamUrl(u);
+                var changed = false;
+                if ((cu.indexOf('mime=audio') >= 0 || cu.indexOf('mime%3Daudio') >= 0) && cu !== capAudio) {{
+                  capAudio = cu; changed = true;
+                }} else if ((cu.indexOf('mime=video') >= 0 || cu.indexOf('mime%3Dvideo') >= 0) && cu !== capVideo) {{
+                  capVideo = cu; changed = true;
+                }}
+                if (changed && window.ipc) {{
+                  window.ipc.postMessage(JSON.stringify({{
+                    type: 'yt_streams',
+                    url: location.href,
+                    title: document.title || 'YouTube',
+                    audio_url: capAudio,
+                    video_url: capVideo
+                  }}));
+                }}
+              }}
               var origFetch = window.fetch;
               if (origFetch) {{
                 window.fetch = function(input, init){{
@@ -247,27 +254,15 @@ fn create_tab_webview(
                   if (u && AD_RE.test(u)) {{
                     return Promise.resolve(new Response('', {{ status: 204, statusText: 'No Content' }}));
                   }}
-                  var p = origFetch.apply(this, arguments);
-                  if (u && /youtubei\/v1\/(player|next)/i.test(u)) {{
-                    return p.then(function(res){{
-                      try {{
-                        var cloned = res.clone();
-                        return cloned.text().then(function(txt){{
-                          try {{
-                            var data = stripYtAds(JSON.parse(txt));
-                            return new Response(JSON.stringify(data), {{ status: res.status, statusText: res.statusText, headers: res.headers }});
-                          }} catch(_){{ return res; }}
-                        }});
-                      }} catch(_){{ return res; }}
-                    }});
-                  }}
-                  return p;
+                  maybeCaptureStream(u);
+                  return origFetch.apply(this, arguments);
                 }};
               }}
               var origXhrOpen = XMLHttpRequest.prototype.open;
               XMLHttpRequest.prototype.open = function(method, url){{
-                if (typeof url === 'string' && AD_RE.test(url)) {{
-                  url = 'about:blank';
+                if (typeof url === 'string') {{
+                  if (AD_RE.test(url)) url = 'about:blank';
+                  else maybeCaptureStream(url);
                 }}
                 return origXhrOpen.apply(this, [method, url].concat(Array.prototype.slice.call(arguments, 2)));
               }};
@@ -286,22 +281,11 @@ fn create_tab_webview(
               setInterval(function(){{
                 try {{
                   var h = location.hostname.toLowerCase();
-                  if (h.includes('youtube.com')) {{
-                    var player = document.querySelector('#movie_player');
-                    var v = document.querySelector('video');
-                    if (player && player.classList.contains('ad-showing') && v) {{
-                      v.muted = true;
-                      if (isFinite(v.duration) && v.duration > 0) v.currentTime = Math.max(0, v.duration - 0.1);
-                      else v.playbackRate = 16;
-                    }}
-                    var skipBtn = document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,.ytp-ad-overlay-close-button');
-                    if (skipBtn) skipBtn.click();
-                    document.querySelectorAll('ytd-ad-slot-renderer,ytd-banner-promo-renderer,ytmusic-mealbar-promo-renderer,#player-ads,.ytp-ad-module,.ytd-promoted-sparkles-web-renderer').forEach(function(el){{ el.style.display='none'; }});
-                  }} else if (h.includes('twitch.tv') || h.includes('dailymotion.com') || h.includes('soundcloud.com') || h.includes('deezer.com')) {{
+                  if (h.includes('twitch.tv') || h.includes('dailymotion.com') || h.includes('soundcloud.com') || h.includes('deezer.com')) {{
                     document.querySelectorAll('[class*="ad-banner"],[class*="adBanner"],[id*="ad-slot"],[data-a-target="video-ad-label"]').forEach(function(el){{ el.style.display='none'; }});
                   }}
                 }} catch(_){{}}
-              }}, 350);
+              }}, 500);
             }})();
 
             // In-Page Google Translate (immune to CSP & proxy blocks)
@@ -630,6 +614,13 @@ fn create_tab_webview(
                         texts,
                         tl,
                     });
+                } else if kind == "yt_streams" {
+                    let _ = proxy_ipc.send_event(UserEvent::YtStreams {
+                        url: v["url"].as_str().unwrap_or("").to_string(),
+                        title: v["title"].as_str().unwrap_or("YouTube").to_string(),
+                        audio_url: v["audio_url"].as_str().unwrap_or("").to_string(),
+                        video_url: v["video_url"].as_str().unwrap_or("").to_string(),
+                    });
                 }
             }
         })
@@ -863,6 +854,7 @@ fn main() {
         split_tab_id: None,
         is_maximized: false,
         status_message: None,
+        captured_yt_streams: HashMap::new(),
     }));
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -1303,6 +1295,15 @@ fn main() {
                         st.is_media_playing = is_playing;
                         drop(st);
                         let _ = proxy.send_event(UserEvent::SyncUi);
+                    }
+                }
+                UserEvent::YtStreams { url, title, audio_url, video_url } => {
+                    if let Some(vid) = youtube::extract_video_id(&url) {
+                        let mut st = state.lock().unwrap();
+                        let entry = st.captured_yt_streams.entry(vid).or_insert_with(|| (title.clone(), String::new(), String::new()));
+                        if !title.is_empty() { entry.0 = title; }
+                        if !audio_url.is_empty() { entry.1 = audio_url; }
+                        if !video_url.is_empty() { entry.2 = video_url; }
                     }
                 }
                 UserEvent::YtFormats(res) => {
@@ -2093,30 +2094,36 @@ fn main() {
                             }
                         }
                         "fetch_yt_formats" | "fetch_yt_for_addocks" => {
-                            let url = {
+                            let (url, captured) = {
                                 let st = state.lock().unwrap();
-                                v["url"]
+                                let u = v["url"]
                                     .as_str()
                                     .map(String::from)
                                     .or_else(|| st.tabs.iter().find(|t| is_yt_watch(&t.url)).map(|t| t.url.clone()))
-                                    .unwrap_or_default()
+                                    .unwrap_or_default();
+                                let cap = youtube::extract_video_id(&u).and_then(|vid| st.captured_yt_streams.get(&vid).cloned());
+                                (u, cap)
                             };
                             let p = proxy.clone();
                             std::thread::spawn(move || {
-                                let res = youtube::fetch_youtube_formats(&url);
+                                let res = youtube::fetch_youtube_formats_with_fallback(&url, captured);
                                 let _ = p.send_event(UserEvent::YtFormats(res));
                             });
                         }
                         "download_yt" => {
                             let url = v["url"].as_str().unwrap_or("").to_string();
                             let option_id = v["option_id"].as_str().unwrap_or("audio_320").to_string();
+                            let captured = {
+                                let st = state.lock().unwrap();
+                                youtube::extract_video_id(&url).and_then(|vid| st.captured_yt_streams.get(&vid).cloned())
+                            };
                             let dl_dir = paths.downloads_dir.clone();
                             let st_arc = Arc::clone(&state);
                             let state_file = paths.state_file.clone();
                             let p = proxy.clone();
                             let _ = p.send_event(UserEvent::Toast("Descargando archivo...".into()));
                             std::thread::spawn(move || {
-                                match youtube::download_youtube_media(&url, &option_id, &dl_dir) {
+                                match youtube::download_youtube_media_with_fallback(&url, &option_id, &dl_dir, captured) {
                                     Ok((fname, out_path, stream_url)) => {
                                         let mut st = st_arc.lock().unwrap();
                                         let dl_id = format!("dl-{}", st.persisted.downloads.len() + 1);

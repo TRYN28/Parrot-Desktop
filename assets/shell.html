@@ -1489,7 +1489,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14"/></svg>
       </button>
       <button class="icon-btn sq" id="btnAdDockToolbar" title="AdDock">
-        <img src="data:image/png;base64,__ADDOCK_ICON_B64__" style="width:20px;height:20px;border-radius:5px;" />
+        <img src="data:image/png;base64,__PARROT_LOGO_B64__" style="width:20px;height:20px;border-radius:5px;" />
       </button>
       <div class="toolbar-sep"></div>
       <button class="profile-avatar-btn" id="btnProfile" title="Perfil y sincronización" style="background:#3A6B88;">P</button>
@@ -1669,7 +1669,7 @@
   <div class="dropdown addock" id="adDockMenu">
     <div class="row-between" style="margin-bottom:8px;">
       <div style="display:flex;align-items:center;gap:8px;">
-        <img src="data:image/png;base64,__ADDOCK_ICON_B64__" style="width:20px;height:20px;border-radius:6px;" />
+        <img src="data:image/png;base64,__PARROT_LOGO_B64__" style="width:20px;height:20px;border-radius:6px;" />
         <b style="font-size:14px;">AdDock</b>
       </div>
       <span class="pill-btn soft" id="adDockStatusBadge">ACTIVO</span>
@@ -1791,10 +1791,24 @@
     </div>
   </div>
 
+  <!-- Small Floating YouTube Download Menu (anchored to green arrow) -->
+  <div class="dropdown" id="ytDownloadMenu" style="top:auto;bottom:76px;right:18px;width:326px;max-height:420px;overflow-y:auto;transform-origin:bottom right;">
+    <div class="row-between" style="margin-bottom:8px;">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+        <span style="width:10px;height:10px;border-radius:5px;background:#288E56;flex-shrink:0;"></span>
+        <b id="ytDlMenuTitle" style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Descargar música o video</b>
+      </div>
+      <button class="icon-btn sq" style="width:24px;height:24px;font-size:14px;" onclick="closeMenus()">×</button>
+    </div>
+    <div id="ytDownloadMenuBody" style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-muted);">
+      Analizando calidades disponibles...
+    </div>
+  </div>
+
   <!-- Floating Green Download + Media Controls -->
   <div class="floating-dock" id="floatingDock" style="display:none;">
     <button class="fab-green" id="btnGreenDownload" style="display:none;" title="Descargar música o video"
-      onclick="openOverlay('yt_download')">
+      onclick="toggleYtDownloadMenu()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
         <path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14" />
       </svg>
@@ -1860,7 +1874,7 @@
     }
 
     function closeMenus() {
-      const ids = ['overflowMenu', 'adDockMenu', 'profileMenu', 'tabContextMenu', 'tabSearchMenu', 'siteInfoMenu', 'downloadsMenu'];
+      const ids = ['overflowMenu', 'adDockMenu', 'profileMenu', 'tabContextMenu', 'tabSearchMenu', 'siteInfoMenu', 'downloadsMenu', 'ytDownloadMenu'];
       const els = ids.map(id => document.getElementById(id)).filter(Boolean);
       const anyOpen = els.some(el => el.classList.contains('open'));
       document.getElementById('menuBackdrop').style.display = 'none';
@@ -2560,7 +2574,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.7.1</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.7.2</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }
@@ -2584,9 +2598,36 @@
     try { window.chrome && window.chrome.webview && window.chrome.webview.postMessage(JSON.stringify({cmd:'dbg',msg:'ERR:'+err})); } catch(_){}
   }
 
+    function toggleYtDownloadMenu() {
+      toggleMenu('ytDownloadMenu');
+      const m = document.getElementById('ytDownloadMenu');
+      if (m && m.classList.contains('open') && S) {
+        const u = S.yt_detected_url || S.active_url || '';
+        if (u) sendIpc('fetch_yt_formats', { url: u });
+      }
+    }
+
     window.onYtFormatsLoaded = function (res) {
       ytFormats = res;
       if (currentOverlay === 'yt_download') renderOverlay();
+      const titleEl = document.getElementById('ytDlMenuTitle');
+      const dlBody = document.getElementById('ytDownloadMenuBody');
+      if (dlBody) {
+        if (!res) {
+          dlBody.innerHTML = '<div style="padding:8px;">Analizando calidades disponibles...</div>';
+        } else if (!res.ok) {
+          dlBody.innerHTML = `<div style="padding:10px;border-radius:10px;background:var(--danger-soft);color:var(--danger);">${escapeHtml(res.error)}</div>`;
+        } else {
+          if (titleEl) titleEl.textContent = res.title || 'Descargar música o video';
+          const uEsc = escapeHtml((S && (S.yt_detected_url || S.active_url)) || '');
+          dlBody.innerHTML =
+            '<div style="font-size:11px;font-weight:700;color:#288E56;padding:2px 4px;">Música y Audio</div>' +
+            (res.audio_options || []).map(o => `<button class="menu-item" style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 10px;" onclick="closeMenus();sendIpc('download_yt',{url:'${uEsc}',option_id:'${o.id}'})"><span style="font-weight:600;font-size:12.5px;">${escapeHtml(o.label)}</span><span style="font-size:10.5px;color:var(--text-muted);">${escapeHtml(o.hint)}</span></button>`).join('') +
+            '<div class="menu-sep"></div>' +
+            '<div style="font-size:11px;font-weight:700;color:var(--primary);padding:2px 4px;">Video MP4</div>' +
+            (res.video_options || []).map(o => `<button class="menu-item" style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 10px;" onclick="closeMenus();sendIpc('download_yt',{url:'${uEsc}',option_id:'${o.id}'})"><span style="font-weight:600;font-size:12.5px;">${escapeHtml(o.label)}</span><span style="font-size:10.5px;color:var(--text-muted);">${escapeHtml(o.hint)}</span></button>`).join('');
+        }
+      }
       const adBody = document.getElementById('adDownloaderBody');
       if (res && res.ok) {
         let opts = (res.audio_options || []).map(o => `<option value="${o.id}">${escapeHtml(o.label)}</option>`).join('') +
