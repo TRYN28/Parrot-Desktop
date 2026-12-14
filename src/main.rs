@@ -43,7 +43,6 @@ enum UserEvent {
 }
 
 struct AppPaths {
-    data_dir: PathBuf,
     extensions_dir: PathBuf,
     downloads_dir: PathBuf,
     state_file: PathBuf,
@@ -63,7 +62,6 @@ impl AppPaths {
         let _ = fs::create_dir_all(&downloads_dir);
         Self {
             state_file: base.join("state.json"),
-            data_dir: base,
             extensions_dir,
             downloads_dir,
         }
@@ -943,7 +941,7 @@ fn main() {
     let paths = AppPaths::new();
     extensions::install_bundled_addocks(&paths.extensions_dir);
 
-    let mut persisted = load_persisted(&paths.state_file);
+    let persisted = load_persisted(&paths.state_file);
     let mut initial_tabs: Vec<BrowserTab> = Vec::new();
     if cli_url.is_none() && persisted.startup_mode == "continue" && !persisted.saved_session_urls.is_empty() {
         for (i, u) in persisted.saved_session_urls.iter().take(12).enumerate() {
@@ -1677,7 +1675,9 @@ fn main() {
                                             tab_webviews.insert(fresh.id.clone(), wv);
                                         }
                                     } else if st.active_tab_id == id {
-                                        st.active_tab_id = st.tabs.last().unwrap().id.clone();
+                                        if let Some(last) = st.tabs.last() {
+                                            st.active_tab_id = last.id.clone();
+                                        }
                                     }
                                     st.active_tab_id.clone()
                                 };

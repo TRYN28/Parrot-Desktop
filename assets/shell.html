@@ -2747,10 +2747,10 @@
           </div>
           <div style="display:flex;gap:8px;align-items:center;">
             <input class="field" id="pwPass" type="password" placeholder="Contraseña" style="flex:1;" />
-            <button class="pill-btn" onclick="sendIpc('save_cred',{site:pwSite.value,username:pwUser.value,password:pwPass.value})">Guardar credencial</button>
+            <button class="pill-btn" onclick="sendIpc('save_cred',{site:document.getElementById('pwSite').value,username:document.getElementById('pwUser').value,password:document.getElementById('pwPass').value})">Guardar credencial</button>
           </div>
         </div>
-        ${S.credentials.length ? `<div class="cs-card">${S.credentials.map(c => `<div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(c.site)}</div><div class="cs-row-sub">${escapeHtml(c.username)} · <span id="pwMask_${c.id}">••••••••</span></div></div><div class="seg-row"><button class="pill-btn soft" onclick="var el=document.getElementById('pwMask_${c.id}');el.textContent=el.textContent==='••••••••'?'${escapeHtml(c.password)}':'••••••••'">Ver</button><button class="pill-btn danger" onclick="sendIpc('delete_cred',{id:'${c.id}'})">Borrar</button></div></div>`).join('')}</div>` : `<div class="cs-card"><div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">Bóveda vacía</div><div class="cs-row-sub">Agrega tus cuentas arriba o inicia sesión en cualquier web</div></div></div></div>`}
+        ${S.credentials.length ? `<div class="cs-card">${S.credentials.map(c => `<div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(c.site)}</div><div class="cs-row-sub">${escapeHtml(c.username)} · <span id="pwMask_${c.id}" data-pw="${escapeHtml(c.password)}">••••••••</span></div></div><div class="seg-row"><button class="pill-btn soft" onclick="var el=document.getElementById('pwMask_${c.id}');if(el)el.textContent=el.textContent==='••••••••'?(el.dataset.pw||''):'••••••••'">Ver</button><button class="pill-btn danger" onclick="sendIpc('delete_cred',{id:'${c.id}'})">Borrar</button></div></div>`).join('')}</div>` : `<div class="cs-card"><div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">Bóveda vacía</div><div class="cs-row-sub">Agrega tus cuentas arriba o inicia sesión en cualquier web</div></div></div></div>`}
         </div>`;
       }
       if (sec === 'rewards' || sec === 'all') {
@@ -3050,10 +3050,10 @@
         r.innerHTML = `
         <div class="sub-header"><button class="icon-btn sq" onclick="openOverlay('none')">←</button><h2>Gestor de contraseñas</h2></div>
         <div class="card">
-          <input class="field" id="pwSite" placeholder="Sitio (ej. google.com)" />
-          <input class="field" id="pwUser" placeholder="Usuario o correo" />
-          <input class="field" id="pwPass" type="password" placeholder="Contraseña" />
-          <button class="pill-btn" onclick="sendIpc('save_cred',{site:pwSite.value,username:pwUser.value,password:pwPass.value})">Guardar credencial</button>
+          <input class="field" id="ovPwSite" placeholder="Sitio (ej. google.com)" />
+          <input class="field" id="ovPwUser" placeholder="Usuario o correo" />
+          <input class="field" id="ovPwPass" type="password" placeholder="Contraseña" />
+          <button class="pill-btn" onclick="sendIpc('save_cred',{site:document.getElementById('ovPwSite').value,username:document.getElementById('ovPwUser').value,password:document.getElementById('ovPwPass').value})">Guardar credencial</button>
         </div>
         ${S.credentials.map(c => `<div class="card"><div class="row-between"><div><b>${escapeHtml(c.site)}</b><div style="font-size:12px;color:var(--text-muted);">${escapeHtml(c.username)}</div></div><button class="pill-btn danger" onclick="sendIpc('delete_cred',{id:'${c.id}'})">Borrar</button></div></div>`).join('')}`;
         return;

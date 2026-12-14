@@ -403,10 +403,6 @@ fn query_piped_fallback(video_id: &str) -> Option<Value> {
     None
 }
 
-pub fn fetch_youtube_formats(url: &str) -> YouTubeFormatsResult {
-    fetch_youtube_formats_with_fallback(url, None)
-}
-
 pub fn fetch_youtube_formats_with_fallback(
     url: &str,
     captured: Option<(String, String, String)>,
@@ -479,13 +475,14 @@ pub fn fetch_youtube_formats_with_fallback(
             }
         }
         (t, hs)
-    } else {
-        let (cap_title, _, cap_vid) = captured.unwrap();
+    } else if let Some((cap_title, _, cap_vid)) = captured {
         let mut hs = Vec::new();
         if !cap_vid.is_empty() {
             hs.extend([360, 720, 1080]);
         }
         (if cap_title.is_empty() { "YouTube".into() } else { cap_title }, hs)
+    } else {
+        ("YouTube".into(), Vec::new())
     };
     heights.sort_unstable();
     build_formats_result(title, heights)
@@ -577,10 +574,6 @@ fn build_formats_result(title: String, mut heights: Vec<i64>) -> YouTubeFormatsR
     }
 }
 
-pub fn download_youtube_media(url: &str, option_id: &str, downloads_dir: &PathBuf) -> Result<(String, PathBuf, String), String> {
-    download_youtube_media_with_fallback(url, option_id, downloads_dir, None, |_| {})
-}
-
 pub fn download_youtube_media_with_fallback<F: Fn(DownloadProgressInfo)>(
     url: &str,
     option_id: &str,
@@ -653,24 +646,25 @@ pub fn download_youtube_media_with_fallback<F: Fn(DownloadProgressInfo)>(
                 return Err("No se encontró flujo de audio directo".into());
             }
             let chosen = match option_id {
-                "audio_min" => audios.first().unwrap().clone(),
+                "audio_min" => audios.first().cloned(),
                 "audio_opus" | "audio_flac" | "audio_wav" => audios
                     .iter()
                     .rev()
                     .find(|f| f["mimeType"].as_str().unwrap_or("").contains("webm"))
                     .cloned()
-                    .unwrap_or_else(|| audios.last().unwrap().clone()),
-                "audio_320" => audios.last().unwrap().clone(),
+                    .or_else(|| audios.last().cloned()),
+                "audio_320" => audios.last().cloned(),
                 _ => audios
                     .iter()
                     .rev()
                     .find(|f| f["mimeType"].as_str().unwrap_or("").contains("mp4"))
                     .cloned()
-                    .unwrap_or_else(|| audios.last().unwrap().clone()),
-            };
+                    .or_else(|| audios.last().cloned()),
+            }.ok_or_else(|| "No se encontró flujo de audio directo".to_string())?;
             let mt = chosen["mimeType"].as_str().unwrap_or("audio/mp4");
             let ext = if mt.contains("webm") { "webm" } else { "m4a" };
-            (chosen["url"].as_str().unwrap().to_string(), ext)
+            let url_str = chosen["url"].as_str().ok_or_else(|| "Flujo de audio sin URL directa".to_string())?;
+            (url_str.to_string(), ext)
         } else {
             let target_h = option_id.strip_prefix("video_").and_then(|s| s.parse::<i64>().ok());
             let mut combined = muxed.clone();
@@ -679,17 +673,18 @@ pub fn download_youtube_media_with_fallback<F: Fn(DownloadProgressInfo)>(
                 return Err("No se encontró flujo de video directo".into());
             }
             let chosen = if option_id == "video_min" {
-                muxed.iter().min_by_key(|f| f["height"].as_i64().unwrap_or(9999)).cloned().unwrap_or_else(|| combined[0].clone())
+                muxed.iter().min_by_key(|f| f["height"].as_i64().unwrap_or(9999)).cloned().or_else(|| combined.first().cloned())
             } else if option_id == "video_best" {
-                muxed.iter().max_by_key(|f| f["height"].as_i64().unwrap_or(0)).cloned().unwrap_or_else(|| combined.last().unwrap().clone())
+                muxed.iter().max_by_key(|f| f["height"].as_i64().unwrap_or(0)).cloned().or_else(|| combined.last().cloned())
             } else if let Some(th) = target_h {
-                muxed.iter().find(|f| f["height"].as_i64() == Some(th)).cloned().unwrap_or_else(|| {
-                    combined.into_iter().min_by_key(|f| (f["height"].as_i64().unwrap_or(720) - th).abs()).unwrap()
+                muxed.iter().find(|f| f["height"].as_i64() == Some(th)).cloned().or_else(|| {
+                    combined.into_iter().min_by_key(|f| (f["height"].as_i64().unwrap_or(720) - th).abs())
                 })
             } else {
-                muxed.last().cloned().unwrap_or_else(|| combined[0].clone())
-            };
-            (chosen["url"].as_str().unwrap().to_string(), "mp4")
+                muxed.last().cloned().or_else(|| combined.first().cloned())
+            }.ok_or_else(|| "No se encontró flujo de video directo".to_string())?;
+            let url_str = chosen["url"].as_str().ok_or_else(|| "Flujo de video sin URL directa".to_string())?;
+            (url_str.to_string(), "mp4")
         };
         (rt, cu, ex, VR_UA)
     } else if let Some((cap_title, cap_audio, cap_video)) = captured {
