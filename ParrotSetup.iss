@@ -1,5 +1,5 @@
 #define MyAppName "Parrot Browser"
-#define MyAppVersion "1.7.9"
+#define MyAppVersion "1.7.10"
 #define MyAppPublisher "Parrot"
 #define MyAppURL "https://github.com/TRYN28/Parrot-Desktop"
 #define MyAppExeName "Parrot.exe"
@@ -23,7 +23,7 @@ WizardStyle=modern
 WizardResizable=no
 WizardImageFile=assets\wizard_banner.bmp
 WizardSmallImageFile=assets\wizard_small.bmp
-Compression=lzma2/max
+Compression=lzma2/fast
 SolidCompression=yes
 
 [Languages]

@@ -282,15 +282,16 @@ fn create_tab_webview(
               }};
               function scanPerfStreams(){{
                 try {{
+                  if (!location.hostname.toLowerCase().includes('youtube.com')) return;
                   if (!performance || !performance.getEntriesByType) return;
                   var entries = performance.getEntriesByType('resource');
-                  for (var i = Math.max(0, entries.length - 40); i < entries.length; i++) {{
+                  for (var i = Math.max(0, entries.length - 30); i < entries.length; i++) {{
                     var u = entries[i] && entries[i].name;
                     if (u && u.indexOf('googlevideo.com/videoplayback') >= 0) maybeCaptureStream(u);
                   }}
                 }} catch(_){{}}
               }}
-              setInterval(scanPerfStreams, 800);
+              setInterval(scanPerfStreams, 2500);
               setInterval(function(){{
                 try {{
                   var h = location.hostname.toLowerCase();
