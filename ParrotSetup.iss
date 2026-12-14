@@ -1,5 +1,5 @@
 #define MyAppName "Parrot Browser"
-#define MyAppVersion "1.6.0"
+#define MyAppVersion "1.7.0"
 #define MyAppPublisher "Parrot"
 #define MyAppURL "https://github.com/TRYN28/Parrot-Desktop"
 #define MyAppExeName "Parrot.exe"
@@ -16,7 +16,7 @@ DefaultDirName={localappdata}\Programs\Parrot
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=.
-OutputBaseFilename=Parrot-Setup-v1.6.0
+OutputBaseFilename=Parrot-Setup-v{#MyAppVersion}
 SetupIconFile=assets\parrot.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 WizardStyle=modern

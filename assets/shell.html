@@ -370,6 +370,78 @@
       text-overflow: ellipsis;
       max-width: 96px;
     }
+    .newtab-view.edge-style {
+      justify-content: flex-start;
+      padding-top: 32px;
+    }
+    .edge-top-bar {
+      width: 100%;
+      max-width: 920px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 24px;
+    }
+    .edge-top-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .edge-top-brand img { width: 32px; height: 32px; border-radius: 8px; }
+    .newtab-view.edge-style .ntp-search {
+      max-width: 680px;
+      border-radius: 16px;
+      margin-bottom: 24px;
+    }
+    .ntp-grid.edge-grid {
+      grid-template-columns: repeat(6, minmax(84px, 102px));
+      gap: 10px;
+    }
+    .ntp-grid.edge-grid .ntp-icon { border-radius: 14px; }
+    .edge-quick-cards {
+      width: 100%;
+      max-width: 720px;
+      margin-top: 24px;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+    .edge-qcard {
+      background: var(--surface);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 2px 10px rgba(0,0,0,.05);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      transition: transform .18s cubic-bezier(.16,1,.3,1), background .15s;
+    }
+    .edge-qcard:hover { background: var(--surface-muted); transform: translateY(-2px); }
+    .edge-menu-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      padding: 2px 2px 6px;
+    }
+    .edge-menu-tile {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 10px 4px;
+      border-radius: 10px;
+      background: var(--surface-muted);
+      color: var(--text);
+      font-size: 11.5px;
+      transition: background .14s, transform .14s;
+    }
+    .edge-menu-tile:hover { background: var(--surface-hover); transform: translateY(-1px); }
+    .edge-menu-tile svg { width: 17px; height: 17px; }
     .ext-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
@@ -1410,6 +1482,9 @@
       </div>
 
       <button class="pill-btn soft" id="btnSplitChip" style="display:none;padding:6px 12px;font-size:12.5px;" onclick="sendIpc('toggle_split_view',{})">Vista dividida ×</button>
+      <button class="icon-btn sq" id="btnExtensionsToolbar" title="Extensiones" onclick="openSettingsSection('extensions')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4a2 2 0 1 1 2 2h2a1 1 0 0 1 1 1v3a2 2 0 1 0 0 4v3a1 1 0 0 1-1 1h-3a2 2 0 1 0-4 0H7a1 1 0 0 1-1-1v-3a2 2 0 1 1 0-4V7a1 1 0 0 1 1-1h3a2 2 0 0 1 4-2z"/></svg>
+      </button>
       <button class="icon-btn sq" id="btnDownloadsToolbar" title="Descargas recientes" onclick="toggleMenu('downloadsMenu')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14"/></svg>
       </button>
@@ -1467,8 +1542,34 @@
     <div id="profileMenuBody"></div>
   </div>
 
-  <!-- 3-Dots Chrome Overflow Menu -->
+  <!-- 3-Dots Chrome / Edge Overflow Menu -->
   <div class="dropdown" id="overflowMenu">
+    <div id="edgeMenuGrid" class="edge-menu-grid" style="display:none;">
+      <button class="edge-menu-tile" onclick="closeMenus();sendIpc('new_tab',{})">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8v8M8 12h8"/></svg>
+        <span>Nueva</span>
+      </button>
+      <button class="edge-menu-tile" onclick="closeMenus();sendIpc('new_tab',{incognito:true})">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3 5.5 5.8v5.5c0 4.4 2.8 8.2 6.5 9.7 3.7-1.5 6.5-5.3 6.5-9.7V5.8z"/></svg>
+        <span>InPrivate</span>
+      </button>
+      <button class="edge-menu-tile" onclick="closeMenus();openSettingsSection('extensions')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 4a2 2 0 1 1 2 2h2a1 1 0 0 1 1 1v3a2 2 0 1 0 0 4v3a1 1 0 0 1-1 1h-3a2 2 0 1 0-4 0H7a1 1 0 0 1-1-1v-3a2 2 0 1 1 0-4V7a1 1 0 0 1 1-1h3a2 2 0 0 1 4-2z"/></svg>
+        <span>Extensiones</span>
+      </button>
+      <button class="edge-menu-tile" onclick="closeMenus();openSettingsSection('library')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v4.8l3.2 1.8"/></svg>
+        <span>Historial</span>
+      </button>
+      <button class="edge-menu-tile" onclick="closeMenus();openSettingsSection('downloads')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+        <span>Descargas</span>
+      </button>
+      <button class="edge-menu-tile" onclick="closeMenus();openSettingsSection('passwords')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="9" cy="12" r="3.5"/><path d="M12.5 12H20v3m-3-3v2.5"/></svg>
+        <span>Claves</span>
+      </button>
+    </div>
     <button class="menu-item" onclick="closeMenus();sendIpc('new_tab',{})">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8v8M8 12h8"/></svg>
       <span>Nueva pestaña</span>
@@ -1510,20 +1611,6 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22z"/><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5A2.5 2.5 0 0 1 20 22z"/></svg>
       <span>Modo Lectura</span>
     </button>
-    <button class="menu-item" onclick="closeMenus();sendIpc('toggle_desktop')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
-      <span>Sitio de escritorio</span>
-    </button>
-    <button class="menu-item" onclick="closeMenus();sendIpc('print_page')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V4h12v5M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="6" rx="1"/></svg>
-      <span>Imprimir</span>
-      <span class="menu-kbd">Ctrl+P</span>
-    </button>
-    <button class="menu-item" onclick="closeMenus();sendIpc('save_page')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
-      <span>Guardar página como</span>
-      <span class="menu-kbd">Ctrl+S</span>
-    </button>
     <button class="menu-item" onclick="closeMenus();sendIpc('toggle_split_view',{})">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>
       <span>Vista dividida</span>
@@ -1535,11 +1622,6 @@
     <button class="menu-item" onclick="closeMenus();sendIpc('translate_page')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>
       <span>Traducir página</span>
-    </button>
-    <button class="menu-item" onclick="closeMenus();sendIpc('open_devtools')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
-      <span>Inspeccionar (DevTools)</span>
-      <span class="menu-kbd">F12</span>
     </button>
     <div class="menu-sep"></div>
     <div class="zoom-row">
@@ -1657,9 +1739,19 @@
   <!-- Full-window Overlay -->
   <div class="overlay-root" id="overlayRoot"></div>
 
-  <!-- Chrome-Style New Tab Page (parrot://newtab) -->
+  <!-- Chrome / Edge New Tab Page (parrot://newtab) -->
   <div class="newtab-view" id="newTabView">
-    <div class="ntp-brand">
+    <div class="edge-top-bar" id="edgeTopBar" style="display:none;">
+      <div class="edge-top-brand">
+        <img src="data:image/png;base64,__PARROT_LOGO_B64__" />
+        <span>Parrot Edge</span>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button class="pill-btn soft" onclick="sendIpc('navigate',{input:'https://rewards.bing.com'})">Microsoft Rewards</button>
+        <button class="pill-btn soft" onclick="openSettingsSection('appearance')">Personalizar</button>
+      </div>
+    </div>
+    <div class="ntp-brand" id="chromeNtpBrand">
       <img src="data:image/png;base64,__PARROT_LOGO_B64__" />
       <span>Parrot</span>
     </div>
@@ -1668,6 +1760,16 @@
       <input id="ntpSearchInput" placeholder="Buscar en Google o escribir una URL..." onkeydown="if(event.key==='Enter'&&this.value.trim()){sendIpc('navigate',{input:this.value.trim()});this.value='';}" />
     </div>
     <div class="ntp-grid" id="ntpGrid"></div>
+    <div class="edge-quick-cards" id="edgeQuickCards" style="display:none;">
+      <div class="edge-qcard" onclick="openSettingsSection('rewards')">
+        <div><div style="font-weight:700;font-size:14px;">Microsoft Rewards</div><div style="font-size:12px;color:var(--text-muted);">Suma puntos y revisa tus misiones diarias</div></div>
+        <span class="pill-btn soft">Abrir</span>
+      </div>
+      <div class="edge-qcard" onclick="toggleMenu('adDockMenu')">
+        <div><div style="font-weight:700;font-size:14px;">AdDock Integrado</div><div style="font-size:12px;color:var(--text-muted);">Bloqueador activo y descargas de música/video</div></div>
+        <span class="pill-btn soft">Ver</span>
+      </div>
+    </div>
   </div>
 
   <!-- Chrome-Style Tabbed Settings View (opens as a real tab: parrot://settings) -->
@@ -2205,15 +2307,26 @@
       const isSettingsTab = currentOverlay === 'none' && S.active_url === 'parrot://settings';
       const isNewTab = currentOverlay === 'none' && S.active_url === 'parrot://newtab';
       document.getElementById('settingsTabView').classList.toggle('open', isSettingsTab);
+      const isEdgeHome = (S.home_style || 'chrome') === 'edge';
+      const edgeMenuGrid = document.getElementById('edgeMenuGrid');
+      if (edgeMenuGrid) edgeMenuGrid.style.display = isEdgeHome ? 'grid' : 'none';
       const ntp = document.getElementById('newTabView');
       if (ntp) {
         ntp.classList.toggle('open', isNewTab);
+        ntp.classList.toggle('edge-style', isEdgeHome);
+        const etb = document.getElementById('edgeTopBar');
+        const cnb = document.getElementById('chromeNtpBrand');
+        const eqc = document.getElementById('edgeQuickCards');
+        if (etb) etb.style.display = isEdgeHome ? 'flex' : 'none';
+        if (cnb) cnb.style.display = isEdgeHome ? 'none' : 'flex';
+        if (eqc) eqc.style.display = isEdgeHome ? 'grid' : 'none';
         if (isNewTab) {
           const inp = document.getElementById('ntpSearchInput');
-          if (inp) inp.placeholder = 'Buscar en ' + (S.search_engine || 'google').toUpperCase() + ' o escribir una URL...';
+          if (inp) inp.placeholder = isEdgeHome ? 'Buscar en la web o escribir una URL...' : ('Buscar en ' + (S.search_engine || 'google').toUpperCase() + ' o escribir una URL...');
           const grid = document.getElementById('ntpGrid');
           if (grid) {
-            grid.innerHTML = (S.bookmarks || []).slice(0, 8).map(b => `<button class="ntp-tile" onclick="sendIpc('navigate',{input:'${escapeHtml(b.url)}'})"><div class="ntp-icon">${escapeHtml((b.title || 'W')[0].toUpperCase())}</div><span class="ntp-lbl">${escapeHtml(b.title)}</span></button>`).join('');
+            grid.classList.toggle('edge-grid', isEdgeHome);
+            grid.innerHTML = (S.bookmarks || []).slice(0, isEdgeHome ? 6 : 8).map(b => `<button class="ntp-tile" onclick="sendIpc('navigate',{input:'${escapeHtml(b.url)}'})"><div class="ntp-icon">${escapeHtml((b.title || 'W')[0].toUpperCase())}</div><span class="ntp-lbl">${escapeHtml(b.title)}</span></button>`).join('');
           }
         }
       }
@@ -2299,6 +2412,12 @@
       }
       if (sec === 'appearance' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Aspecto</div><div class="cs-card">
+          <div class="cs-row"><div class="cs-row-ico">${ico.appearance}</div><div class="cs-row-main"><div class="cs-row-title">Diseño de pantalla principal y menú</div><div class="cs-row-sub">Elige el estilo de inicio y menú principal (Chrome o Edge)</div></div>
+            <div class="seg-row">
+              <button class="seg-chip ${(S.home_style || 'chrome') === 'chrome' ? 'active' : ''}" onclick="sendIpc('set_home_style',{style:'chrome'})">Chrome</button>
+              <button class="seg-chip ${S.home_style === 'edge' ? 'active' : ''}" onclick="sendIpc('set_home_style',{style:'edge'})">Edge</button>
+            </div>
+          </div>
           <div class="cs-row"><div class="cs-row-ico">${ico.appearance}</div><div class="cs-row-main"><div class="cs-row-title">Tema visual</div><div class="cs-row-sub">Elige tema claro suave, oscuro suave o sistema</div></div>
             <div class="seg-row">
               <button class="seg-chip ${S.theme_mode === 'system' ? 'active' : ''}" onclick="sendIpc('set_theme',{mode:'system'})">Sistema</button>
@@ -2441,7 +2560,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.6.0</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.7.0</div><div class="cs-row-sub">Construido en Rust con motor WebView2 Chromium</div></div></div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }

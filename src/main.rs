@@ -31,6 +31,7 @@ enum UserEvent {
     TabMedia { tab_id: String, has_media: bool, is_playing: bool },
     AccountDetected { provider: String, email: String, name: String },
     CaptureLogin { site: String, username: String, password: String },
+    CtxAction { tab_id: String, action: String, url: String },
     YtFormats(youtube::YouTubeFormatsResult),
     Toast(String),
     UpdateAvailable(AppUpdateInfo),
@@ -350,6 +351,78 @@ fn create_tab_webview(
                 window.ipc.postMessage(JSON.stringify({{ type: 'tick', url: location.href, title: document.title || location.href, hasMedia: els.length > 0 && playing, isPlaying: playing }}));
               }}
             }}, 900);
+
+            // Custom in-page right-click context menu (Chrome/Edge style, zero borders, vector icons)
+            var ctxMenu = null;
+            function hideCtx(){{ if (ctxMenu) {{ ctxMenu.remove(); ctxMenu = null; }} }}
+            document.addEventListener('mousedown', function(ev){{ if (ctxMenu && !ctxMenu.contains(ev.target)) hideCtx(); }}, true);
+            document.addEventListener('scroll', hideCtx, true);
+            window.addEventListener('blur', hideCtx);
+            document.addEventListener('contextmenu', function(e){{
+              try {{
+                e.preventDefault();
+                hideCtx();
+                var linkEl = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+                var linkUrl = linkEl ? linkEl.href : '';
+                var selText = (window.getSelection ? String(window.getSelection()) : '').trim();
+                var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                var bg = dark ? '#2B2B2D' : '#FFFFFF';
+                var fg = dark ? '#F1F2F4' : '#1F2328';
+                var hov = dark ? '#38383C' : '#EFEFEF';
+                var sepC = dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)';
+                ctxMenu = document.createElement('div');
+                ctxMenu.id = '__parrot_ctx_menu';
+                ctxMenu.style.cssText = 'position:fixed;z-index:2147483647;min-width:236px;max-width:290px;background:'+bg+';color:'+fg+';border-radius:14px;box-shadow:0 14px 36px rgba(0,0,0,.24);padding:6px;font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:13px;opacity:0;transform:scale(.96);transition:opacity .16s cubic-bezier(.22,1,.36,1),transform .16s cubic-bezier(.22,1,.36,1);';
+                function addItem(svgPath, label, fn){{
+                  var b = document.createElement('button');
+                  b.type = 'button';
+                  b.style.cssText = 'display:flex;align-items:center;gap:10px;width:100%;border:none;outline:none;background:transparent;color:'+fg+';padding:8px 10px;border-radius:9px;cursor:pointer;text-align:left;font-size:13px;font-family:inherit;transition:background .12s;';
+                  b.onmouseenter = function(){{ b.style.background = hov; }};
+                  b.onmouseleave = function(){{ b.style.background = 'transparent'; }};
+                  b.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;opacity:.85;">'+svgPath+'</svg><span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+label+'</span>';
+                  b.onclick = function(ev){{ ev.stopPropagation(); hideCtx(); fn(); }};
+                  ctxMenu.appendChild(b);
+                }}
+                function addSep(){{
+                  var d = document.createElement('div');
+                  d.style.cssText = 'height:1px;margin:4px 8px;background:'+sepC+';';
+                  ctxMenu.appendChild(d);
+                }}
+                function sendCtx(act, u){{
+                  if (window.ipc) window.ipc.postMessage(JSON.stringify({{ type: 'ctx_action', action: act, url: u || '' }}));
+                }}
+                if (linkUrl) {{
+                  addItem('<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>', 'Abrir enlace', function(){{ location.href = linkUrl; }});
+                  addItem('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/>', 'Abrir en nueva pestaña', function(){{ sendCtx('open_new_tab', linkUrl); }});
+                  addItem('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>', 'Copiar dirección del vínculo', function(){{ try{{ navigator.clipboard.writeText(linkUrl); }}catch(_){{}} }});
+                  addSep();
+                }}
+                if (selText) {{
+                  addItem('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>', 'Copiar', function(){{ try{{ navigator.clipboard.writeText(selText); }}catch(_){{ document.execCommand('copy'); }} }});
+                  addItem('<path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1"/><path d="M22 22l-5-10-5 10M14 18h6"/>', 'Traducir selección', function(){{ sendCtx('open_new_tab', 'https://translate.google.com/?sl=auto&tl=es&text=' + encodeURIComponent(selText)); }});
+                }}
+                addItem('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/>', 'Seleccionar todo el texto', function(){{ document.execCommand('selectAll'); }});
+                addSep();
+                addItem('<path d="M15 18l-6-6 6-6"/>', 'Atrás', function(){{ history.back(); }});
+                addItem('<path d="M9 18l6-6-6-6"/>', 'Adelante', function(){{ history.forward(); }});
+                addItem('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>', 'Actualizar', function(){{ location.reload(); }});
+                addSep();
+                addItem('<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>', 'Sitio de escritorio', function(){{ sendCtx('desktop'); }});
+                addItem('<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/>', 'Guardar página como', function(){{ sendCtx('save_page'); }});
+                addItem('<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>', 'Imprimir', function(){{ window.print(); }});
+                addItem('<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>', 'Inspeccionar (DevTools)', function(){{ sendCtx('devtools'); }});
+                document.documentElement.appendChild(ctxMenu);
+                var mw = ctxMenu.offsetWidth || 240;
+                var mh = ctxMenu.offsetHeight || 360;
+                var px = Math.min(Math.max(8, e.clientX), Math.max(8, window.innerWidth - mw - 8));
+                var py = Math.min(Math.max(8, e.clientY), Math.max(8, window.innerHeight - mh - 8));
+                ctxMenu.style.left = px + 'px';
+                ctxMenu.style.top = py + 'px';
+                requestAnimationFrame(function(){{
+                  if (ctxMenu) {{ ctxMenu.style.opacity = '1'; ctxMenu.style.transform = 'scale(1)'; }}
+                }});
+              }} catch(_){{}}
+            }}, true);
           }} catch(e){{}}
         }})();
         {ext_script}
@@ -405,6 +478,12 @@ fn create_tab_webview(
                         site: v["site"].as_str().unwrap_or("").to_string(),
                         username: v["username"].as_str().unwrap_or("").to_string(),
                         password: v["password"].as_str().unwrap_or("").to_string(),
+                    });
+                } else if kind == "ctx_action" {
+                    let _ = proxy_ipc.send_event(UserEvent::CtxAction {
+                        tab_id: tab_id_ipc.clone(),
+                        action: v["action"].as_str().unwrap_or("").to_string(),
+                        url: v["url"].as_str().unwrap_or("").to_string(),
                     });
                 }
             }
@@ -504,7 +583,8 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "light" => false,
         _ => false,
     };
-    let exts = extensions::list_extensions(&paths.extensions_dir);
+    let mut exts = extensions::list_extensions(&paths.extensions_dir);
+    exts.retain(|e| e.id != "addocks_ext");
     let yt_detected_url = state
         .tabs
         .iter()
@@ -524,6 +604,7 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "show_bookmarks_bar": state.persisted.show_bookmarks_bar,
         "vertical_tabs": state.persisted.vertical_tabs,
         "startup_mode": state.persisted.startup_mode,
+        "home_style": state.persisted.home_style,
         "tab_groups": state.persisted.tab_groups,
         "split_tab_id": state.split_tab_id,
         "closed_tabs": state.closed_tabs,
@@ -604,7 +685,7 @@ fn main() {
         }
     }
     if initial_tabs.is_empty() {
-        let first_url = cli_url.unwrap_or_else(|| search_home(&persisted.search_engine).to_string());
+        let first_url = cli_url.unwrap_or_else(|| "parrot://newtab".to_string());
         initial_tabs.push(BrowserTab {
             id: "tab-1".into(),
             title: "Inicio".into(),
@@ -961,6 +1042,31 @@ fn main() {
                                 let _ = proxy.send_event(UserEvent::SyncUi);
                             }
                         }
+                    }
+                }
+                UserEvent::CtxAction { tab_id, action, url } => {
+                    match action.as_str() {
+                        "open_new_tab" if !url.is_empty() => {
+                            let _ = proxy.send_event(UserEvent::ShellIpc(
+                                json!({"cmd": "new_tab", "url": url}).to_string()
+                            ));
+                        }
+                        "devtools" => {
+                            if let Some(wv) = tab_webviews.get(&tab_id) {
+                                wv.open_devtools();
+                            }
+                        }
+                        "desktop" => {
+                            if let Some(wv) = tab_webviews.get(&tab_id) {
+                                let _ = wv.evaluate_script("location.reload()");
+                            }
+                        }
+                        "save_page" => {
+                            if let Some(wv) = tab_webviews.get(&tab_id) {
+                                let _ = wv.evaluate_script("document.execCommand('SaveAs',true,document.title+'.html')");
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 UserEvent::TabMedia { tab_id, has_media, is_playing } => {
@@ -1633,6 +1739,11 @@ fn main() {
                         "set_startup_mode" => {
                             let mut st = state.lock().unwrap();
                             st.persisted.startup_mode = v["mode"].as_str().unwrap_or("new_tab").to_string();
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "set_home_style" => {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.home_style = v["style"].as_str().unwrap_or("chrome").to_string();
                             save_persisted(&paths.state_file, &st.persisted);
                         }
                         "toggle_split_view" => {

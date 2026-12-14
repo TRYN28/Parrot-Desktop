@@ -83,6 +83,7 @@ pub struct AppUpdateInfo {
 fn default_true() -> bool { true }
 fn default_false() -> bool { false }
 fn default_startup() -> String { "new_tab".to_string() }
+fn default_home_style() -> String { "chrome".to_string() }
 fn default_profile_id() -> String { "default".to_string() }
 fn default_profiles() -> Vec<UserProfile> {
     vec![UserProfile {
@@ -132,6 +133,8 @@ pub struct PersistedState {
     pub vertical_tabs: bool,
     #[serde(default = "default_startup")]
     pub startup_mode: String, // "new_tab" | "continue"
+    #[serde(default = "default_home_style")]
+    pub home_style: String, // "chrome" | "edge"
     #[serde(default)]
     pub saved_session_urls: Vec<String>,
     #[serde(default)]
@@ -176,6 +179,7 @@ impl Default for PersistedState {
             show_bookmarks_bar: false,
             vertical_tabs: false,
             startup_mode: "new_tab".to_string(),
+            home_style: "chrome".to_string(),
             saved_session_urls: vec![],
             tab_groups: vec![],
             text_zoom: 115,
