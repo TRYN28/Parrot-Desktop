@@ -35,7 +35,7 @@ enum UserEvent {
     TranslateBatch { tab_id: String, texts: Vec<String>, tl: String },
     TranslateResult { tab_id: String, translations: Vec<String> },
     YtStreams { url: String, title: String, audio_url: String, video_url: String },
-    DownloadProgress(Option<u8>),
+    DownloadProgress(Option<(String, youtube::DownloadProgressInfo)>),
     YtFormats(youtube::YouTubeFormatsResult),
     Toast(String),
     UpdateAvailable(AppUpdateInfo),
@@ -86,7 +86,7 @@ struct RuntimeState {
     split_tab_id: Option<String>,
     is_maximized: bool,
     status_message: Option<String>,
-    download_progress: Option<u8>,
+    download_progress: Option<(String, youtube::DownloadProgressInfo)>,
     captured_yt_streams: HashMap<String, (String, String, String)>,
 }
 
@@ -895,7 +895,13 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "credentials": state.persisted.credentials,
         "downloads": state.persisted.downloads,
         "status_message": state.status_message,
-        "download_progress": state.download_progress,
+        "download_progress": state.download_progress.as_ref().map(|(_, p)| p.pct),
+        "active_download": state.download_progress.as_ref().map(|(name, p)| json!({
+            "file_name": name,
+            "pct": p.pct,
+            "speed": p.speed,
+            "detail": p.detail
+        })),
     });
     let _ = shell.evaluate_script(&format!("if(window.onParrotState)window.onParrotState({payload});"));
 }
@@ -1153,7 +1159,7 @@ fn main() {
                             "is_dark": is_dark,
                             "is_yt_watch": is_yt_watch(&active_url),
                             "bg": st.persisted.background_playback_enabled,
-                            "dl_progress": st.download_progress,
+                            "dl_progress": st.download_progress.as_ref().map(|(_, p)| p.pct),
                         });
                         let _ = dock_wv.evaluate_script(&format!("if(window.onDockState)window.onDockState({dock_payload});"));
                         if !dock_hwnd.is_null() {
@@ -1408,8 +1414,16 @@ fn main() {
                         let _ = proxy.send_event(UserEvent::SyncUi);
                     }
                 }
-                UserEvent::DownloadProgress(pct) => {
-                    state.lock().unwrap().download_progress = pct;
+                UserEvent::DownloadProgress(info) => {
+                    let was_none = state.lock().unwrap().download_progress.is_none();
+                    let is_none = info.is_none();
+                    state.lock().unwrap().download_progress = info;
+                    if was_none && !is_none {
+                        state.lock().unwrap().menu_open = true;
+                        let _ = shell_wv.evaluate_script("if(window.onDownloadStarted)window.onDownloadStarted();");
+                    } else if !was_none && is_none {
+                        let _ = shell_wv.evaluate_script("if(window.onDownloadFinished)window.onDownloadFinished();");
+                    }
                     let _ = proxy.send_event(UserEvent::SyncUi);
                 }
                 UserEvent::YtStreams { url, title, audio_url, video_url } => {
@@ -2349,20 +2363,43 @@ fn main() {
                         "download_yt" => {
                             let url = v["url"].as_str().unwrap_or("").to_string();
                             let option_id = v["option_id"].as_str().unwrap_or("audio_320").to_string();
-                            let captured = {
+                            let (captured, display_name) = {
                                 let st = state.lock().unwrap();
-                                youtube::extract_video_id(&url).and_then(|vid| st.captured_yt_streams.get(&vid).cloned())
+                                let cap = youtube::extract_video_id(&url).and_then(|vid| st.captured_yt_streams.get(&vid).cloned());
+                                let raw_t = cap
+                                    .as_ref()
+                                    .map(|c| c.0.clone())
+                                    .filter(|t| !t.is_empty())
+                                    .or_else(|| st.tabs.iter().find(|t| t.url == url).map(|t| t.title.clone()))
+                                    .unwrap_or_else(|| "Multimedia".into());
+                                let clean_t = raw_t.replace(" - YouTube", "").trim().to_string();
+                                let ext = match option_id.as_str() {
+                                    "audio_min" | "audio_320" => "mp3",
+                                    "audio_128" => "m4a",
+                                    "audio_opus" => "opus",
+                                    "audio_flac" => "flac",
+                                    "audio_wav" => "wav",
+                                    _ => "mp4",
+                                };
+                                (cap, format!("{clean_t}.{ext}"))
                             };
                             let dl_dir = paths.downloads_dir.clone();
                             let st_arc = Arc::clone(&state);
                             let state_file = paths.state_file.clone();
                             let p = proxy.clone();
                             let p2 = proxy.clone();
-                            let _ = p.send_event(UserEvent::DownloadProgress(Some(1)));
-                            let _ = p.send_event(UserEvent::Toast("Descargando archivo...".into()));
+                            let dn2 = display_name.clone();
+                            let _ = p.send_event(UserEvent::DownloadProgress(Some((
+                                display_name,
+                                youtube::DownloadProgressInfo {
+                                    pct: 1,
+                                    speed: String::new(),
+                                    detail: "Iniciando descarga...".into(),
+                                },
+                            ))));
                             std::thread::spawn(move || {
-                                let res = youtube::download_youtube_media_with_fallback(&url, &option_id, &dl_dir, captured, |pct| {
-                                    let _ = p2.send_event(UserEvent::DownloadProgress(Some(pct)));
+                                let res = youtube::download_youtube_media_with_fallback(&url, &option_id, &dl_dir, captured, |info| {
+                                    let _ = p2.send_event(UserEvent::DownloadProgress(Some((dn2.clone(), info))));
                                 });
                                 let _ = p.send_event(UserEvent::DownloadProgress(None));
                                 match res {

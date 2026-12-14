@@ -69,7 +69,7 @@ fn query_yt_dlp_json(url: &str) -> Option<Value> {
     serde_json::from_slice::<Value>(&out.stdout).ok()
 }
 
-fn download_with_yt_dlp<F: Fn(u8)>(
+fn download_with_yt_dlp<F: Fn(DownloadProgressInfo)>(
     url: &str,
     option_id: &str,
     downloads_dir: &PathBuf,
@@ -78,12 +78,8 @@ fn download_with_yt_dlp<F: Fn(u8)>(
     let ytdlp = has_yt_dlp().ok_or_else(|| "yt-dlp.exe no encontrado".to_string())?;
     let ffmpeg = find_tool("ffmpeg.exe");
     let _ = std::fs::create_dir_all(downloads_dir);
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
     let out_tmpl = downloads_dir
-        .join(format!("%(title).55B_{option_id}_{ts}.%(ext)s"))
+        .join("%(title).90s.%(ext)s")
         .to_string_lossy()
         .to_string();
 
@@ -91,7 +87,9 @@ fn download_with_yt_dlp<F: Fn(u8)>(
         "--no-warnings".into(),
         "--no-playlist".into(),
         "--newline".into(),
-        "--restrict-filenames".into(),
+        "--windows-filenames".into(),
+        "--no-overwrites".into(),
+        "--add-metadata".into(),
         "-o".into(),
         out_tmpl,
         "--print".into(),
@@ -108,6 +106,19 @@ fn download_with_yt_dlp<F: Fn(u8)>(
 
     if option_id.starts_with("audio_") {
         args.push("-x".into());
+        if option_id != "audio_wav" {
+            args.push("--embed-thumbnail".into());
+        } else {
+            args.push("--write-thumbnail".into());
+        }
+        args.extend([
+            "--write-subs".into(),
+            "--write-auto-subs".into(),
+            "--sub-langs".into(),
+            "es,en".into(),
+            "--convert-subs".into(),
+            "lrc".into(),
+        ]);
         match option_id {
             "audio_min" => {
                 args.extend(["--audio-format".into(), "mp3".into(), "--audio-quality".into(), "64K".into()]);
@@ -141,7 +152,18 @@ fn download_with_yt_dlp<F: Fn(u8)>(
         } else {
             "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best".to_string()
         };
-        args.extend(["-f".into(), fmt, "--merge-output-format".into(), "mp4".into()]);
+        args.extend([
+            "-f".into(),
+            fmt,
+            "--merge-output-format".into(),
+            "mp4".into(),
+            "--embed-thumbnail".into(),
+            "--write-subs".into(),
+            "--write-auto-subs".into(),
+            "--sub-langs".into(),
+            "es,en".into(),
+            "--embed-subs".into(),
+        ]);
     }
     args.push(url.to_string());
 
@@ -150,7 +172,11 @@ fn download_with_yt_dlp<F: Fn(u8)>(
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
     let mut child = cmd.spawn().map_err(|e| format!("Error ejecutando yt-dlp: {e}"))?;
-    on_progress(1);
+    on_progress(DownloadProgressInfo {
+        pct: 1,
+        speed: String::new(),
+        detail: "Iniciando descarga...".into(),
+    });
 
     let mut final_path_str = String::new();
     if let Some(stdout) = child.stdout.take() {
@@ -160,15 +186,50 @@ fn download_with_yt_dlp<F: Fn(u8)>(
             if let Some(p) = trimmed.strip_prefix("__PARROT_OUT__:") {
                 final_path_str = p.trim().to_string();
             } else if trimmed.starts_with("[download]") && trimmed.contains('%') {
-                if let Some(pct_pos) = trimmed.find('%') {
-                    let before = trimmed[..pct_pos].split_whitespace().last().unwrap_or("");
-                    if let Ok(val) = before.parse::<f32>() {
-                        let clamped = val.round().clamp(1.0, 99.0) as u8;
-                        on_progress(clamped);
+                let pct_val = trimmed
+                    .find('%')
+                    .and_then(|pos| trimmed[..pos].split_whitespace().last())
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .map(|v| v.round().clamp(1.0, 99.0) as u8)
+                    .unwrap_or(1);
+                let total = trimmed
+                    .split(" of ")
+                    .nth(1)
+                    .and_then(|s| s.split(" at ").next())
+                    .unwrap_or("")
+                    .trim()
+                    .replace("MiB", "MB")
+                    .replace("KiB", "KB")
+                    .replace("GiB", "GB");
+                let speed = trimmed
+                    .split(" at ")
+                    .nth(1)
+                    .and_then(|s| s.split(" ETA ").next())
+                    .unwrap_or("")
+                    .trim()
+                    .replace("MiB/s", "MB/s")
+                    .replace("KiB/s", "KB/s");
+                let eta = trimmed.split(" ETA ").nth(1).unwrap_or("").trim().to_string();
+                let detail = if !speed.is_empty() && !total.is_empty() {
+                    if !eta.is_empty() && eta != "Unknown" {
+                        format!("{speed} - {pct_val}% de {total}, {eta} restantes")
+                    } else {
+                        format!("{speed} - {pct_val}% de {total}")
                     }
-                }
-            } else if trimmed.starts_with("[ExtractAudio]") || trimmed.starts_with("[Merger]") {
-                on_progress(99);
+                } else {
+                    format!("{pct_val}%")
+                };
+                on_progress(DownloadProgressInfo {
+                    pct: pct_val,
+                    speed,
+                    detail,
+                });
+            } else if trimmed.starts_with("[ExtractAudio]") || trimmed.starts_with("[Merger]") || trimmed.starts_with("[EmbedThumbnail]") {
+                on_progress(DownloadProgressInfo {
+                    pct: 99,
+                    speed: String::new(),
+                    detail: "Integrando miniatura, letras y formato...".into(),
+                });
             }
         }
     }
@@ -182,14 +243,25 @@ fn download_with_yt_dlp<F: Fn(u8)>(
         let err = err_msg.trim().to_string();
         return Err(if err.is_empty() { "Error descargando multimedia".into() } else { err });
     }
-    on_progress(100);
+    on_progress(DownloadProgressInfo {
+        pct: 100,
+        speed: String::new(),
+        detail: "Completado".into(),
+    });
     let final_path = PathBuf::from(final_path_str.trim());
     let fname = final_path
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or("AdDock_Media")
+        .unwrap_or("Multimedia")
         .to_string();
     Ok((fname, final_path, url.to_string()))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DownloadProgressInfo {
+    pub pct: u8,
+    pub speed: String,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -509,7 +581,7 @@ pub fn download_youtube_media(url: &str, option_id: &str, downloads_dir: &PathBu
     download_youtube_media_with_fallback(url, option_id, downloads_dir, None, |_| {})
 }
 
-pub fn download_youtube_media_with_fallback<F: Fn(u8)>(
+pub fn download_youtube_media_with_fallback<F: Fn(DownloadProgressInfo)>(
     url: &str,
     option_id: &str,
     downloads_dir: &PathBuf,
@@ -608,16 +680,16 @@ pub fn download_youtube_media_with_fallback<F: Fn(u8)>(
 
     let safe_title: String = raw_title
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
         .collect::<String>()
         .trim()
         .chars()
-        .take(60)
+        .take(80)
         .collect();
-    let safe_title = if safe_title.is_empty() { "AdDock_Media".to_string() } else { safe_title };
+    let safe_title = if safe_title.is_empty() { "Multimedia".to_string() } else { safe_title };
 
     let _ = std::fs::create_dir_all(downloads_dir);
-    let file_name = format!("{safe_title}_{option_id}.{ext}");
+    let file_name = format!("{safe_title}.{ext}");
     let out_path = downloads_dir.join(&file_name);
 
     let resp = ureq::get(&chosen_url)
@@ -643,11 +715,21 @@ pub fn download_youtube_media_with_fallback<F: Fn(u8)>(
             let pct = ((downloaded * 100) / total_bytes).min(99) as u8;
             if pct != last_pct {
                 last_pct = pct;
-                on_progress(pct);
+                let dl_mb = downloaded as f64 / 1_048_576.0;
+                let tot_mb = total_bytes as f64 / 1_048_576.0;
+                on_progress(DownloadProgressInfo {
+                    pct,
+                    speed: String::new(),
+                    detail: format!("{dl_mb:.1} MB de {tot_mb:.1} MB ({pct}%)"),
+                });
             }
         }
     }
-    on_progress(100);
+    on_progress(DownloadProgressInfo {
+        pct: 100,
+        speed: String::new(),
+        detail: "Completado".into(),
+    });
 
     Ok((file_name, out_path, chosen_url))
 }
