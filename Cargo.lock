@@ -2218,7 +2218,7 @@ dependencies = [
 
 [[package]]
 name = "parrot_desktop"
-version = "1.17.2"
+version = "1.17.3"
 dependencies = [
  "directories",
  "image",

@@ -869,13 +869,33 @@ fn create_tab_webview(
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| "archivo".to_string());
             let (clean_name, target) = unique_download_path(&downloads_dir, &raw_name);
-            *dest = target.clone();
-            let _ = proxy_dl.send_event(UserEvent::NativeDownloadStarted {
-                url,
-                file_name: clean_name,
-                dest: target,
-            });
-            true
+            let ul = url.to_lowercase();
+            let needs_browser_cookies = !ul.starts_with("http://")
+                && !ul.starts_with("https://")
+                || ul.contains("drive.google.com")
+                || ul.contains("docs.google.com")
+                || ul.contains("mail.google.com")
+                || ul.contains("googleusercontent.com")
+                || ul.contains("onedrive.live.com")
+                || ul.contains("sharepoint.com")
+                || ul.contains("web.whatsapp.com")
+                || ul.contains("mega.nz");
+            if needs_browser_cookies {
+                *dest = target.clone();
+                let _ = proxy_dl.send_event(UserEvent::NativeDownloadStarted {
+                    url,
+                    file_name: clean_name,
+                    dest: target,
+                });
+                true
+            } else {
+                let _ = proxy_dl.send_event(UserEvent::WebDownloadStart {
+                    url,
+                    file_name: clean_name,
+                    dest: target,
+                });
+                false
+            }
         })
         .with_download_completed_handler(move |url, filepath, success| {
             let _ = proxy_dl_done.send_event(UserEvent::NativeDownloadCompleted {
@@ -1226,9 +1246,14 @@ fn main() {
     }));
     let mut initial_tabs: Vec<BrowserTab> = Vec::new();
     if cli_url.is_none() && persisted.startup_mode == "continue" && !persisted.saved_session_urls.is_empty() {
-        for (i, u) in persisted.saved_session_urls.iter().take(12).enumerate() {
+        let mut restored_idx = 0usize;
+        for u in persisted.saved_session_urls.iter().take(12) {
+            if is_direct_download_url(u) {
+                continue;
+            }
+            restored_idx += 1;
             initial_tabs.push(BrowserTab {
-                id: format!("tab-{}", i + 1),
+                id: format!("tab-{restored_idx}"),
                 title: u.clone(),
                 url: u.clone(),
                 is_incognito: false,
@@ -1395,7 +1420,7 @@ fn main() {
                 st.persisted.saved_session_urls = st
                     .tabs
                     .iter()
-                    .filter(|t| !t.is_incognito && t.url != "parrot://settings")
+                    .filter(|t| !t.is_incognito && t.url != "parrot://settings" && !is_direct_download_url(&t.url))
                     .map(|t| t.url.clone())
                     .collect();
                 save_persisted(&paths.state_file, &st.persisted);
@@ -2278,8 +2303,25 @@ fn main() {
                             cmd.args(["-o", &dest.to_string_lossy(), &url]);
                             #[cfg(windows)]
                             cmd.creation_flags(0x08000000);
-                            if cmd.status().map(|s| s.success()).unwrap_or(false) && dest.exists() {
-                                ok_saved = true;
+                            if let Ok(mut child) = cmd.spawn() {
+                                loop {
+                                    if cancel_flag.load(Ordering::Relaxed) {
+                                        let _ = child.kill();
+                                        let _ = child.wait();
+                                        was_cancelled = true;
+                                        break;
+                                    }
+                                    match child.try_wait() {
+                                        Ok(Some(st)) => {
+                                            if st.success() && dest.exists() {
+                                                ok_saved = true;
+                                            }
+                                            break;
+                                        }
+                                        Ok(None) => std::thread::sleep(std::time::Duration::from_millis(160)),
+                                        Err(_) => break,
+                                    }
+                                }
                             }
                         }
                         if was_cancelled || !ok_saved {
@@ -2843,7 +2885,7 @@ fn main() {
                             st.persisted.saved_session_urls = st
                                 .tabs
                                 .iter()
-                                .filter(|t| !t.is_incognito && t.url != "parrot://settings")
+                                .filter(|t| !t.is_incognito && t.url != "parrot://settings" && !is_direct_download_url(&t.url))
                                 .map(|t| t.url.clone())
                                 .collect();
                             save_persisted(&paths.state_file, &st.persisted);
@@ -3211,13 +3253,24 @@ fn main() {
                             let st = state.lock().unwrap();
                             let prev = st.download_paused.load(Ordering::Relaxed);
                             st.download_paused.store(!prev, Ordering::Relaxed);
+                            drop(st);
+                            let _ = proxy.send_event(UserEvent::SyncUi);
                         }
                         "cancel_download" => {
-                            let mut st = state.lock().unwrap();
-                            st.download_cancelled.store(true, Ordering::Relaxed);
-                            st.download_paused.store(false, Ordering::Relaxed);
-                            st.download_progress = None;
-                            st.status_message = Some("Descarga cancelada".into());
+                            let native_path = {
+                                let mut st = state.lock().unwrap();
+                                st.download_cancelled.store(true, Ordering::Relaxed);
+                                st.download_paused.store(false, Ordering::Relaxed);
+                                st.native_dl_done.store(true, Ordering::Relaxed);
+                                st.download_progress = None;
+                                st.native_dl_dest.take().map(|(_, p)| p)
+                            };
+                            if let Some(p) = native_path {
+                                let crdl = PathBuf::from(format!("{}.crdownload", p.display()));
+                                let _ = fs::remove_file(&crdl);
+                            }
+                            let _ = shell_wv.evaluate_script("if(window.onDownloadFinished)window.onDownloadFinished();");
+                            let _ = proxy.send_event(UserEvent::SyncUi);
                         }
                         "set_show_downloads_btn" => {
                             let mut st = state.lock().unwrap();
@@ -3771,6 +3824,20 @@ fn main() {
             _ => {}
         }
     });
+}
+
+fn is_direct_download_url(url: &str) -> bool {
+    let lower = url.trim().to_lowercase();
+    let without_query = lower.split('?').next().unwrap_or(&lower).split('#').next().unwrap_or(&lower);
+    let file_exts = [
+        ".apk", ".xapk", ".exe", ".msi", ".zip", ".rar", ".7z", ".tar", ".gz",
+        ".tgz", ".bz2", ".xz", ".iso", ".dmg", ".pkg", ".deb", ".rpm", ".bin",
+        ".crx", ".xpi",
+    ];
+    if file_exts.iter().any(|ext| without_query.ends_with(ext)) {
+        return true;
+    }
+    lower.contains("/releases/download/") || lower.contains("download=1") || lower.contains("response-content-disposition=attachment")
 }
 
 fn unique_download_path(dir: &std::path::Path, raw_name: &str) -> (String, PathBuf) {
