@@ -3,6 +3,7 @@
 
 mod extensions;
 mod models;
+mod remote;
 mod shell_html;
 mod youtube;
 
@@ -39,6 +40,19 @@ enum UserEvent {
     YtFormats(youtube::YouTubeFormatsResult),
     Toast(String),
     UpdateAvailable(AppUpdateInfo),
+    TabMediaMeta {
+        tab_id: String,
+        url: String,
+        title: String,
+        artist: String,
+        thumbnail: String,
+        current_time: f64,
+        duration: f64,
+        is_playing: bool,
+        is_muted: bool,
+        volume: f64,
+    },
+    RemoteCmd(remote::RemoteAction),
     SyncUi,
 }
 
@@ -500,6 +514,42 @@ fn create_tab_webview(
                 window.__parrotLastSig = sig;
                 window.ipc.postMessage(JSON.stringify({{ type: 'tick', url: location.href, title: document.title || location.href, hasMedia: els.length > 0 && playing, isPlaying: playing }}));
               }}
+              if (els.length > 0 && window.ipc) {{
+                var m = els.find(function(x){{ return !x.paused && !x.ended; }}) || els[0];
+                var ms = (navigator.mediaSession && navigator.mediaSession.metadata) ? navigator.mediaSession.metadata : null;
+                var mTitle = (ms && ms.title) || (document.title || '').replace(/\s*-\s*YouTube(\s+Music)?$/i, '').trim() || location.hostname;
+                var mArtist = (ms && ms.artist) || '';
+                if (!mArtist) {{
+                  var ch = document.querySelector('ytd-channel-name a, #channel-name a, .byline');
+                  if (ch) mArtist = (ch.textContent || '').trim();
+                }}
+                var mThumb = '';
+                if (ms && ms.artwork && ms.artwork.length) {{
+                  mThumb = ms.artwork[ms.artwork.length - 1].src || '';
+                }}
+                if (!mThumb) {{
+                  var vm = location.href.match(/[?&]v=([A-Za-z0-9_-]{{11}})/) || location.href.match(/\/shorts\/([A-Za-z0-9_-]{{11}})/);
+                  if (vm) mThumb = 'https://i.ytimg.com/vi/' + vm[1] + '/hqdefault.jpg';
+                }}
+                var ct = isFinite(m.currentTime) ? m.currentTime : 0;
+                var dur = isFinite(m.duration) ? m.duration : 0;
+                var metaSig = mTitle + '|' + Math.floor(ct) + '|' + Math.floor(dur) + '|' + (!m.paused) + '|' + m.muted;
+                if (metaSig !== window.__parrotLastMetaSig) {{
+                  window.__parrotLastMetaSig = metaSig;
+                  window.ipc.postMessage(JSON.stringify({{
+                    type: 'media_meta',
+                    url: location.href,
+                    title: mTitle,
+                    artist: mArtist,
+                    thumbnail: mThumb,
+                    currentTime: ct,
+                    duration: dur,
+                    isPlaying: !m.paused && !m.ended,
+                    isMuted: !!m.muted,
+                    volume: typeof m.volume === 'number' ? m.volume : 1
+                  }}));
+                }}
+              }}
             }}, 900);
 
             // Custom in-page right-click context menu (Chrome/Edge style, zero borders, vector icons)
@@ -617,6 +667,19 @@ fn create_tab_webview(
                             is_playing: v["isPlaying"].as_bool().unwrap_or(false),
                         });
                     }
+                } else if kind == "media_meta" {
+                    let _ = proxy_ipc.send_event(UserEvent::TabMediaMeta {
+                        tab_id: tab_id_ipc.clone(),
+                        url: v["url"].as_str().unwrap_or("").to_string(),
+                        title: v["title"].as_str().unwrap_or("").to_string(),
+                        artist: v["artist"].as_str().unwrap_or("").to_string(),
+                        thumbnail: v["thumbnail"].as_str().unwrap_or("").to_string(),
+                        current_time: v["currentTime"].as_f64().unwrap_or(0.0),
+                        duration: v["duration"].as_f64().unwrap_or(0.0),
+                        is_playing: v["isPlaying"].as_bool().unwrap_or(false),
+                        is_muted: v["isMuted"].as_bool().unwrap_or(false),
+                        volume: v["volume"].as_f64().unwrap_or(1.0),
+                    });
                 } else if kind == "account_detected" {
                     let _ = proxy_ipc.send_event(UserEvent::AccountDetected {
                         provider: v["provider"].as_str().unwrap_or("google").to_string(),
@@ -888,6 +951,11 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "autofill_enabled": state.persisted.autofill_enabled,
         "offer_save_passwords": state.persisted.offer_save_passwords,
         "memory_saver_enabled": state.persisted.memory_saver_enabled,
+        "remote_enabled": state.persisted.remote_enabled,
+        "remote_device_name": state.persisted.remote_device_name,
+        "remote_account": state.persisted.remote_account,
+        "remote_pin": state.persisted.remote_pin,
+        "remote_ip": remote::local_ipv4_hint(),
         "reading_list": state.persisted.reading_list,
         "collections": state.persisted.collections,
         "is_in_reading_list": state.persisted.reading_list.iter().any(|r| r.url == active_tab.url),
@@ -945,7 +1013,40 @@ fn main() {
     let paths = AppPaths::new();
     extensions::install_bundled_addocks(&paths.extensions_dir);
 
-    let persisted = load_persisted(&paths.state_file);
+    let mut persisted = load_persisted(&paths.state_file);
+    let mut remote_changed = false;
+    if persisted.remote_device_name.trim().is_empty() {
+        persisted.remote_device_name = remote::default_device_name();
+        remote_changed = true;
+    }
+    if persisted.remote_pin.trim().is_empty() {
+        persisted.remote_pin = remote::generate_pin();
+        remote_changed = true;
+    }
+    if persisted.remote_device_id.trim().is_empty() {
+        let now_id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(1);
+        persisted.remote_device_id = format!("pc-{now_id}");
+        remote_changed = true;
+    }
+    if persisted.remote_account.trim().is_empty() {
+        if let Some(p) = persisted.profiles.iter().find(|p| !p.email.trim().is_empty()) {
+            persisted.remote_account = p.email.clone();
+            remote_changed = true;
+        }
+    }
+    if remote_changed {
+        save_persisted(&paths.state_file, &persisted);
+    }
+    let remote_shared = Arc::new(Mutex::new(remote::RemoteRuntimeShared {
+        enabled: persisted.remote_enabled,
+        device_id: persisted.remote_device_id.clone(),
+        device_name: persisted.remote_device_name.clone(),
+        account: persisted.remote_account.clone(),
+        pin: persisted.remote_pin.clone(),
+        port: remote::HTTP_PORT_START,
+        media: remote::RemoteMediaSnapshot::default(),
+        search_results: vec![],
+    }));
     let mut initial_tabs: Vec<BrowserTab> = Vec::new();
     if cli_url.is_none() && persisted.startup_mode == "continue" && !persisted.saved_session_urls.is_empty() {
         for (i, u) in persisted.saved_session_urls.iter().take(12).enumerate() {
@@ -1006,6 +1107,13 @@ fn main() {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+
+    {
+        let proxy_rem = proxy.clone();
+        remote::start_remote_servers(remote_shared.clone(), move |action| {
+            let _ = proxy_rem.send_event(UserEvent::RemoteCmd(action));
+        });
+    }
 
     let mut wb = WindowBuilder::new()
         .with_title("Parrot")
@@ -1237,6 +1345,131 @@ fn main() {
                 UserEvent::UpdateAvailable(info) => {
                     state.lock().unwrap().available_update = Some(info);
                     let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::TabMediaMeta { tab_id, url, title, artist, thumbnail, current_time, duration, is_playing, is_muted, volume } => {
+                    let is_active = state.lock().unwrap().active_tab_id == tab_id;
+                    if is_active || is_playing {
+                        if let Ok(mut sh) = remote_shared.lock() {
+                            sh.media.tab_url = url;
+                            sh.media.tab_title = title.clone();
+                            sh.media.title = title;
+                            sh.media.artist = artist;
+                            sh.media.thumbnail = thumbnail;
+                            sh.media.current_time = current_time;
+                            sh.media.duration = duration;
+                            sh.media.is_playing = is_playing;
+                            sh.media.is_muted = is_muted;
+                            sh.media.volume = volume;
+                        }
+                    }
+                }
+                UserEvent::RemoteCmd(action) => {
+                    // Find media-playing tab first, otherwise active tab
+                    let target_tid = {
+                        let st = state.lock().unwrap();
+                        st.tabs.iter()
+                            .find(|t| t.is_playing_audio || is_media_site(&t.url))
+                            .map(|t| t.id.clone())
+                            .unwrap_or_else(|| st.active_tab_id.clone())
+                    };
+                    match action {
+                        remote::RemoteAction::PlayPause => {
+                            if let Some(wv) = tab_webviews.get(&target_tid) {
+                                let _ = wv.evaluate_script("(function(){var m=document.querySelector('video,audio');if(m){if(m.paused)m.play();else m.pause();}else{var b=document.querySelector('.ytp-play-button,[aria-label*=\"Play\"],[aria-label*=\"Reproducir\"]');if(b)b.click();}})()");
+                            }
+                        }
+                        remote::RemoteAction::Next => {
+                            if let Some(wv) = tab_webviews.get(&target_tid) {
+                                let _ = wv.evaluate_script("(function(){var b=document.querySelector('.ytp-next-button, .next-button, button[aria-label*=\"Siguiente\"], button[aria-label*=\"Next\"]');if(b)b.click();})()");
+                            }
+                        }
+                        remote::RemoteAction::Prev => {
+                            if let Some(wv) = tab_webviews.get(&target_tid) {
+                                let _ = wv.evaluate_script("(function(){var b=document.querySelector('.ytp-prev-button, .previous-button, button[aria-label*=\"Anterior\"], button[aria-label*=\"Previous\"]');if(b)b.click();else{var m=document.querySelector('video,audio');if(m)m.currentTime=0;}})()");
+                            }
+                        }
+                        remote::RemoteAction::SeekRel(delta) => {
+                            if let Some(wv) = tab_webviews.get(&target_tid) {
+                                let _ = wv.evaluate_script(&format!("(function(){{var m=document.querySelector('video,audio');if(m&&isFinite(m.duration)){{m.currentTime=Math.max(0,Math.min(m.duration,m.currentTime+({delta})));}}}})()"));
+                            }
+                        }
+                        remote::RemoteAction::SeekTo(time) => {
+                            if let Some(wv) = tab_webviews.get(&target_tid) {
+                                let _ = wv.evaluate_script(&format!("(function(){{var m=document.querySelector('video,audio');if(m&&isFinite(m.duration)){{m.currentTime=Math.max(0,Math.min(m.duration,{time}));}}}})()"));
+                            }
+                        }
+                        remote::RemoteAction::ToggleMute => {
+                            if let Some(wv) = tab_webviews.get(&target_tid) {
+                                let _ = wv.evaluate_script("(function(){document.querySelectorAll('video,audio').forEach(function(m){m.muted=!m.muted;});})()");
+                            }
+                        }
+                        remote::RemoteAction::SetVolume(vol) => {
+                            if let Some(wv) = tab_webviews.get(&target_tid) {
+                                let _ = wv.evaluate_script(&format!("(function(){{document.querySelectorAll('video,audio').forEach(function(m){{m.volume={vol};if({vol}>0)m.muted=false;}});}})()"));
+                            }
+                        }
+                        remote::RemoteAction::Back => {
+                            let tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("history.back()");
+                            }
+                        }
+                        remote::RemoteAction::Enter => {
+                            if let Some(wv) = tab_webviews.get(&target_tid) {
+                                let _ = wv.evaluate_script("(function(){var el=document.activeElement;if(el&&el!==document.body){el.click();el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,bubbles:true}));}else{var v=document.querySelector('ytd-video-renderer a#thumbnail, video');if(v)v.click();}})()");
+                            }
+                        }
+                        remote::RemoteAction::Search(q) => {
+                            if !q.is_empty() {
+                                let enc: String = q.bytes().flat_map(|b| {
+                                    if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                                        vec![b as char]
+                                    } else if b == b' ' {
+                                        vec!['+']
+                                    } else {
+                                        format!("%{b:02X}").chars().collect()
+                                    }
+                                }).collect();
+                                let search_url = format!("https://www.youtube.com/results?search_query={enc}");
+                                if let Some(wv) = tab_webviews.get(&target_tid) {
+                                    let _ = wv.load_url(&search_url);
+                                }
+                            }
+                        }
+                        remote::RemoteAction::OpenUrl(url) => {
+                            if url.starts_with("http") {
+                                if let Some(wv) = tab_webviews.get(&target_tid) {
+                                    let _ = wv.load_url(&url);
+                                    let mut st = state.lock().unwrap();
+                                    st.active_tab_id = target_tid.clone();
+                                    st.overlay = "none".into();
+                                } else {
+                                    let tid = state.lock().unwrap().active_tab_id.clone();
+                                    let (tab_opt, ua, zoom) = {
+                                        let mut st = state.lock().unwrap();
+                                        let ua = ua_string(&st.persisted.ua_profile, &url, false).to_string();
+                                        let zoom = st.persisted.text_zoom;
+                                        if let Some(t) = st.tabs.iter_mut().find(|t| t.id == tid) {
+                                            t.url = url.clone();
+                                            t.title = "YouTube".into();
+                                            (Some(t.clone()), ua, zoom)
+                                        } else { (None, ua, zoom) }
+                                    };
+                                    if let Some(tc) = tab_opt {
+                                        let (_, tr, _) = {
+                                            let st = state.lock().unwrap();
+                                            layout_bounds(&window, &st)
+                                        };
+                                        if let Some(wv) = create_tab_webview(&window, &tc, &ua, &paths, proxy.clone(), tr) {
+                                            let _ = wv.zoom(zoom as f64 / 100.0);
+                                            tab_webviews.insert(tc.id.clone(), wv);
+                                        }
+                                    }
+                                }
+                                let _ = proxy.send_event(UserEvent::SyncUi);
+                            }
+                        }
+                    }
                 }
                 UserEvent::TabNav { tab_id, url, title, favicon } => {
                     let creds_json = {
@@ -2594,6 +2827,32 @@ fn main() {
                         }
                         "dismiss_update" => {
                             state.lock().unwrap().available_update = None;
+                        }
+                        "set_remote_config" => {
+                            let mut st = state.lock().unwrap();
+                            if let Some(en) = v["enabled"].as_bool() {
+                                st.persisted.remote_enabled = en;
+                            }
+                            if let Some(nm) = v["device_name"].as_str() {
+                                let clean = nm.trim();
+                                if !clean.is_empty() {
+                                    st.persisted.remote_device_name = clean.to_string();
+                                }
+                            }
+                            if let Some(acc) = v["account"].as_str() {
+                                st.persisted.remote_account = acc.trim().to_string();
+                            }
+                            if v["regen_pin"].as_bool().unwrap_or(false) {
+                                st.persisted.remote_pin = remote::generate_pin();
+                            }
+                            save_persisted(&paths.state_file, &st.persisted);
+                            if let Ok(mut sh) = remote_shared.lock() {
+                                sh.enabled = st.persisted.remote_enabled;
+                                sh.device_name = st.persisted.remote_device_name.clone();
+                                sh.account = st.persisted.remote_account.clone();
+                                sh.pin = st.persisted.remote_pin.clone();
+                            }
+                            st.status_message = Some("Configuración de Control Remoto guardada".into());
                         }
                         "reading_list_add" => {
                             let mut st = state.lock().unwrap();

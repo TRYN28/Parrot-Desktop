@@ -56,6 +56,16 @@ pub struct CollectionGroup {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteSearchItem {
+    pub video_id: String,
+    pub title: String,
+    pub channel: String,
+    pub duration: String,
+    pub thumbnail: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BookmarkItem {
     pub title: String,
     pub url: String,
@@ -191,6 +201,16 @@ pub struct PersistedState {
     pub offer_save_passwords: bool,
     #[serde(default = "default_true")]
     pub memory_saver_enabled: bool,
+    #[serde(default = "default_true")]
+    pub remote_enabled: bool,
+    #[serde(default)]
+    pub remote_device_name: String,
+    #[serde(default)]
+    pub remote_account: String,
+    #[serde(default)]
+    pub remote_pin: String,
+    #[serde(default)]
+    pub remote_device_id: String,
     #[serde(default)]
     pub reading_list: Vec<ReadingListItem>,
     #[serde(default)]
@@ -235,6 +255,11 @@ impl Default for PersistedState {
             autofill_enabled: true,
             offer_save_passwords: true,
             memory_saver_enabled: true,
+            remote_enabled: true,
+            remote_device_name: String::new(),
+            remote_account: String::new(),
+            remote_pin: String::new(),
+            remote_device_id: String::new(),
             reading_list: vec![],
             collections: vec![],
             bookmarks: vec![

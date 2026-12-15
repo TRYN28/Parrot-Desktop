@@ -2878,6 +2878,26 @@
           <button class="cs-row clickable" onclick="sendIpc('navigate',{input:'https://login.live.com'})"><div class="cs-row-ico">${ico.profiles}</div><div class="cs-row-main"><div class="cs-row-title">Iniciar sesión con Microsoft</div><div class="cs-row-sub">Conecta tu cuenta para sincronizar perfil y Microsoft Rewards</div></div>${ico.chevron}</button>
         </div>
         <div class="cs-card" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+          <div class="row-between">
+            <div>
+              <div style="font-size:14px;font-weight:700;">Control Remoto desde Parrot Android</div>
+              <div style="font-size:12px;color:var(--text-muted);">Permite controlar la música y búsquedas de este PC desde tu teléfono en la misma red Wi-Fi</div>
+            </div>
+            <label class="sw"><input type="checkbox" ${S.remote_enabled !== false ? 'checked' : ''} onchange="sendIpc('set_remote_config',{enabled:this.checked})" /><span></span></label>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <input class="field" id="remDevName" placeholder="Nombre de este PC (ej. Laptop de Pepito)" value="${escapeHtml(S.remote_device_name || '')}" />
+            <input class="field" id="remAccount" placeholder="Tu cuenta o correo (ej. pepito@gmail.com)" value="${escapeHtml(S.remote_account || '')}" />
+          </div>
+          <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+            <span style="font-size:12px;color:var(--text-muted);">IP local: <b>${escapeHtml(S.remote_ip || '127.0.0.1')}</b> · PIN de respaldo: <b>${escapeHtml(S.remote_pin || '----')}</b></span>
+            <div style="display:flex;gap:6px;">
+              <button class="pill-btn muted" onclick="sendIpc('set_remote_config',{regen_pin:true})">Nuevo PIN</button>
+              <button class="pill-btn" onclick="sendIpc('set_remote_config',{device_name:document.getElementById('remDevName').value,account:document.getElementById('remAccount').value})">Guardar identidad</button>
+            </div>
+          </div>
+        </div>
+        <div class="cs-card" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
           <div style="font-size:13.5px;font-weight:600;">Crear perfil local</div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <input class="field" id="newProfName" placeholder="Nombre del perfil (ej. Trabajo)" style="flex:1;min-width:180px;" />
@@ -2979,7 +2999,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.8.0</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.9.0</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }
