@@ -83,69 +83,154 @@ pub fn local_ipv4_hint() -> String {
     "127.0.0.1".to_string()
 }
 
+fn encode_query_component(q: &str) -> String {
+    q.bytes()
+        .flat_map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                vec![b as char]
+            } else if b == b' ' {
+                vec!['+']
+            } else {
+                format!("%{b:02X}").chars().collect()
+            }
+        })
+        .collect()
+}
+
+fn extract_yt_initial_data(html: &str) -> Option<Value> {
+    let markers = [
+        "var ytInitialData = ",
+        "window[\"ytInitialData\"] = ",
+        "ytInitialData = ",
+    ];
+    for marker in markers {
+        if let Some(start_idx) = html.find(marker) {
+            let rest = &html[start_idx + marker.len()..];
+            if let Some(end_idx) = rest.find(";</script>") {
+                let json_slice = &rest[..end_idx];
+                if let Ok(val) = serde_json::from_str::<Value>(json_slice) {
+                    return Some(val);
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn search_youtube_remote(query: &str) -> Vec<RemoteSearchItem> {
     let q = query.trim();
     if q.is_empty() {
         return vec![];
     }
-    let body = json!({
-        "context": {
-            "client": {
-                "clientName": "WEB",
-                "clientVersion": "2.20250101.00.00",
-                "hl": "es",
-                "gl": "US"
-            }
-        },
-        "query": q
-    });
-    let resp = ureq::post("https://www.youtube.com/youtubei/v1/search")
-        .timeout(Duration::from_secs(8))
-        .set("Content-Type", "application/json")
-        .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-        .send_json(body);
-
-    let Ok(r) = resp else { return vec![]; };
-    let Ok(val) = r.into_json::<Value>() else { return vec![]; };
 
     let mut out: Vec<RemoteSearchItem> = Vec::new();
-    collect_video_renderers(&val, &mut out);
-    out.truncate(16);
+
+    // 1. Primary: Official YouTube search HTML -> ytInitialData (fastest & most reliable)
+    let enc = encode_query_component(q);
+    let url = format!("https://www.youtube.com/results?search_query={enc}");
+    if let Ok(resp) = ureq::get(&url)
+        .timeout(Duration::from_secs(9))
+        .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .set("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+        .set("Cookie", "CONSENT=YES+1; SOCS=CAI")
+        .call()
+    {
+        if let Ok(html) = resp.into_string() {
+            if let Some(val) = extract_yt_initial_data(&html) {
+                collect_video_renderers(&val, &mut out);
+            }
+        }
+    }
+
+    // 2. Fallback: YouTube Innertube API
+    if out.is_empty() {
+        let body = json!({
+            "context": {
+                "client": {
+                    "clientName": "WEB",
+                    "clientVersion": "2.20260101.00.00",
+                    "hl": "es",
+                    "gl": "US"
+                }
+            },
+            "query": q
+        });
+        if let Ok(r) = ureq::post("https://www.youtube.com/youtubei/v1/search")
+            .timeout(Duration::from_secs(8))
+            .set("Content-Type", "application/json")
+            .set("Cookie", "CONSENT=YES+1; SOCS=CAI")
+            .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .send_json(body)
+        {
+            if let Ok(val) = r.into_json::<Value>() {
+                collect_video_renderers(&val, &mut out);
+            }
+        }
+    }
+
+    out.truncate(20);
     out
 }
 
 fn collect_video_renderers(v: &Value, out: &mut Vec<RemoteSearchItem>) {
-    if out.len() >= 18 {
+    if out.len() >= 22 {
         return;
     }
     match v {
         Value::Object(map) => {
             if let Some(vr) = map.get("videoRenderer") {
                 if let Some(vid) = vr["videoId"].as_str() {
-                    let title = vr["title"]["runs"]
-                        .as_array()
-                        .and_then(|a| a.first())
-                        .and_then(|x| x["text"].as_str())
-                        .or_else(|| vr["title"]["simpleText"].as_str())
-                        .unwrap_or("Video")
-                        .to_string();
-                    let channel = vr["ownerText"]["runs"]
-                        .as_array()
-                        .and_then(|a| a.first())
-                        .and_then(|x| x["text"].as_str())
-                        .unwrap_or("YouTube")
-                        .to_string();
-                    let duration = vr["lengthText"]["simpleText"]
-                        .as_str()
-                        .unwrap_or("")
-                        .to_string();
-                    let thumbnail = format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg");
-                    if !out.iter().any(|x| x.video_id == vid) {
+                    if vid.len() == 11 && !out.iter().any(|x| x.video_id == vid) {
+                        let title = vr["title"]["runs"]
+                            .as_array()
+                            .and_then(|a| a.first())
+                            .and_then(|x| x["text"].as_str())
+                            .or_else(|| vr["title"]["simpleText"].as_str())
+                            .unwrap_or("Video")
+                            .to_string();
+                        let channel = vr["ownerText"]["runs"]
+                            .as_array()
+                            .and_then(|a| a.first())
+                            .and_then(|x| x["text"].as_str())
+                            .or_else(|| vr["longBylineText"]["runs"].as_array().and_then(|a| a.first()).and_then(|x| x["text"].as_str()))
+                            .unwrap_or("YouTube")
+                            .to_string();
+                        let duration = vr["lengthText"]["simpleText"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_string();
+                        let thumbnail = format!("https://i.ytimg.com/vi/{vid}/mqdefault.jpg");
                         out.push(RemoteSearchItem {
                             video_id: vid.to_string(),
                             title,
                             channel,
                             duration,
+                            thumbnail,
+                            url: format!("https://www.youtube.com/watch?v={vid}"),
+                        });
+                    }
+                }
+            } else if let Some(lm) = map.get("lockupViewModel") {
+                if let Some(vid) = lm["contentId"].as_str() {
+                    if vid.len() == 11 && !out.iter().any(|x| x.video_id == vid) {
+                        let title = lm["metadata"]["lockupMetadataViewModel"]["title"]["content"]
+                            .as_str()
+                            .unwrap_or("Video")
+                            .to_string();
+                        let channel = lm["metadata"]["lockupMetadataViewModel"]["metadata"]["contentMetadataViewModel"]["metadataRows"]
+                            .as_array()
+                            .and_then(|rows| rows.first())
+                            .and_then(|r| r["metadataParts"].as_array())
+                            .and_then(|parts| parts.first())
+                            .and_then(|p| p["text"]["content"].as_str())
+                            .unwrap_or("YouTube")
+                            .to_string();
+                        let thumbnail = format!("https://i.ytimg.com/vi/{vid}/mqdefault.jpg");
+                        out.push(RemoteSearchItem {
+                            video_id: vid.to_string(),
+                            title,
+                            channel,
+                            duration: String::new(),
                             thumbnail,
                             url: format!("https://www.youtube.com/watch?v={vid}"),
                         });
