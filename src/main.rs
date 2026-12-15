@@ -3809,6 +3809,78 @@ fn build_remote_notch_js(ev: &remote::RemoteNotchEvent) -> String {
   try {{
     var ev = {payload};
     if (!document.documentElement) return;
+    var NS = 'http://www.w3.org/2000/svg';
+    function el(tag, cls, txt) {{
+      var n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (txt !== undefined) n.textContent = txt;
+      return n;
+    }}
+    function svgEl(tag, attrs) {{
+      var n = document.createElementNS(NS, tag);
+      for (var k in attrs) n.setAttribute(k, attrs[k]);
+      return n;
+    }}
+    function buildIcon(kind) {{
+      var s = svgEl('svg', {{ viewBox: '0 0 24 24' }});
+      if (kind === 'play') {{
+        s.appendChild(svgEl('polygon', {{ points: '6 4 20 12 6 20 6 4', fill: 'currentColor', stroke: 'none' }}));
+      }} else if (kind === 'pause') {{
+        s.appendChild(svgEl('rect', {{ x: '6', y: '4', width: '4', height: '16', rx: '1', fill: 'currentColor', stroke: 'none' }}));
+        s.appendChild(svgEl('rect', {{ x: '14', y: '4', width: '4', height: '16', rx: '1', fill: 'currentColor', stroke: 'none' }}));
+      }} else if (kind === 'next') {{
+        s.appendChild(svgEl('polygon', {{ points: '5 4 15 12 5 20 5 4', fill: 'currentColor', stroke: 'none' }}));
+        s.appendChild(svgEl('line', {{ x1: '19', y1: '5', x2: '19', y2: '19' }}));
+      }} else if (kind === 'prev') {{
+        s.appendChild(svgEl('polygon', {{ points: '19 20 9 12 19 4 19 20', fill: 'currentColor', stroke: 'none' }}));
+        s.appendChild(svgEl('line', {{ x1: '5', y1: '19', x2: '5', y2: '5' }}));
+      }} else if (kind === 'search') {{
+        s.appendChild(svgEl('circle', {{ cx: '11', cy: '11', r: '7' }}));
+        s.appendChild(svgEl('line', {{ x1: '21', y1: '21', x2: '16.65', y2: '16.65' }}));
+      }} else if (kind === 'mouse' || kind === 'click' || kind === 'scroll') {{
+        s.appendChild(svgEl('rect', {{ x: '6', y: '3', width: '12', height: '18', rx: '6' }}));
+        s.appendChild(svgEl('line', {{ x1: '12', y1: '7', x2: '12', y2: '11' }}));
+      }} else if (kind === 'key' || kind === 'enter') {{
+        s.appendChild(svgEl('rect', {{ x: '3', y: '5', width: '18', height: '14', rx: '2' }}));
+        s.appendChild(svgEl('line', {{ x1: '7', y1: '10', x2: '7.01', y2: '10' }}));
+        s.appendChild(svgEl('line', {{ x1: '11', y1: '10', x2: '11.01', y2: '10' }}));
+        s.appendChild(svgEl('line', {{ x1: '15', y1: '10', x2: '15.01', y2: '10' }}));
+        s.appendChild(svgEl('line', {{ x1: '8', y1: '14', x2: '16', y2: '14' }}));
+      }} else if (kind === 'volume' || kind === 'mute') {{
+        s.appendChild(svgEl('polygon', {{ points: '11 5 6 9 2 9 2 15 6 15 11 19 11 5' }}));
+        s.appendChild(svgEl('path', {{ d: 'M15.54 8.46a5 5 0 0 1 0 7.07' }}));
+      }} else if (kind === 'seek') {{
+        s.appendChild(svgEl('circle', {{ cx: '12', cy: '12', r: '9' }}));
+        s.appendChild(svgEl('polyline', {{ points: '12 7 12 12 15 15' }}));
+      }} else if (kind === 'back') {{
+        s.appendChild(svgEl('line', {{ x1: '19', y1: '12', x2: '5', y2: '12' }}));
+        s.appendChild(svgEl('polyline', {{ points: '12 19 5 12 12 5' }}));
+      }} else {{
+        s.appendChild(svgEl('path', {{ d: 'M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6' }}));
+        s.appendChild(svgEl('line', {{ x1: '2', y1: '20', x2: '2.01', y2: '20' }}));
+      }}
+      return s;
+    }}
+    function setAvatar(box, color, avatarUrl, initial) {{
+      box.style.background = color;
+      var key = (avatarUrl || '') + '|' + initial;
+      if (box.dataset.av === key) return;
+      box.dataset.av = key;
+      while (box.firstChild) box.removeChild(box.firstChild);
+      if (avatarUrl && (avatarUrl.indexOf('data:image') === 0 || avatarUrl.indexOf('http') === 0)) {{
+        var im = document.createElement('img');
+        im.src = avatarUrl;
+        im.alt = '';
+        im.onerror = function() {{
+          while (box.firstChild) box.removeChild(box.firstChild);
+          box.textContent = initial;
+        }};
+        box.appendChild(im);
+      }} else {{
+        box.textContent = initial;
+      }}
+    }}
+
     var host = document.getElementById('__parrot_remote_notch_host');
     var isNew = false;
     if (!host) {{
@@ -3818,7 +3890,8 @@ fn build_remote_notch_js(ev: &remote::RemoteNotchEvent) -> String {
       host.style.cssText = 'position:fixed;top:10px;left:50%;transform:translate3d(-50%,0,0);z-index:2147483647;pointer-events:none;contain:layout style;';
       document.documentElement.appendChild(host);
       var sr = host.attachShadow({{ mode: 'open' }});
-      sr.innerHTML = '<style>' +
+      var st = document.createElement('style');
+      st.textContent =
         ':host{{all:initial;font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;}}' +
         '.wrap{{pointer-events:auto;background:#17191D;color:#F1F3F5;border-radius:22px;box-shadow:0 12px 32px rgba(0,0,0,0.44);overflow:hidden;width:430px;max-width:calc(100vw - 24px);will-change:transform,opacity;transform:translate3d(0,-14px,0) scale(0.96);opacity:0;transition:transform 210ms cubic-bezier(0.22,1,0.36,1),opacity 180ms ease-out;}}' +
         '.wrap.show{{opacity:1;transform:translate3d(0,0,0) scale(1);}}' +
@@ -3852,47 +3925,62 @@ fn build_remote_notch_js(ev: &remote::RemoteNotchEvent) -> String {
         '.c-text{{font-size:12px;font-weight:600;color:#F1F5F9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}}' +
         '.c-ip{{font-size:10.5px;color:#9AA3B0;white-space:nowrap;}}' +
         '.close-x{{background:#262A32;color:#CBD5E1;border:none;border-radius:50%;width:24px;height:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:13px;flex:0 0 auto;}}' +
-        '.close-x:hover{{background:#323741;}}' +
-        '</style>' +
-        '<div class="wrap" id="w">' +
-          '<div class="compact-row" id="cRow"><div class="av sm" id="cAv"></div><span class="c-text" id="cTxt"></span><span class="c-ip" id="cIp"></span></div>' +
-          '<div class="full-body">' +
-            '<div class="head">' +
-              '<div class="av-wrap"><div class="av" id="fAv"></div><div class="dot" id="fDot"></div></div>' +
-              '<div class="meta"><div class="name-row"><span class="pname" id="fName"></span><span class="pill-live" id="fLive"></span></div><div class="sub" id="fSub"></div></div>' +
-              '<div class="act-ico" id="fIco"></div>' +
-              '<button class="close-x" id="cBtn" title="Ocultar">×</button>' +
-            '</div>' +
-            '<div class="card"><div class="what" id="fWhat"></div><div class="detail" id="fDet"></div><div class="why" id="fWhy"></div></div>' +
-            '<div class="net">' +
-              '<span class="chip"><b>Red:</b> <span id="nTr"></span></span>' +
-              '<span class="chip"><b>IP origen:</b> <span id="nCip"></span></span>' +
-              '<span class="chip"><b>PC:</b> <span id="nSip"></span></span>' +
-              '<span class="chip"><b>Acceso:</b> <span id="nAuth"></span></span>' +
-            '</div>' +
-          '</div>' +
-        '</div>';
+        '.close-x:hover{{background:#323741;}}';
+      sr.appendChild(st);
+
+      var wrap = el('div', 'wrap'); wrap.id = 'w';
+      var cRow = el('div', 'compact-row'); cRow.id = 'cRow';
+      var cAv = el('div', 'av sm'); cAv.id = 'cAv';
+      var cTxt = el('span', 'c-text'); cTxt.id = 'cTxt';
+      var cIp = el('span', 'c-ip'); cIp.id = 'cIp';
+      cRow.appendChild(cAv); cRow.appendChild(cTxt); cRow.appendChild(cIp);
+
+      var fBody = el('div', 'full-body');
+      var head = el('div', 'head');
+      var avWrap = el('div', 'av-wrap');
+      var fAv = el('div', 'av'); fAv.id = 'fAv';
+      var fDot = el('div', 'dot'); fDot.id = 'fDot';
+      avWrap.appendChild(fAv); avWrap.appendChild(fDot);
+
+      var meta = el('div', 'meta');
+      var nameRow = el('div', 'name-row');
+      var fName = el('span', 'pname'); fName.id = 'fName';
+      var fLive = el('span', 'pill-live'); fLive.id = 'fLive';
+      nameRow.appendChild(fName); nameRow.appendChild(fLive);
+      var fSub = el('div', 'sub'); fSub.id = 'fSub';
+      meta.appendChild(nameRow); meta.appendChild(fSub);
+
+      var fIco = el('div', 'act-ico'); fIco.id = 'fIco';
+      var cBtn = el('button', 'close-x', '×'); cBtn.id = 'cBtn'; cBtn.title = 'Ocultar';
+      head.appendChild(avWrap); head.appendChild(meta); head.appendChild(fIco); head.appendChild(cBtn);
+
+      var card = el('div', 'card');
+      var fWhat = el('div', 'what'); fWhat.id = 'fWhat';
+      var fDet = el('div', 'detail'); fDet.id = 'fDet';
+      var fWhy = el('div', 'why'); fWhy.id = 'fWhy';
+      card.appendChild(fWhat); card.appendChild(fDet); card.appendChild(fWhy);
+
+      var net = el('div', 'net');
+      function makeChip(lbl, id) {{
+        var ch = el('span', 'chip');
+        ch.appendChild(el('b', '', lbl));
+        var v = el('span', ''); v.id = id;
+        ch.appendChild(v);
+        return ch;
+      }}
+      net.appendChild(makeChip('Red:', 'nTr'));
+      net.appendChild(makeChip('IP origen:', 'nCip'));
+      net.appendChild(makeChip('PC:', 'nSip'));
+      net.appendChild(makeChip('Acceso:', 'nAuth'));
+
+      fBody.appendChild(head); fBody.appendChild(card); fBody.appendChild(net);
+      wrap.appendChild(cRow); wrap.appendChild(fBody);
+      sr.appendChild(wrap);
     }}
+
     var sr = host.shadowRoot;
     var w = sr.getElementById('w');
     if (!w) return;
-
-    function esc(s){{ return String(s||'').replace(/[&<>"']/g,function(c){{return ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]);}}); }}
-    function iconSvg(kind){{
-      switch(kind){{
-        case 'play': return '<svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>';
-        case 'pause': return '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/></svg>';
-        case 'next': return '<svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19"/></svg>';
-        case 'prev': return '<svg viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20" fill="currentColor" stroke="none"/><line x1="5" y1="19" x2="5" y2="5"/></svg>';
-        case 'search': return '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
-        case 'mouse': case 'click': case 'scroll': return '<svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="6"/><line x1="12" y1="7" x2="12" y2="11"/></svg>';
-        case 'key': case 'enter': return '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="7" y1="10" x2="7.01" y2="10"/><line x1="11" y1="10" x2="11.01" y2="10"/><line x1="15" y1="10" x2="15.01" y2="10"/><line x1="8" y1="14" x2="16" y2="14"/></svg>';
-        case 'volume': case 'mute': return '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
-        case 'seek': return '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>';
-        case 'back': return '<svg viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>';
-        default: return '<svg viewBox="0 0 24 24"><path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><line x1="2" y1="20" x2="2.01" y2="20"/></svg>';
-      }}
-    }}
 
     var c = ev.client || {{}};
     var pname = c.profile_name || 'Parrot Android';
@@ -3900,13 +3988,10 @@ fn build_remote_notch_js(ev: &remote::RemoteNotchEvent) -> String {
     var dev = c.device_name || 'Android';
     var color = c.avatar_color || '#3A6B88';
     var init = (pname.trim().charAt(0) || 'P').toUpperCase();
-    var hasAv = c.avatar && (c.avatar.indexOf('data:image') === 0 || c.avatar.indexOf('http') === 0);
-    var avHtml = hasAv ? ('<img src="' + esc(c.avatar) + '" alt="" />') : esc(init);
     var fromLine = acc ? (acc + ' · ' + dev) : ('Desde ' + dev + ' · Parrot Android');
 
-    var cAv = sr.getElementById('cAv'), fAv = sr.getElementById('fAv');
-    if (cAv && cAv.dataset.av !== avHtml) {{ cAv.style.background = color; cAv.innerHTML = avHtml; cAv.dataset.av = avHtml; }}
-    if (fAv && fAv.dataset.av !== avHtml) {{ fAv.style.background = color; fAv.innerHTML = avHtml; fAv.dataset.av = avHtml; }}
+    setAvatar(sr.getElementById('cAv'), color, c.avatar || '', init);
+    setAvatar(sr.getElementById('fAv'), color, c.avatar || '', init);
     sr.getElementById('cTxt').textContent = pname + ' · ' + (ev.action_title || 'Control activo');
     sr.getElementById('cIp').textContent = c.client_ip || 'LAN';
     sr.getElementById('fName').textContent = pname;
@@ -3915,7 +4000,11 @@ fn build_remote_notch_js(ev: &remote::RemoteNotchEvent) -> String {
     fDot.className = ev.connected ? 'dot' : 'dot off';
     fLive.className = ev.connected ? 'pill-live' : 'pill-live off';
     fLive.textContent = ev.connected ? 'En vivo' : 'Desconectado';
-    sr.getElementById('fIco').innerHTML = iconSvg(ev.action_kind);
+
+    var fIco = sr.getElementById('fIco');
+    while (fIco.firstChild) fIco.removeChild(fIco.firstChild);
+    fIco.appendChild(buildIcon(ev.action_kind || 'connected'));
+
     sr.getElementById('fWhat').textContent = ev.action_title || '';
     sr.getElementById('fDet').textContent = ev.action_detail || '';
     sr.getElementById('fWhy').textContent = 'Por qué: ' + (ev.reason || '');
