@@ -1,5 +1,5 @@
 #define MyAppName "Parrot Browser"
-#define MyAppVersion "1.15.0"
+#define MyAppVersion "1.16.0"
 #define MyAppPublisher "Parrot"
 #define MyAppURL "https://github.com/TRYN28/Parrot-Desktop"
 #define MyAppExeName "Parrot.exe"

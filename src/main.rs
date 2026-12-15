@@ -1212,6 +1212,9 @@ fn main() {
         media: remote::RemoteMediaSnapshot::default(),
         search_results: vec![],
         last_connected_client: String::new(),
+        active_client: remote::RemoteClientProfile::default(),
+        notch_seq: 0,
+        last_mouse_notch_ms: 0,
     }));
     let mut initial_tabs: Vec<BrowserTab> = Vec::new();
     if cli_url.is_none() && persisted.startup_mode == "continue" && !persisted.saved_session_urls.is_empty() {
@@ -1547,6 +1550,19 @@ fn main() {
                         remote::RemoteAction::ClientConnected(who) => {
                             state.lock().unwrap().status_message = Some(format!("Control Remoto conectado: {who}"));
                             let _ = proxy.send_event(UserEvent::SyncUi);
+                        }
+                        remote::RemoteAction::NotchEvent(ev) => {
+                            let js = build_remote_notch_js(&ev);
+                            let active_tid = state.lock().unwrap().active_tab_id.clone();
+                            if let Some(wv) = tab_webviews.get(&active_tid) {
+                                let _ = wv.evaluate_script(&js);
+                            }
+                            if target_tid != active_tid {
+                                if let Some(wv) = tab_webviews.get(&target_tid) {
+                                    let _ = wv.evaluate_script(&js);
+                                }
+                            }
+                            let _ = shell_wv.evaluate_script(&js);
                         }
                         remote::RemoteAction::PlayPause => {
                             if let Some(wv) = tab_webviews.get(&target_tid) {
@@ -3592,4 +3608,155 @@ fn main() {
             _ => {}
         }
     });
+}
+
+fn build_remote_notch_js(ev: &remote::RemoteNotchEvent) -> String {
+    let payload = serde_json::to_string(ev).unwrap_or_else(|_| "{}".to_string());
+    format!(
+        r#"(function(){{
+  try {{
+    var ev = {payload};
+    if (!document.documentElement) return;
+    var host = document.getElementById('__parrot_remote_notch_host');
+    if (!host) {{
+      host = document.createElement('div');
+      host.id = '__parrot_remote_notch_host';
+      host.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:none;font-family:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;';
+      document.documentElement.appendChild(host);
+      var sr = host.attachShadow({{ mode: 'open' }});
+      sr.innerHTML = '<style>' +
+        ':host{{all:initial;font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;}}' +
+        '.wrap{{pointer-events:auto;background:rgba(22,24,28,0.96);color:#F1F3F5;border-radius:24px;box-shadow:0 18px 46px rgba(0,0,0,0.48),0 4px 14px rgba(0,0,0,0.28);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);overflow:hidden;width:440px;max-width:calc(100vw - 24px);transform-origin:top center;transition:width 0.34s cubic-bezier(0.22,1,0.36,1),border-radius 0.34s cubic-bezier(0.22,1,0.36,1),opacity 0.28s ease,transform 0.34s cubic-bezier(0.22,1,0.36,1);opacity:0;transform:translateY(-14px) scale(0.94);}}' +
+        '.wrap.show{{opacity:1;transform:translateY(0) scale(1);}}' +
+        '.wrap.compact{{width:auto;max-width:340px;border-radius:999px;cursor:pointer;}}' +
+        '.compact-row{{display:none;align-items:center;gap:8px;padding:6px 13px 6px 8px;}}' +
+        '.wrap.compact .compact-row{{display:flex;}}' +
+        '.wrap.compact .full-body{{display:none;}}' +
+        '.full-body{{padding:13px 15px 12px;display:flex;flex-direction:column;gap:10px;}}' +
+        '.head{{display:flex;align-items:center;gap:11px;}}' +
+        '.av-wrap{{position:relative;flex:0 0 auto;}}' +
+        '.av{{width:42px;height:42px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:17px;color:#fff;background:#3A6B88;}}' +
+        '.av.sm{{width:22px;height:22px;font-size:11px;}}' +
+        '.av img{{width:100%;height:100%;object-fit:cover;display:block;}}' +
+        '.dot{{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:#34A853;box-shadow:0 0 0 2.5px #16181C;}}' +
+        '.dot.off{{background:#9AA0A6;}}' +
+        '.meta{{flex:1;min-width:0;}}' +
+        '.name-row{{display:flex;align-items:center;gap:6px;}}' +
+        '.pname{{font-size:14px;font-weight:650;color:#F8FAFC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}}' +
+        '.pill-live{{font-size:10px;font-weight:650;padding:2px 7px;border-radius:999px;background:rgba(52,168,83,0.18);color:#6EE7A0;letter-spacing:0.2px;flex:0 0 auto;}}' +
+        '.pill-live.off{{background:rgba(154,160,166,0.2);color:#CBD5E1;}}' +
+        '.sub{{font-size:11.5px;color:#A1A8B3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;}}' +
+        '.act-ico{{width:34px;height:34px;border-radius:12px;background:rgba(116,185,255,0.15);color:#8CC8FF;display:flex;align-items:center;justify-content:center;flex:0 0 auto;}}' +
+        '.act-ico svg{{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}}' +
+        '.card{{background:rgba(255,255,255,0.055);border-radius:14px;padding:9px 11px;display:flex;flex-direction:column;gap:3px;}}' +
+        '.what{{font-size:13px;font-weight:620;color:#F1F5F9;line-height:1.3;}}' +
+        '.detail{{font-size:12px;color:#C7D0DC;line-height:1.35;word-break:break-word;}}' +
+        '.why{{font-size:11px;color:#9099A6;line-height:1.3;margin-top:2px;}}' +
+        '.net{{display:flex;flex-wrap:wrap;gap:6px;}}' +
+        '.chip{{font-size:10.5px;color:#B8C2CE;background:rgba(255,255,255,0.06);padding:4px 8px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;}}' +
+        '.chip b{{color:#E2E8F0;font-weight:600;}}' +
+        '.c-text{{font-size:12px;font-weight:600;color:#F1F5F9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}}' +
+        '.c-ip{{font-size:10.5px;color:#9AA3B0;white-space:nowrap;}}' +
+        '.close-x{{background:rgba(255,255,255,0.08);color:#CBD5E1;border:none;border-radius:50%;width:24px;height:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:13px;flex:0 0 auto;}}' +
+        '.close-x:hover{{background:rgba(255,255,255,0.16);}}' +
+        '</style>' +
+        '<div class="wrap" id="w"></div>';
+    }}
+    var sr = host.shadowRoot;
+    var w = sr.getElementById('w');
+    if (!w) return;
+
+    function esc(s){{ return String(s||'').replace(/[&<>"']/g,function(c){{return ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]);}}); }}
+    function iconSvg(kind){{
+      switch(kind){{
+        case 'play': return '<svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>';
+        case 'pause': return '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/></svg>';
+        case 'next': return '<svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19"/></svg>';
+        case 'prev': return '<svg viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20" fill="currentColor" stroke="none"/><line x1="5" y1="19" x2="5" y2="5"/></svg>';
+        case 'search': return '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+        case 'mouse': case 'click': case 'scroll': return '<svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="6"/><line x1="12" y1="7" x2="12" y2="11"/></svg>';
+        case 'key': case 'enter': return '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="7" y1="10" x2="7.01" y2="10"/><line x1="11" y1="10" x2="11.01" y2="10"/><line x1="15" y1="10" x2="15.01" y2="10"/><line x1="8" y1="14" x2="16" y2="14"/></svg>';
+        case 'volume': case 'mute': return '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
+        case 'seek': return '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>';
+        case 'back': return '<svg viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>';
+        default: return '<svg viewBox="0 0 24 24"><path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><line x1="2" y1="20" x2="2.01" y2="20"/></svg>';
+      }}
+    }}
+
+    var c = ev.client || {{}};
+    var pname = c.profile_name || 'Parrot Android';
+    var acc = c.account || '';
+    var dev = c.device_name || 'Android';
+    var color = c.avatar_color || '#3A6B88';
+    var init = (pname.trim().charAt(0) || 'P').toUpperCase();
+    var hasAv = c.avatar && (c.avatar.indexOf('data:image') === 0 || c.avatar.indexOf('http') === 0);
+    var avHtml = hasAv ? ('<img src="' + esc(c.avatar) + '" alt="" />') : esc(init);
+    var fromLine = acc ? (esc(acc) + ' · ' + esc(dev)) : ('Desde ' + esc(dev) + ' · Parrot Android');
+
+    w.innerHTML =
+      '<div class="compact-row" id="cRow">' +
+        '<div class="av sm" style="background:' + esc(color) + '">' + avHtml + '</div>' +
+        '<span class="c-text">' + esc(pname) + ' · ' + esc(ev.action_title || 'Control activo') + '</span>' +
+        '<span class="c-ip">' + esc(c.client_ip || 'LAN') + '</span>' +
+      '</div>' +
+      '<div class="full-body">' +
+        '<div class="head">' +
+          '<div class="av-wrap">' +
+            '<div class="av" style="background:' + esc(color) + '">' + avHtml + '</div>' +
+            '<div class="dot' + (ev.connected ? '' : ' off') + '"></div>' +
+          '</div>' +
+          '<div class="meta">' +
+            '<div class="name-row">' +
+              '<span class="pname">' + esc(pname) + '</span>' +
+              '<span class="pill-live' + (ev.connected ? '' : ' off') + '">' + (ev.connected ? 'En vivo' : 'Desconectado') + '</span>' +
+            '</div>' +
+            '<div class="sub">' + fromLine + '</div>' +
+          '</div>' +
+          '<div class="act-ico">' + iconSvg(ev.action_kind) + '</div>' +
+          '<button class="close-x" id="cBtn" title="Ocultar">×</button>' +
+        '</div>' +
+        '<div class="card">' +
+          '<div class="what">' + esc(ev.action_title) + '</div>' +
+          '<div class="detail">' + esc(ev.action_detail) + '</div>' +
+          '<div class="why">Por qué: ' + esc(ev.reason) + '</div>' +
+        '</div>' +
+        '<div class="net">' +
+          '<span class="chip"><b>Red:</b> ' + esc(c.transport || 'Red local Wi-Fi') + '</span>' +
+          '<span class="chip"><b>IP origen:</b> ' + esc(c.client_ip || 'LAN') + '</span>' +
+          '<span class="chip"><b>PC:</b> ' + esc((c.server_ip || '127.0.0.1') + ':' + (c.server_port || 47821)) + '</span>' +
+          '<span class="chip"><b>Acceso:</b> ' + esc(c.auth_mode || 'Autorizado') + '</span>' +
+        '</div>' +
+      '</div>';
+
+    clearTimeout(window.__parrotNotchT1);
+    clearTimeout(window.__parrotNotchT2);
+    w.classList.remove('compact');
+    requestAnimationFrame(function(){{ w.classList.add('show'); }});
+
+    var cBtn = sr.getElementById('cBtn');
+    if (cBtn) cBtn.onclick = function(e){{
+      e.stopPropagation();
+      if (ev.connected) {{ w.classList.add('compact'); }}
+      else {{ w.classList.remove('show'); setTimeout(function(){{ if (host.parentNode) host.remove(); }}, 320); }}
+    }};
+    w.onclick = function(){{
+      if (w.classList.contains('compact')) {{
+        w.classList.remove('compact');
+        clearTimeout(window.__parrotNotchT1);
+        window.__parrotNotchT1 = setTimeout(function(){{ w.classList.add('compact'); }}, 6000);
+      }}
+    }};
+
+    if (ev.connected) {{
+      window.__parrotNotchT1 = setTimeout(function(){{ w.classList.add('compact'); }}, 5200);
+    }} else {{
+      window.__parrotNotchT2 = setTimeout(function(){{
+        w.classList.remove('show');
+        setTimeout(function(){{ if (host.parentNode) host.remove(); }}, 320);
+      }}, 3200);
+    }}
+  }} catch(e){{}}
+}})();"#,
+        payload = payload
+    )
 }
