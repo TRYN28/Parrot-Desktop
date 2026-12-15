@@ -1740,6 +1740,21 @@
       background: var(--surface-muted);
     }
 
+    .bm-fav {
+      width: 15px;
+      height: 15px;
+      border-radius: 4px;
+      object-fit: contain;
+      flex: 0 0 auto;
+    }
+
+    .bm-folder-ico {
+      width: 15px;
+      height: 15px;
+      color: var(--primary);
+      flex: 0 0 auto;
+    }
+
     .detach-hint {
       position: fixed;
       top: 52px;
@@ -2486,6 +2501,8 @@
 
   <!-- Tab Context Menu (Right-click on tab) -->
   <div class="dropdown" id="tabContextMenu" style="width:248px;right:auto;"></div>
+  <div class="dropdown" id="bmFolderMenu" style="width:280px;right:auto;max-height:420px;overflow-y:auto;"></div>
+  <div class="dropdown" id="omniboxContextMenu" style="width:264px;right:auto;"></div>
   <div class="tab-hover-card" id="tabHoverCard"></div>
   <div class="detach-hint" id="detachHint">Soltar para abrir en ventana independiente</div>
 
@@ -2739,7 +2756,7 @@
     function closeMenus() {
       const dlSub = document.getElementById('dlMoreSubmenu');
       if (dlSub) dlSub.classList.remove('open');
-      const ids = ['overflowMenu', 'adDockMenu', 'profileMenu', 'tabContextMenu', 'tabSearchMenu', 'siteInfoMenu', 'downloadsMenu', 'ytDownloadMenu', 'qrMenu', 'readingHubMenu'];
+      const ids = ['overflowMenu', 'adDockMenu', 'profileMenu', 'tabContextMenu', 'bmFolderMenu', 'omniboxContextMenu', 'tabSearchMenu', 'siteInfoMenu', 'downloadsMenu', 'ytDownloadMenu', 'qrMenu', 'readingHubMenu'];
       const els = ids.map(id => document.getElementById(id)).filter(Boolean);
       const anyOpen = els.some(el => el.classList.contains('open'));
       document.getElementById('menuBackdrop').style.display = 'none';
@@ -2958,6 +2975,176 @@
       const pm = document.getElementById('profileMenu').classList.contains('open');
       if (!ov && !ad && !pm) sendIpc('set_menu_open', { open: false });
     }, 180));
+    omnibox.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      openOmniboxContextMenu(e.clientX, e.clientY);
+    });
+
+    function openOmniboxContextMenu(x, y) {
+      closeMenus();
+      const menu = document.getElementById('omniboxContextMenu');
+      if (!menu) return;
+      const selStart = omnibox.selectionStart || 0;
+      const selEnd = omnibox.selectionEnd || 0;
+      const hasSel = selEnd > selStart;
+      const selectedVal = hasSel ? omnibox.value.slice(selStart, selEnd).trim() : '';
+      const activeUrl = (S && S.active_url && S.active_url.startsWith('http')) ? S.active_url : omnibox.value.trim();
+      const qrTarget = (selectedVal && (selectedVal.startsWith('http://') || selectedVal.startsWith('https://'))) ? selectedVal : activeUrl;
+      const cleanUrl = (u) => {
+        try {
+          const p = new URL(u);
+          ['utm_source','utm_medium','utm_campaign','utm_term','utm_content','fbclid','gclid','si'].forEach(k => p.searchParams.delete(k));
+          return p.toString();
+        } catch (_) { return u; }
+      };
+      menu.innerHTML = `
+        ${hasSel ? `<button class="menu-item" id="omniCut"><svg class="mi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/></svg><span>Cortar</span></button>` : ''}
+        <button class="menu-item" id="omniCopy"><svg class="mi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>Copiar${hasSel ? ' selección' : ' dirección'}</span></button>
+        ${qrTarget ? `<button class="menu-item" id="omniCopyClean"><svg class="mi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg><span>Copiar enlace limpio</span></button>` : ''}
+        <button class="menu-item" id="omniPaste"><svg class="mi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg><span>Pegar</span></button>
+        <button class="menu-item" id="omniPasteGo"><svg class="mi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span>Pegar e ir</span></button>
+        <button class="menu-item" id="omniSelAll"><svg class="mi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h5"/></svg><span>Seleccionar todo</span></button>
+        <div class="menu-sep"></div>
+        <button class="menu-item" id="omniQr"><svg class="mi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2"/></svg><span>Generar código QR de esta página</span></button>
+      `;
+      menu.style.left = Math.min(Math.max(8, x), Math.max(8, window.innerWidth - 274)) + 'px';
+      menu.style.top = Math.min(Math.max(46, y), Math.max(46, window.innerHeight - 280)) + 'px';
+      menu.classList.add('open');
+      document.getElementById('menuBackdrop').style.display = 'block';
+      sendIpc('set_menu_open', { open: true });
+
+      const cutBtn = document.getElementById('omniCut');
+      if (cutBtn) cutBtn.onclick = () => {
+        const txt = omnibox.value.slice(selStart, selEnd);
+        if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
+        omnibox.value = omnibox.value.slice(0, selStart) + omnibox.value.slice(selEnd);
+        closeMenus();
+      };
+      document.getElementById('omniCopy').onclick = () => {
+        const txt = hasSel ? selectedVal : (omnibox.value || activeUrl || '');
+        if (navigator.clipboard && txt) navigator.clipboard.writeText(txt).catch(() => {});
+        closeMenus();
+      };
+      const cleanBtn = document.getElementById('omniCopyClean');
+      if (cleanBtn) cleanBtn.onclick = () => {
+        if (navigator.clipboard && qrTarget) navigator.clipboard.writeText(cleanUrl(qrTarget)).catch(() => {});
+        closeMenus();
+      };
+      document.getElementById('omniPaste').onclick = async () => {
+        try {
+          const txt = await navigator.clipboard.readText();
+          if (txt) {
+            omnibox.value = omnibox.value.slice(0, selStart) + txt + omnibox.value.slice(selEnd);
+            omnibox.focus();
+          }
+        } catch (_) {}
+        closeMenus();
+      };
+      document.getElementById('omniPasteGo').onclick = async () => {
+        try {
+          const txt = (await navigator.clipboard.readText() || '').trim();
+          if (txt) {
+            omnibox.value = txt;
+            closeMenus();
+            sendIpc('navigate', { input: txt });
+            return;
+          }
+        } catch (_) {}
+        closeMenus();
+      };
+      document.getElementById('omniSelAll').onclick = () => {
+        closeMenus();
+        setTimeout(() => { omnibox.focus(); omnibox.select(); }, 30);
+      };
+      document.getElementById('omniQr').onclick = () => {
+        closeMenus();
+        if (qrTarget && window.openQrForUrl) window.openQrForUrl(qrTarget);
+      };
+    }
+
+    function bmFaviconUrl(b) {
+      if (b && b.favicon && (b.favicon.startsWith('http') || b.favicon.startsWith('data:'))) return b.favicon;
+      try {
+        const host = new URL(b.url).hostname;
+        if (host) return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`;
+      } catch (_) {}
+      return 'data:image/png;base64,__PARROT_LOGO_B64__';
+    }
+
+    function openBmFolderMenu(folderName, anchorEl, mode) {
+      closeMenus();
+      const menu = document.getElementById('bmFolderMenu');
+      if (!menu) return;
+      const allBms = (S && S.bookmarks) || [];
+      const folders = (S && S.bookmark_folders) || [];
+      if (mode === 'create_folder') {
+        menu.innerHTML = `
+          <div style="font-size:13px;font-weight:700;padding:4px 6px 8px;">Nueva carpeta de marcadores</div>
+          <div style="display:flex;gap:6px;padding:0 4px 6px;">
+            <input id="newBmFolderInput" class="field" placeholder="Nombre de la carpeta..." style="flex:1;padding:7px 10px;font-size:12.5px;" />
+            <button class="pill-btn" id="btnSaveBmFolder" style="padding:6px 12px;font-size:12px;">Crear</button>
+          </div>`;
+        const r = anchorEl.getBoundingClientRect();
+        menu.style.left = Math.min(Math.max(8, r.left - 140), Math.max(8, window.innerWidth - 292)) + 'px';
+        menu.style.top = Math.round(r.bottom + 6) + 'px';
+        menu.classList.add('open');
+        document.getElementById('menuBackdrop').style.display = 'block';
+        sendIpc('set_menu_open', { open: true });
+        const inp = document.getElementById('newBmFolderInput');
+        const submit = () => {
+          const val = (inp.value || '').trim();
+          if (val) { sendIpc('create_bookmark_folder', { name: val }); closeMenus(); }
+        };
+        document.getElementById('btnSaveBmFolder').onclick = submit;
+        inp.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
+        setTimeout(() => inp.focus(), 40);
+        return;
+      }
+      if (mode === 'overflow') {
+        const extra = allBms.filter(b => !b.folder).slice(8);
+        menu.innerHTML = `<div style="font-size:11.5px;font-weight:700;color:var(--text-muted);padding:4px 8px 6px;">Más marcadores (${extra.length})</div>` +
+          extra.map(b => `
+            <button class="menu-item" onclick="closeMenus();sendIpc('navigate',{input:'${escapeHtml(b.url)}'})">
+              <img class="bm-fav" src="${escapeHtml(bmFaviconUrl(b))}" onerror="this.src='data:image/png;base64,__PARROT_LOGO_B64__'" />
+              <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(b.title || b.url)}</span>
+            </button>`).join('');
+      } else if (mode === 'bm_ctx') {
+        const b = allBms.find(x => x.url === folderName);
+        if (!b) return;
+        menu.innerHTML = `
+          <div style="font-size:12px;font-weight:700;padding:4px 8px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(b.title || b.url)}</div>
+          <button class="menu-item" onclick="closeMenus();sendIpc('navigate',{input:'${escapeHtml(b.url)}'})"><span>Abrir marcador</span></button>
+          <button class="menu-item" onclick="closeMenus();sendIpc('new_tab',{url:'${escapeHtml(b.url)}'})"><span>Abrir en nueva pestaña</span></button>
+          ${folders.length ? `<div class="menu-sep"></div><div style="font-size:11px;font-weight:700;color:var(--text-muted);padding:2px 8px 4px;">Mover a carpeta</div>` + folders.map(f => `<button class="menu-item" onclick="closeMenus();sendIpc('save_bookmark_to_folder',{url:'${escapeHtml(b.url)}',title:'${escapeHtml(b.title)}',folder:'${escapeHtml(f)}'})"><span>${escapeHtml(f)}</span></button>`).join('') : ''}
+          ${b.folder ? `<button class="menu-item" onclick="closeMenus();sendIpc('save_bookmark_to_folder',{url:'${escapeHtml(b.url)}',title:'${escapeHtml(b.title)}',folder:''})"><span>Sacar a la barra principal</span></button>` : ''}
+          <div class="menu-sep"></div>
+          <button class="menu-item" style="color:var(--danger);" onclick="closeMenus();sendIpc('remove_bookmark',{url:'${escapeHtml(b.url)}'})"><span>Eliminar marcador</span></button>`;
+      } else {
+        const items = allBms.filter(b => b.folder === folderName);
+        menu.innerHTML = `
+          <div class="row-between" style="padding:4px 6px 8px;">
+            <span style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(folderName)} (${items.length})</span>
+            <button class="pill-btn soft" style="padding:3px 8px;font-size:11px;" onclick="closeMenus();sendIpc('save_bookmark_to_folder',{folder:'${escapeHtml(folderName)}'})">+ Guardar actual</button>
+          </div>
+          ${items.length ? items.map(b => `
+            <div style="display:flex;align-items:center;gap:4px;">
+              <button class="menu-item" style="flex:1;min-width:0;" onclick="closeMenus();sendIpc('navigate',{input:'${escapeHtml(b.url)}'})">
+                <img class="bm-fav" src="${escapeHtml(bmFaviconUrl(b))}" onerror="this.src='data:image/png;base64,__PARROT_LOGO_B64__'" />
+                <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(b.title || b.url)}</span>
+              </button>
+              <button class="icon-btn sq" style="width:24px;height:24px;font-size:13px;" title="Eliminar" onclick="event.stopPropagation();sendIpc('remove_bookmark',{url:'${escapeHtml(b.url)}'});closeMenus();">×</button>
+            </div>`).join('') : `<div style="font-size:12px;color:var(--text-muted);padding:12px 8px;text-align:center;">Carpeta vacía · Usa "+ Guardar actual"</div>`}
+          <div class="menu-sep"></div>
+          <button class="menu-item" style="color:var(--danger);" onclick="closeMenus();sendIpc('delete_bookmark_folder',{name:'${escapeHtml(folderName)}'})"><span>Eliminar carpeta</span></button>`;
+      }
+      const r = anchorEl.getBoundingClientRect();
+      menu.style.left = Math.min(Math.max(8, r.left), Math.max(8, window.innerWidth - 292)) + 'px';
+      menu.style.top = Math.round(r.bottom + 6) + 'px';
+      menu.classList.add('open');
+      document.getElementById('menuBackdrop').style.display = 'block';
+      sendIpc('set_menu_open', { open: true });
+    }
+
     omnibox.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         suggestBox.classList.remove('open');
@@ -3250,10 +3437,33 @@
 
       const bmBar = document.getElementById('bookmarksBar');
       if (bmBar) {
-        const showBm = !!S.show_bookmarks_bar && (S.bookmarks || []).length > 0;
+        const allBms = S.bookmarks || [];
+        const folders = S.bookmark_folders || [];
+        const showBm = !!S.show_bookmarks_bar && (allBms.length > 0 || folders.length > 0);
         bmBar.classList.toggle('open', showBm);
         if (showBm) {
-          bmBar.innerHTML = (S.bookmarks || []).slice(0, 12).map(b => `<button class="bm-chip" onclick="sendIpc('navigate',{input:'${escapeHtml(b.url)}'})">${escapeHtml(b.title)}</button>`).join('');
+          const rootBms = allBms.filter(b => !b.folder);
+          const visibleBms = rootBms.slice(0, 8);
+          const overflowCount = Math.max(0, rootBms.length - visibleBms.length);
+          const bmHtml = visibleBms.map(b => `
+            <button class="bm-chip" title="${escapeHtml(b.url)}"
+              onclick="sendIpc('navigate',{input:'${escapeHtml(b.url)}'})"
+              oncontextmenu="event.preventDefault();openBmFolderMenu('${escapeHtml(b.url)}',this,'bm_ctx')">
+              <img class="bm-fav" src="${escapeHtml(bmFaviconUrl(b))}" onerror="this.src='data:image/png;base64,__PARROT_LOGO_B64__'" />
+              <span>${escapeHtml(b.title || b.url)}</span>
+            </button>`).join('');
+          const folderHtml = folders.map(f => {
+            const cnt = allBms.filter(b => b.folder === f).length;
+            return `<button class="bm-chip" onclick="openBmFolderMenu('${escapeHtml(f)}',this,'folder')">
+              <svg class="bm-folder-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              <span>${escapeHtml(f)}${cnt ? ` (${cnt})` : ''}</span>
+            </button>`;
+          }).join('');
+          const overflowBtn = overflowCount > 0
+            ? `<button class="bm-chip" title="Más marcadores" onclick="openBmFolderMenu('',this,'overflow')" style="font-weight:700;">» (${overflowCount})</button>`
+            : '';
+          const addFolderBtn = `<button class="bm-chip" style="margin-left:auto;color:var(--text-muted);" title="Crear carpeta de marcadores" onclick="openBmFolderMenu('',this,'create_folder')">+ Carpeta</button>`;
+          bmBar.innerHTML = bmHtml + folderHtml + overflowBtn + addFolderBtn;
         }
       }
 
@@ -3787,7 +3997,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.17.3</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.18.0</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }

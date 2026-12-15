@@ -69,6 +69,10 @@ pub struct RemoteSearchItem {
 pub struct BookmarkItem {
     pub title: String,
     pub url: String,
+    #[serde(default)]
+    pub favicon: String,
+    #[serde(default)]
+    pub folder: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -223,6 +227,8 @@ pub struct PersistedState {
     #[serde(default)]
     pub collections: Vec<CollectionGroup>,
     pub bookmarks: Vec<BookmarkItem>,
+    #[serde(default)]
+    pub bookmark_folders: Vec<String>,
     pub history: Vec<HistoryItem>,
     pub credentials: Vec<SavedCredential>,
     pub downloads: Vec<DownloadEntry>,
@@ -270,13 +276,14 @@ impl Default for PersistedState {
             reading_list: vec![],
             collections: vec![],
             bookmarks: vec![
-                BookmarkItem { title: "Google".into(), url: "https://www.google.com".into() },
-                BookmarkItem { title: "Bing (Rewards)".into(), url: "https://www.bing.com".into() },
-                BookmarkItem { title: "Microsoft Rewards".into(), url: "https://rewards.bing.com".into() },
-                BookmarkItem { title: "YouTube".into(), url: "https://www.youtube.com".into() },
-                BookmarkItem { title: "Chrome Web Store".into(), url: "https://chromewebstore.google.com".into() },
-                BookmarkItem { title: "Edge Add-ons".into(), url: "https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home".into() },
+                BookmarkItem { title: "Google".into(), url: "https://www.google.com".into(), favicon: "https://www.google.com/s2/favicons?domain=www.google.com&sz=64".into(), folder: String::new() },
+                BookmarkItem { title: "Bing (Rewards)".into(), url: "https://www.bing.com".into(), favicon: "https://www.google.com/s2/favicons?domain=www.bing.com&sz=64".into(), folder: String::new() },
+                BookmarkItem { title: "Microsoft Rewards".into(), url: "https://rewards.bing.com".into(), favicon: "https://www.google.com/s2/favicons?domain=rewards.bing.com&sz=64".into(), folder: String::new() },
+                BookmarkItem { title: "YouTube".into(), url: "https://www.youtube.com".into(), favicon: "https://www.google.com/s2/favicons?domain=www.youtube.com&sz=64".into(), folder: String::new() },
+                BookmarkItem { title: "Chrome Web Store".into(), url: "https://chromewebstore.google.com".into(), favicon: "https://www.google.com/s2/favicons?domain=chromewebstore.google.com&sz=64".into(), folder: String::new() },
+                BookmarkItem { title: "Edge Add-ons".into(), url: "https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home".into(), favicon: "https://www.google.com/s2/favicons?domain=microsoftedge.microsoft.com&sz=64".into(), folder: String::new() },
             ],
+            bookmark_folders: vec![],
             history: vec![],
             credentials: vec![],
             downloads: vec![],

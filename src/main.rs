@@ -44,6 +44,8 @@ enum UserEvent {
     CtxAction { tab_id: String, action: String, url: String },
     TranslateBatch { tab_id: String, texts: Vec<String>, tl: String },
     TranslateResult { tab_id: String, translations: Vec<String> },
+    TranslateSelection { tab_id: String, text: String, tl: String },
+    TranslateSelectionResult { tab_id: String, translated: String },
     YtStreams { url: String, title: String, audio_url: String, video_url: String },
     DownloadProgress(Option<(String, youtube::DownloadProgressInfo)>),
     NativeDownloadStarted { url: String, file_name: String, dest: PathBuf },
@@ -765,6 +767,148 @@ fn create_tab_webview(
                 }});
               }} catch(_){{}}
             }}, true);
+
+            // Floating Text Selection Mini-Bar (100% Pure DOM API — immune to Trusted Types on YouTube/Google)
+            var selHost = null, selBar = null, selCutBtn = null, selTrBox = null, selTrTxt = null, selTextNow = '', selEditable = false;
+            function hideSelBar(){{
+              if (selBar) {{ selBar.style.opacity = '0'; selBar.style.transform = 'translate3d(-50%,6px,0) scale(0.96)'; selBar.style.pointerEvents = 'none'; }}
+              if (selTrBox) selTrBox.style.display = 'none';
+            }}
+            function ensureSelBar(){{
+              if (selHost && document.documentElement.contains(selHost)) return;
+              selHost = document.createElement('div');
+              selHost.id = '__parrot_sel_bar_host';
+              selHost.style.cssText = 'position:fixed;top:0;left:0;z-index:2147483646;pointer-events:none;';
+              document.documentElement.appendChild(selHost);
+              var sr = selHost.attachShadow({{ mode: 'open' }});
+              var st = document.createElement('style');
+              st.textContent =
+                ':host{{all:initial;font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;}}' +
+                '.sbar{{position:fixed;left:0;top:0;pointer-events:none;opacity:0;transform:translate3d(-50%,6px,0) scale(0.96);transition:transform 170ms cubic-bezier(0.22,1,0.36,1),opacity 140ms ease-out;display:flex;flex-direction:column;align-items:center;gap:6px;will-change:transform,opacity;}}' +
+                '.row{{display:inline-flex;align-items:center;gap:2px;background:#1A1C20;color:#F1F5F9;padding:4px 6px;border-radius:14px;box-shadow:0 10px 28px rgba(0,0,0,0.42);}}' +
+                '.btn{{background:transparent;border:none;color:#E2E8F0;font-size:12px;font-weight:560;padding:6px 9px;border-radius:9px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;}}' +
+                '.btn:hover{{background:#2B2F37;color:#FFFFFF;}}' +
+                '.btn.pri{{color:#8CC8FF;}}' +
+                '.trbox{{display:none;max-width:340px;background:#1A1C20;color:#F1F5F9;padding:10px 12px;border-radius:14px;box-shadow:0 12px 30px rgba(0,0,0,0.45);font-size:12.5px;line-height:1.4;}}' +
+                '.trhead{{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;font-size:10.5px;font-weight:700;color:#8CC8FF;}}' +
+                '.trcopy{{background:#282C34;border:none;color:#E2E8F0;font-size:10.5px;font-weight:600;padding:3px 8px;border-radius:8px;cursor:pointer;}}' +
+                '.trcopy:hover{{background:#343A45;}}';
+              sr.appendChild(st);
+              selBar = document.createElement('div');
+              selBar.className = 'sbar';
+              var row = document.createElement('div');
+              row.className = 'row';
+              function mkBtn(lbl, cls, fn){{
+                var b = document.createElement('button');
+                b.className = 'btn' + (cls ? (' ' + cls) : '');
+                b.textContent = lbl;
+                b.onmousedown = function(e){{ e.preventDefault(); e.stopPropagation(); }};
+                b.onclick = function(e){{ e.preventDefault(); e.stopPropagation(); fn(); }};
+                return b;
+              }}
+              row.appendChild(mkBtn('Copiar', '', function(){{
+                if (navigator.clipboard && selTextNow) navigator.clipboard.writeText(selTextNow).catch(function(){{}});
+                try {{ document.execCommand('copy'); }} catch(_){{}}
+                hideSelBar();
+              }}));
+              selCutBtn = mkBtn('Cortar', '', function(){{
+                try {{ document.execCommand('cut'); }} catch(_){{}}
+                hideSelBar();
+              }});
+              row.appendChild(selCutBtn);
+              row.appendChild(mkBtn('Todo', '', function(){{
+                try {{ document.execCommand('selectAll'); }} catch(_){{}}
+              }}));
+              row.appendChild(mkBtn('Traducir', 'pri', function(){{
+                if (!selTextNow) return;
+                selTrBox.style.display = 'block';
+                selTrTxt.textContent = 'Traduciendo selección...';
+                try {{
+                  if (window.ipc && window.ipc.postMessage) {{
+                    window.ipc.postMessage(JSON.stringify({{ type: 'translate_selection', text: selTextNow.slice(0, 1400), tl: 'es' }}));
+                  }}
+                }} catch(_){{}}
+              }}));
+              row.appendChild(mkBtn('Buscar', '', function(){{
+                if (selTextNow) sendCtx('search_text', selTextNow);
+                hideSelBar();
+              }}));
+              selTrBox = document.createElement('div');
+              selTrBox.className = 'trbox';
+              var trHead = document.createElement('div');
+              trHead.className = 'trhead';
+              var trLbl = document.createElement('span');
+              trLbl.textContent = 'Traducción al español';
+              var trCp = document.createElement('button');
+              trCp.className = 'trcopy';
+              trCp.textContent = 'Copiar';
+              trCp.onmousedown = function(e){{ e.preventDefault(); e.stopPropagation(); }};
+              trCp.onclick = function(e){{
+                e.preventDefault(); e.stopPropagation();
+                if (navigator.clipboard && selTrTxt.textContent) navigator.clipboard.writeText(selTrTxt.textContent).catch(function(){{}});
+                trCp.textContent = 'Copiado';
+                setTimeout(function(){{ trCp.textContent = 'Copiar'; }}, 1200);
+              }};
+              trHead.appendChild(trLbl); trHead.appendChild(trCp);
+              selTrTxt = document.createElement('div');
+              selTrBox.appendChild(trHead); selTrBox.appendChild(selTrTxt);
+              selBar.appendChild(row); selBar.appendChild(selTrBox);
+              sr.appendChild(selBar);
+            }}
+            window.__parrotShowSelTranslation = function(tr){{
+              if (selTrBox && selTrTxt) {{
+                selTrBox.style.display = 'block';
+                selTrTxt.textContent = tr || 'No se pudo traducir la selección.';
+              }}
+            }};
+            function maybeShowSelBar(clientX, clientY){{
+              try {{
+                var ae = document.activeElement;
+                var isInput = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable);
+                var txt = '';
+                var rect = null;
+                if (isInput && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) {{
+                  var s0 = ae.selectionStart, s1 = ae.selectionEnd;
+                  if (typeof s0 === 'number' && typeof s1 === 'number' && s1 > s0) {{
+                    txt = String(ae.value || '').slice(s0, s1).trim();
+                    rect = ae.getBoundingClientRect();
+                  }}
+                }} else {{
+                  var sel = window.getSelection && window.getSelection();
+                  txt = sel ? String(sel.toString() || '').trim() : '';
+                  if (txt && sel.rangeCount > 0) {{
+                    rect = sel.getRangeAt(0).getBoundingClientRect();
+                  }}
+                }}
+                if (!txt || txt.length < 2) {{ hideSelBar(); return; }}
+                ensureSelBar();
+                selTextNow = txt;
+                selEditable = !!isInput;
+                selCutBtn.style.display = selEditable ? 'inline-flex' : 'none';
+                selTrBox.style.display = 'none';
+                var cx = (rect && rect.width > 0) ? (rect.left + rect.width / 2) : (clientX || window.innerWidth / 2);
+                var ty = (rect && rect.height > 0) ? (rect.top - 48) : ((clientY || 120) - 48);
+                if (ty < 12) ty = (rect && rect.bottom) ? (rect.bottom + 10) : ((clientY || 120) + 18);
+                cx = Math.min(Math.max(150, cx), Math.max(150, window.innerWidth - 150));
+                selBar.style.left = Math.round(cx) + 'px';
+                selBar.style.top = Math.round(ty) + 'px';
+                selBar.style.pointerEvents = 'auto';
+                requestAnimationFrame(function(){{
+                  selBar.style.opacity = '1';
+                  selBar.style.transform = 'translate3d(-50%,0,0) scale(1)';
+                }});
+              }} catch(_){{}}
+            }}
+            document.addEventListener('mouseup', function(e){{
+              if (e.button !== 0) return;
+              if (selHost && (e.target === selHost || selHost.contains(e.target))) return;
+              setTimeout(function(){{ maybeShowSelBar(e.clientX, e.clientY); }}, 35);
+            }}, true);
+            document.addEventListener('mousedown', function(e){{
+              if (selHost && (e.target === selHost || selHost.contains(e.target))) return;
+              hideSelBar();
+            }}, true);
+            document.addEventListener('scroll', hideSelBar, true);
           }} catch(e){{}}
         }})();
         {ext_script}
@@ -852,6 +996,16 @@ fn create_tab_webview(
                         texts,
                         tl,
                     });
+                } else if kind == "translate_selection" {
+                    let text = v["text"].as_str().unwrap_or("").trim().to_string();
+                    let tl = v["tl"].as_str().unwrap_or("es").to_string();
+                    if !text.is_empty() {
+                        let _ = proxy_ipc.send_event(UserEvent::TranslateSelection {
+                            tab_id: tab_id_ipc.clone(),
+                            text,
+                            tl,
+                        });
+                    }
                 } else if kind == "yt_streams" {
                     let _ = proxy_ipc.send_event(UserEvent::YtStreams {
                         url: v["url"].as_str().unwrap_or("").to_string(),
@@ -1154,6 +1308,7 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "is_media_playing": state.is_media_playing,
         "extensions": exts,
         "bookmarks": state.persisted.bookmarks,
+        "bookmark_folders": state.persisted.bookmark_folders,
         "history": state.persisted.history,
         "credentials": state.persisted.credentials,
         "downloads": state.persisted.downloads.iter().map(|d| {
@@ -2042,6 +2197,42 @@ fn main() {
                         }
                     }
                 }
+                UserEvent::TranslateSelection { tab_id, text, tl } => {
+                    let p = proxy.clone();
+                    std::thread::spawn(move || {
+                        let mut enc = String::with_capacity(text.len() * 2);
+                        for b in text.as_bytes() {
+                            match b {
+                                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => enc.push(*b as char),
+                                _ => enc.push_str(&format!("%{:02X}", b)),
+                            }
+                        }
+                        let api_url = format!(
+                            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={tl}&dt=t&q={enc}"
+                        );
+                        let translated = ureq::get(&api_url)
+                            .set("User-Agent", "Mozilla/5.0")
+                            .call()
+                            .ok()
+                            .and_then(|r| r.into_json::<Value>().ok())
+                            .and_then(|v| {
+                                v[0].as_array().map(|segs| {
+                                    segs.iter().filter_map(|s| s[0].as_str()).collect::<Vec<_>>().join("")
+                                })
+                            })
+                            .unwrap_or_else(|| "No se pudo traducir la selección.".to_string());
+                        let _ = p.send_event(UserEvent::TranslateSelectionResult { tab_id, translated });
+                    });
+                }
+                UserEvent::TranslateSelectionResult { tab_id, translated } => {
+                    if let Some(wv) = tab_webviews.get(&tab_id) {
+                        if let Ok(js_str) = serde_json::to_string(&translated) {
+                            let _ = wv.evaluate_script(&format!(
+                                "if(window.__parrotShowSelTranslation)window.__parrotShowSelTranslation({js_str});"
+                            ));
+                        }
+                    }
+                }
                 UserEvent::TabMedia { tab_id, has_media, is_playing } => {
                     let mut st = state.lock().unwrap();
                     if let Some(t) = st.tabs.iter_mut().find(|t| t.id == tab_id) {
@@ -2746,14 +2937,95 @@ fn main() {
                         "toggle_bookmark" => {
                             let mut st = state.lock().unwrap();
                             let tab = st.tabs.iter().find(|t| t.id == st.active_tab_id).cloned();
+                            let req_folder = v["folder"].as_str().unwrap_or("").trim().to_string();
                             if let Some(t) = tab {
                                 if let Some(pos) = st.persisted.bookmarks.iter().position(|b| b.url == t.url) {
                                     st.persisted.bookmarks.remove(pos);
                                     st.status_message = Some("Marcador eliminado".into());
                                 } else {
-                                    st.persisted.bookmarks.push(BookmarkItem { title: t.title, url: t.url });
+                                    let fav = if t.favicon.starts_with("http") || t.favicon.starts_with("data:") {
+                                        t.favicon.clone()
+                                    } else {
+                                        String::new()
+                                    };
+                                    if !req_folder.is_empty() && !st.persisted.bookmark_folders.iter().any(|f| f == &req_folder) {
+                                        st.persisted.bookmark_folders.push(req_folder.clone());
+                                    }
+                                    st.persisted.bookmarks.push(BookmarkItem {
+                                        title: t.title,
+                                        url: t.url,
+                                        favicon: fav,
+                                        folder: req_folder,
+                                    });
                                     st.status_message = Some("Marcador guardado".into());
                                 }
+                                save_persisted(&paths.state_file, &st.persisted);
+                            }
+                        }
+                        "create_bookmark_folder" => {
+                            let name = v["name"].as_str().unwrap_or("").trim().to_string();
+                            if !name.is_empty() {
+                                let mut st = state.lock().unwrap();
+                                if !st.persisted.bookmark_folders.iter().any(|f| f.eq_ignore_ascii_case(&name)) {
+                                    st.persisted.bookmark_folders.push(name.clone());
+                                    save_persisted(&paths.state_file, &st.persisted);
+                                    st.status_message = Some(format!("Carpeta creada: {name}"));
+                                }
+                            }
+                        }
+                        "delete_bookmark_folder" => {
+                            let name = v["name"].as_str().unwrap_or("").trim().to_string();
+                            if !name.is_empty() {
+                                let mut st = state.lock().unwrap();
+                                st.persisted.bookmark_folders.retain(|f| f != &name);
+                                for b in st.persisted.bookmarks.iter_mut() {
+                                    if b.folder == name {
+                                        b.folder.clear();
+                                    }
+                                }
+                                save_persisted(&paths.state_file, &st.persisted);
+                            }
+                        }
+                        "save_bookmark_to_folder" => {
+                            let folder = v["folder"].as_str().unwrap_or("").trim().to_string();
+                            let url_in = v["url"].as_str().unwrap_or("").trim().to_string();
+                            let title_in = v["title"].as_str().unwrap_or("").trim().to_string();
+                            let mut st = state.lock().unwrap();
+                            let active_tab = st.tabs.iter().find(|t| t.id == st.active_tab_id).cloned();
+                            let target_url = if !url_in.is_empty() { url_in } else { active_tab.as_ref().map(|t| t.url.clone()).unwrap_or_default() };
+                            if !target_url.is_empty() {
+                                if !folder.is_empty() && !st.persisted.bookmark_folders.iter().any(|f| f == &folder) {
+                                    st.persisted.bookmark_folders.push(folder.clone());
+                                }
+                                if let Some(b) = st.persisted.bookmarks.iter_mut().find(|b| b.url == target_url) {
+                                    b.folder = folder.clone();
+                                    if b.favicon.is_empty() {
+                                        if let Some(at) = active_tab.as_ref().filter(|t| t.url == target_url) {
+                                            b.favicon = at.favicon.clone();
+                                        }
+                                    }
+                                } else {
+                                    let title = if !title_in.is_empty() {
+                                        title_in
+                                    } else {
+                                        active_tab.as_ref().map(|t| t.title.clone()).unwrap_or_else(|| target_url.clone())
+                                    };
+                                    let fav = active_tab.as_ref().filter(|t| t.url == target_url).map(|t| t.favicon.clone()).unwrap_or_default();
+                                    st.persisted.bookmarks.push(BookmarkItem {
+                                        title,
+                                        url: target_url,
+                                        favicon: fav,
+                                        folder: folder.clone(),
+                                    });
+                                }
+                                save_persisted(&paths.state_file, &st.persisted);
+                            }
+                        }
+                        "remove_bookmark" => {
+                            let url = v["url"].as_str().unwrap_or("").trim().to_string();
+                            if !url.is_empty() {
+                                let mut st = state.lock().unwrap();
+                                st.persisted.bookmarks.retain(|b| b.url != url);
                                 save_persisted(&paths.state_file, &st.persisted);
                             }
                         }
