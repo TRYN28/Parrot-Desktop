@@ -3029,6 +3029,20 @@ fn main() {
                                 save_persisted(&paths.state_file, &st.persisted);
                             }
                         }
+                        "reorder_bookmark" => {
+                            let from_url = v["from_url"].as_str().unwrap_or("").trim();
+                            let to_url = v["to_url"].as_str().unwrap_or("").trim();
+                            if !from_url.is_empty() && !to_url.is_empty() && from_url != to_url {
+                                let mut st = state.lock().unwrap();
+                                let from_idx = st.persisted.bookmarks.iter().position(|b| b.url == from_url);
+                                let to_idx = st.persisted.bookmarks.iter().position(|b| b.url == to_url);
+                                if let (Some(fi), Some(ti)) = (from_idx, to_idx) {
+                                    let item = st.persisted.bookmarks.remove(fi);
+                                    st.persisted.bookmarks.insert(ti, item);
+                                    save_persisted(&paths.state_file, &st.persisted);
+                                }
+                            }
+                        }
                         "reopen_closed_tab" => {
                             let popped = state.lock().unwrap().closed_tabs.pop();
                             if let Some(mut tab) = popped {
