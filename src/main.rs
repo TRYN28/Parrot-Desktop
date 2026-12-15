@@ -1563,16 +1563,28 @@ fn main() {
                         }
                         remote::RemoteAction::NotchEvent(ev) => {
                             let js = build_remote_notch_js(&ev);
-                            let active_tid = state.lock().unwrap().active_tab_id.clone();
-                            if let Some(wv) = tab_webviews.get(&active_tid) {
-                                let _ = wv.evaluate_script(&js);
-                            }
-                            if target_tid != active_tid {
-                                if let Some(wv) = tab_webviews.get(&target_tid) {
+                            let clear_js = "var h=document.getElementById('__parrot_remote_notch_host');if(h)h.remove();";
+                            let (active_tid, full_shell) = {
+                                let st = state.lock().unwrap();
+                                let is_internal = st.tabs.iter()
+                                    .find(|t| t.id == st.active_tab_id)
+                                    .map(|t| t.url == "parrot://settings" || t.url == "parrot://newtab" || t.url == "parrot://downloads")
+                                    .unwrap_or(false);
+                                (st.active_tab_id.clone(), st.overlay != "none" || st.menu_open || is_internal)
+                            };
+                            if !full_shell {
+                                if let Some(wv) = tab_webviews.get(&active_tid) {
+                                    let _ = shell_wv.evaluate_script(clear_js);
                                     let _ = wv.evaluate_script(&js);
+                                } else {
+                                    let _ = shell_wv.evaluate_script(&js);
                                 }
+                            } else {
+                                if let Some(wv) = tab_webviews.get(&active_tid) {
+                                    let _ = wv.evaluate_script(clear_js);
+                                }
+                                let _ = shell_wv.evaluate_script(&js);
                             }
-                            let _ = shell_wv.evaluate_script(&js);
                         }
                         remote::RemoteAction::PlayPause => {
                             if let Some(wv) = tab_webviews.get(&target_tid) {
@@ -3798,16 +3810,18 @@ fn build_remote_notch_js(ev: &remote::RemoteNotchEvent) -> String {
     var ev = {payload};
     if (!document.documentElement) return;
     var host = document.getElementById('__parrot_remote_notch_host');
+    var isNew = false;
     if (!host) {{
+      isNew = true;
       host = document.createElement('div');
       host.id = '__parrot_remote_notch_host';
-      host.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:none;font-family:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;';
+      host.style.cssText = 'position:fixed;top:10px;left:50%;transform:translate3d(-50%,0,0);z-index:2147483647;pointer-events:none;contain:layout style;';
       document.documentElement.appendChild(host);
       var sr = host.attachShadow({{ mode: 'open' }});
       sr.innerHTML = '<style>' +
         ':host{{all:initial;font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;}}' +
-        '.wrap{{pointer-events:auto;background:rgba(22,24,28,0.96);color:#F1F3F5;border-radius:24px;box-shadow:0 18px 46px rgba(0,0,0,0.48),0 4px 14px rgba(0,0,0,0.28);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);overflow:hidden;width:440px;max-width:calc(100vw - 24px);transform-origin:top center;transition:width 0.34s cubic-bezier(0.22,1,0.36,1),border-radius 0.34s cubic-bezier(0.22,1,0.36,1),opacity 0.28s ease,transform 0.34s cubic-bezier(0.22,1,0.36,1);opacity:0;transform:translateY(-14px) scale(0.94);}}' +
-        '.wrap.show{{opacity:1;transform:translateY(0) scale(1);}}' +
+        '.wrap{{pointer-events:auto;background:#17191D;color:#F1F3F5;border-radius:22px;box-shadow:0 12px 32px rgba(0,0,0,0.44);overflow:hidden;width:430px;max-width:calc(100vw - 24px);will-change:transform,opacity;transform:translate3d(0,-14px,0) scale(0.96);opacity:0;transition:transform 210ms cubic-bezier(0.22,1,0.36,1),opacity 180ms ease-out;}}' +
+        '.wrap.show{{opacity:1;transform:translate3d(0,0,0) scale(1);}}' +
         '.wrap.compact{{width:auto;max-width:340px;border-radius:999px;cursor:pointer;}}' +
         '.compact-row{{display:none;align-items:center;gap:8px;padding:6px 13px 6px 8px;}}' +
         '.wrap.compact .compact-row{{display:flex;}}' +
@@ -3815,32 +3829,49 @@ fn build_remote_notch_js(ev: &remote::RemoteNotchEvent) -> String {
         '.full-body{{padding:13px 15px 12px;display:flex;flex-direction:column;gap:10px;}}' +
         '.head{{display:flex;align-items:center;gap:11px;}}' +
         '.av-wrap{{position:relative;flex:0 0 auto;}}' +
-        '.av{{width:42px;height:42px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:17px;color:#fff;background:#3A6B88;}}' +
+        '.av{{width:40px;height:40px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px;color:#fff;background:#3A6B88;}}' +
         '.av.sm{{width:22px;height:22px;font-size:11px;}}' +
         '.av img{{width:100%;height:100%;object-fit:cover;display:block;}}' +
-        '.dot{{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:#34A853;box-shadow:0 0 0 2.5px #16181C;}}' +
+        '.dot{{position:absolute;right:-1px;bottom:-1px;width:11px;height:11px;border-radius:50%;background:#34A853;box-shadow:0 0 0 2.5px #17191D;}}' +
         '.dot.off{{background:#9AA0A6;}}' +
         '.meta{{flex:1;min-width:0;}}' +
         '.name-row{{display:flex;align-items:center;gap:6px;}}' +
         '.pname{{font-size:14px;font-weight:650;color:#F8FAFC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}}' +
-        '.pill-live{{font-size:10px;font-weight:650;padding:2px 7px;border-radius:999px;background:rgba(52,168,83,0.18);color:#6EE7A0;letter-spacing:0.2px;flex:0 0 auto;}}' +
+        '.pill-live{{font-size:10px;font-weight:650;padding:2px 7px;border-radius:999px;background:rgba(52,168,83,0.18);color:#6EE7A0;flex:0 0 auto;}}' +
         '.pill-live.off{{background:rgba(154,160,166,0.2);color:#CBD5E1;}}' +
         '.sub{{font-size:11.5px;color:#A1A8B3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;}}' +
         '.act-ico{{width:34px;height:34px;border-radius:12px;background:rgba(116,185,255,0.15);color:#8CC8FF;display:flex;align-items:center;justify-content:center;flex:0 0 auto;}}' +
         '.act-ico svg{{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}}' +
-        '.card{{background:rgba(255,255,255,0.055);border-radius:14px;padding:9px 11px;display:flex;flex-direction:column;gap:3px;}}' +
+        '.card{{background:#21242A;border-radius:14px;padding:9px 11px;display:flex;flex-direction:column;gap:3px;}}' +
         '.what{{font-size:13px;font-weight:620;color:#F1F5F9;line-height:1.3;}}' +
         '.detail{{font-size:12px;color:#C7D0DC;line-height:1.35;word-break:break-word;}}' +
         '.why{{font-size:11px;color:#9099A6;line-height:1.3;margin-top:2px;}}' +
         '.net{{display:flex;flex-wrap:wrap;gap:6px;}}' +
-        '.chip{{font-size:10.5px;color:#B8C2CE;background:rgba(255,255,255,0.06);padding:4px 8px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;}}' +
+        '.chip{{font-size:10.5px;color:#B8C2CE;background:#23272E;padding:4px 8px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;}}' +
         '.chip b{{color:#E2E8F0;font-weight:600;}}' +
         '.c-text{{font-size:12px;font-weight:600;color:#F1F5F9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}}' +
         '.c-ip{{font-size:10.5px;color:#9AA3B0;white-space:nowrap;}}' +
-        '.close-x{{background:rgba(255,255,255,0.08);color:#CBD5E1;border:none;border-radius:50%;width:24px;height:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:13px;flex:0 0 auto;}}' +
-        '.close-x:hover{{background:rgba(255,255,255,0.16);}}' +
+        '.close-x{{background:#262A32;color:#CBD5E1;border:none;border-radius:50%;width:24px;height:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:13px;flex:0 0 auto;}}' +
+        '.close-x:hover{{background:#323741;}}' +
         '</style>' +
-        '<div class="wrap" id="w"></div>';
+        '<div class="wrap" id="w">' +
+          '<div class="compact-row" id="cRow"><div class="av sm" id="cAv"></div><span class="c-text" id="cTxt"></span><span class="c-ip" id="cIp"></span></div>' +
+          '<div class="full-body">' +
+            '<div class="head">' +
+              '<div class="av-wrap"><div class="av" id="fAv"></div><div class="dot" id="fDot"></div></div>' +
+              '<div class="meta"><div class="name-row"><span class="pname" id="fName"></span><span class="pill-live" id="fLive"></span></div><div class="sub" id="fSub"></div></div>' +
+              '<div class="act-ico" id="fIco"></div>' +
+              '<button class="close-x" id="cBtn" title="Ocultar">×</button>' +
+            '</div>' +
+            '<div class="card"><div class="what" id="fWhat"></div><div class="detail" id="fDet"></div><div class="why" id="fWhy"></div></div>' +
+            '<div class="net">' +
+              '<span class="chip"><b>Red:</b> <span id="nTr"></span></span>' +
+              '<span class="chip"><b>IP origen:</b> <span id="nCip"></span></span>' +
+              '<span class="chip"><b>PC:</b> <span id="nSip"></span></span>' +
+              '<span class="chip"><b>Acceso:</b> <span id="nAuth"></span></span>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
     }}
     var sr = host.shadowRoot;
     var w = sr.getElementById('w');
@@ -3871,69 +3902,58 @@ fn build_remote_notch_js(ev: &remote::RemoteNotchEvent) -> String {
     var init = (pname.trim().charAt(0) || 'P').toUpperCase();
     var hasAv = c.avatar && (c.avatar.indexOf('data:image') === 0 || c.avatar.indexOf('http') === 0);
     var avHtml = hasAv ? ('<img src="' + esc(c.avatar) + '" alt="" />') : esc(init);
-    var fromLine = acc ? (esc(acc) + ' · ' + esc(dev)) : ('Desde ' + esc(dev) + ' · Parrot Android');
+    var fromLine = acc ? (acc + ' · ' + dev) : ('Desde ' + dev + ' · Parrot Android');
 
-    w.innerHTML =
-      '<div class="compact-row" id="cRow">' +
-        '<div class="av sm" style="background:' + esc(color) + '">' + avHtml + '</div>' +
-        '<span class="c-text">' + esc(pname) + ' · ' + esc(ev.action_title || 'Control activo') + '</span>' +
-        '<span class="c-ip">' + esc(c.client_ip || 'LAN') + '</span>' +
-      '</div>' +
-      '<div class="full-body">' +
-        '<div class="head">' +
-          '<div class="av-wrap">' +
-            '<div class="av" style="background:' + esc(color) + '">' + avHtml + '</div>' +
-            '<div class="dot' + (ev.connected ? '' : ' off') + '"></div>' +
-          '</div>' +
-          '<div class="meta">' +
-            '<div class="name-row">' +
-              '<span class="pname">' + esc(pname) + '</span>' +
-              '<span class="pill-live' + (ev.connected ? '' : ' off') + '">' + (ev.connected ? 'En vivo' : 'Desconectado') + '</span>' +
-            '</div>' +
-            '<div class="sub">' + fromLine + '</div>' +
-          '</div>' +
-          '<div class="act-ico">' + iconSvg(ev.action_kind) + '</div>' +
-          '<button class="close-x" id="cBtn" title="Ocultar">×</button>' +
-        '</div>' +
-        '<div class="card">' +
-          '<div class="what">' + esc(ev.action_title) + '</div>' +
-          '<div class="detail">' + esc(ev.action_detail) + '</div>' +
-          '<div class="why">Por qué: ' + esc(ev.reason) + '</div>' +
-        '</div>' +
-        '<div class="net">' +
-          '<span class="chip"><b>Red:</b> ' + esc(c.transport || 'Red local Wi-Fi') + '</span>' +
-          '<span class="chip"><b>IP origen:</b> ' + esc(c.client_ip || 'LAN') + '</span>' +
-          '<span class="chip"><b>PC:</b> ' + esc((c.server_ip || '127.0.0.1') + ':' + (c.server_port || 47821)) + '</span>' +
-          '<span class="chip"><b>Acceso:</b> ' + esc(c.auth_mode || 'Autorizado') + '</span>' +
-        '</div>' +
-      '</div>';
+    var cAv = sr.getElementById('cAv'), fAv = sr.getElementById('fAv');
+    if (cAv && cAv.dataset.av !== avHtml) {{ cAv.style.background = color; cAv.innerHTML = avHtml; cAv.dataset.av = avHtml; }}
+    if (fAv && fAv.dataset.av !== avHtml) {{ fAv.style.background = color; fAv.innerHTML = avHtml; fAv.dataset.av = avHtml; }}
+    sr.getElementById('cTxt').textContent = pname + ' · ' + (ev.action_title || 'Control activo');
+    sr.getElementById('cIp').textContent = c.client_ip || 'LAN';
+    sr.getElementById('fName').textContent = pname;
+    sr.getElementById('fSub').textContent = fromLine;
+    var fDot = sr.getElementById('fDot'), fLive = sr.getElementById('fLive');
+    fDot.className = ev.connected ? 'dot' : 'dot off';
+    fLive.className = ev.connected ? 'pill-live' : 'pill-live off';
+    fLive.textContent = ev.connected ? 'En vivo' : 'Desconectado';
+    sr.getElementById('fIco').innerHTML = iconSvg(ev.action_kind);
+    sr.getElementById('fWhat').textContent = ev.action_title || '';
+    sr.getElementById('fDet').textContent = ev.action_detail || '';
+    sr.getElementById('fWhy').textContent = 'Por qué: ' + (ev.reason || '');
+    sr.getElementById('nTr').textContent = c.transport || 'Red local Wi-Fi';
+    sr.getElementById('nCip').textContent = c.client_ip || 'LAN';
+    sr.getElementById('nSip').textContent = (c.server_ip || '127.0.0.1') + ':' + (c.server_port || 47821);
+    sr.getElementById('nAuth').textContent = c.auth_mode || 'Autorizado';
 
     clearTimeout(window.__parrotNotchT1);
     clearTimeout(window.__parrotNotchT2);
     w.classList.remove('compact');
-    requestAnimationFrame(function(){{ w.classList.add('show'); }});
+    if (isNew) {{
+      requestAnimationFrame(function(){{ w.classList.add('show'); }});
+    }} else {{
+      w.classList.add('show');
+    }}
 
     var cBtn = sr.getElementById('cBtn');
     if (cBtn) cBtn.onclick = function(e){{
       e.stopPropagation();
       if (ev.connected) {{ w.classList.add('compact'); }}
-      else {{ w.classList.remove('show'); setTimeout(function(){{ if (host.parentNode) host.remove(); }}, 320); }}
+      else {{ w.classList.remove('show'); setTimeout(function(){{ if (host.parentNode) host.remove(); }}, 220); }}
     }};
     w.onclick = function(){{
       if (w.classList.contains('compact')) {{
         w.classList.remove('compact');
         clearTimeout(window.__parrotNotchT1);
-        window.__parrotNotchT1 = setTimeout(function(){{ w.classList.add('compact'); }}, 6000);
+        window.__parrotNotchT1 = setTimeout(function(){{ w.classList.add('compact'); }}, 5500);
       }}
     }};
 
     if (ev.connected) {{
-      window.__parrotNotchT1 = setTimeout(function(){{ w.classList.add('compact'); }}, 5200);
+      window.__parrotNotchT1 = setTimeout(function(){{ w.classList.add('compact'); }}, 4800);
     }} else {{
       window.__parrotNotchT2 = setTimeout(function(){{
         w.classList.remove('show');
-        setTimeout(function(){{ if (host.parentNode) host.remove(); }}, 320);
-      }}, 3200);
+        setTimeout(function(){{ if (host.parentNode) host.remove(); }}, 220);
+      }}, 2600);
     }}
   }} catch(e){{}}
 }})();"#,
