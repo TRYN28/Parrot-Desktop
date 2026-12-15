@@ -155,6 +155,13 @@ pub struct PendingCredentialPrompt {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalAppPrompt {
+    pub app_name: String,
+    pub deep_link: String,
+    pub host: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedState {
     pub theme_mode: String,
     pub search_engine: String,

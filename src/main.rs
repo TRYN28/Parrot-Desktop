@@ -95,11 +95,110 @@ struct RuntimeState {
     is_default_browser: bool,
     available_update: Option<AppUpdateInfo>,
     pending_cred_prompt: Option<PendingCredentialPrompt>,
+    external_app_prompt: Option<ExternalAppPrompt>,
+    dismissed_app_hosts: Vec<String>,
+    protocol_cache: HashMap<String, bool>,
     split_tab_id: Option<String>,
     is_maximized: bool,
     status_message: Option<String>,
     download_progress: Option<(String, youtube::DownloadProgressInfo)>,
     captured_yt_streams: HashMap<String, (String, String, String)>,
+}
+
+fn is_windows_protocol_installed(scheme: &str, cache: &mut HashMap<String, bool>) -> bool {
+    if let Some(&v) = cache.get(scheme) {
+        return v;
+    }
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
+    let check_key = |key: &str| -> bool {
+        let mut cmd = Command::new("reg");
+        cmd.args(["query", key]);
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000);
+        cmd.output().map(|o| o.status.success()).unwrap_or(false)
+    };
+    let installed = check_key(&format!("HKCR\\{scheme}"))
+        || check_key(&format!("HKCU\\Software\\Classes\\{scheme}"));
+    cache.insert(scheme.to_string(), installed);
+    installed
+}
+
+fn check_windows_app_for_url(
+    url: &str,
+    cache: &mut HashMap<String, bool>,
+) -> Option<(String, String, String, bool)> {
+    // Returns (app_name, deep_link, host, auto_open)
+    let low = url.to_lowercase();
+    if !low.starts_with("http://") && !low.starts_with("https://") {
+        return None;
+    }
+    let after = url.split("://").nth(1)?;
+    let host = after.split('/').next()?.split('?').next()?.to_lowercase();
+    let path = after.split_once('/').map(|(_, p)| format!("/{p}")).unwrap_or_default();
+    let path_low = path.to_lowercase();
+
+    // 1. Microsoft Store auto-open (except account/settings/orders)
+    if host == "apps.microsoft.com" || host == "www.microsoft.com" && path_low.contains("/store/apps/") {
+        let excluded = ["/account", "/settings", "/profile", "/orders", "/payment"];
+        if !excluded.iter().any(|ex| path_low.contains(ex)) {
+            if is_windows_protocol_installed("ms-windows-store", cache) {
+                let prod_id = path.split('/').filter(|s| s.len() == 12 && s.chars().all(|c| c.is_ascii_alphanumeric())).last();
+                let deep = if let Some(pid) = prod_id {
+                    format!("ms-windows-store://pdp/?ProductId={pid}")
+                } else {
+                    "ms-windows-store://home".to_string()
+                };
+                return Some(("Microsoft Store".into(), deep, host, true));
+            }
+        }
+        return None;
+    }
+
+    // 2. Installed Windows desktop apps -> prompt user
+    let mapping: Option<(&str, &str, String)> = if host == "open.spotify.com" {
+        let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+        let deep = if parts.len() >= 2 {
+            format!("spotify:{}:{}", parts[0], parts[1].split('?').next().unwrap_or(""))
+        } else {
+            "spotify:".into()
+        };
+        Some(("Spotify", "spotify", deep))
+    } else if (host == "discord.com" && (path_low.starts_with("/channels/") || path_low.starts_with("/invite/"))) || host == "discord.gg" {
+        Some(("Discord", "discord", url.replace("https://", "discord://")))
+    } else if host == "wa.me" || host == "api.whatsapp.com" || host == "chat.whatsapp.com" {
+        Some(("WhatsApp", "whatsapp", format!("whatsapp://send?text={}", url)))
+    } else if host == "t.me" || host == "telegram.me" {
+        let handle = path.trim_start_matches('/').split('/').next().unwrap_or("");
+        Some(("Telegram", "tg", format!("tg://resolve?domain={handle}")))
+    } else if host == "store.steampowered.com" && path_low.starts_with("/app/") {
+        Some(("Steam", "steam", format!("steam://openurl/{url}")))
+    } else if host.ends_with("zoom.us") && path_low.contains("/j/") {
+        Some(("Zoom", "zoommtg", url.replace("https://", "zoommtg://")))
+    } else if host == "teams.microsoft.com" && path_low.starts_with("/l/") {
+        Some(("Microsoft Teams", "msteams", url.replace("https://", "msteams://")))
+    } else if host == "app.slack.com" {
+        Some(("Slack", "slack", "slack://open".into()))
+    } else if host == "www.notion.so" || host == "notion.so" {
+        Some(("Notion", "notion", url.replace("https://", "notion://")))
+    } else if (host == "www.figma.com" || host == "figma.com") && (path_low.starts_with("/file/") || path_low.starts_with("/design/")) {
+        Some(("Figma", "figma", url.replace("https://", "figma://")))
+    } else if host == "www.roblox.com" && path_low.starts_with("/games/") {
+        Some(("Roblox", "roblox", "roblox://".into()))
+    } else if host == "store.epicgames.com" {
+        Some(("Epic Games", "com.epicgames.launcher", "com.epicgames.launcher://store".into()))
+    } else if host == "vscode.dev" {
+        Some(("Visual Studio Code", "vscode", "vscode://".into()))
+    } else {
+        None
+    };
+
+    if let Some((app_name, scheme, deep)) = mapping {
+        if is_windows_protocol_installed(scheme, cache) {
+            return Some((app_name.into(), deep, host, false));
+        }
+    }
+    None
 }
 
 fn load_persisted(path: &PathBuf) -> PersistedState {
@@ -945,6 +1044,7 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "default_browser_prompt_dismissed": state.persisted.default_browser_prompt_dismissed,
         "available_update": state.available_update,
         "pending_cred_prompt": state.pending_cred_prompt,
+        "external_app_prompt": state.external_app_prompt,
         "profiles": state.persisted.profiles,
         "active_profile_id": state.persisted.active_profile_id,
         "auto_detect_accounts": state.persisted.auto_detect_accounts,
@@ -1109,6 +1209,9 @@ fn main() {
         is_default_browser: check_windows_default_browser(),
         available_update: None,
         pending_cred_prompt: None,
+        external_app_prompt: None,
+        dismissed_app_hosts: vec![],
+        protocol_cache: HashMap::new(),
         split_tab_id: None,
         is_maximized: false,
         status_message: None,
@@ -1506,6 +1609,20 @@ fn main() {
                                     st.persisted.history.insert(0, HistoryItem { title, url: url.clone(), timestamp: ts });
                                     st.persisted.history.truncate(200);
                                     save_persisted(&paths.state_file, &st.persisted);
+                                }
+                            }
+                        }
+                        if st.active_tab_id == tab_id && !url.is_empty() {
+                            if let Some((app_name, deep_link, host, auto_open)) = check_windows_app_for_url(&url, &mut st.protocol_cache) {
+                                if auto_open {
+                                    let _ = open::that(&deep_link);
+                                    st.external_app_prompt = None;
+                                } else if !st.dismissed_app_hosts.contains(&host) {
+                                    st.external_app_prompt = Some(ExternalAppPrompt { app_name, deep_link, host });
+                                }
+                            } else if let Some(ref cur) = st.external_app_prompt {
+                                if !url.to_lowercase().contains(&cur.host) {
+                                    st.external_app_prompt = None;
                                 }
                             }
                         }
@@ -2859,6 +2976,23 @@ fn main() {
                         }
                         "dismiss_update" => {
                             state.lock().unwrap().available_update = None;
+                        }
+                        "open_external_app" => {
+                            let link = {
+                                let mut st = state.lock().unwrap();
+                                st.external_app_prompt.take().map(|p| p.deep_link)
+                            };
+                            if let Some(dl) = link {
+                                let _ = open::that(&dl);
+                            }
+                        }
+                        "dismiss_external_app" => {
+                            let mut st = state.lock().unwrap();
+                            if let Some(p) = st.external_app_prompt.take() {
+                                if !st.dismissed_app_hosts.contains(&p.host) {
+                                    st.dismissed_app_hosts.push(p.host);
+                                }
+                            }
                         }
                         "set_remote_config" => {
                             let mut st = state.lock().unwrap();
