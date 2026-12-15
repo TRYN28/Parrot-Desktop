@@ -2107,7 +2107,7 @@
         </svg>
       </button>
       <button class="icon-btn sq" id="btnDownloadsToolbar" title="Descargas recientes"
-        onclick="toggleMenu('downloadsMenu')" style="position:relative;">
+        onclick="if(!(S&&S.active_download)){dlAutoFocusOnly=false;dlJustCompletedId=null;}toggleMenu('downloadsMenu');renderDownloadsPopup();" style="position:relative;">
         <svg id="dlToolbarRing" viewBox="0 0 36 36"
           style="display:none;position:absolute;inset:-2px;width:36px;height:36px;transform:rotate(-90deg);pointer-events:none;">
           <circle cx="18" cy="18" r="15" fill="none" stroke="var(--surface-muted)" stroke-width="2.6" />
@@ -3053,8 +3053,10 @@
 
     let dlAutoFocusOnly = false;
     let dlAutoCloseTimer = null;
+    let dlJustCompletedId = null;
     window.onDownloadStarted = function () {
       dlAutoFocusOnly = true;
+      dlJustCompletedId = null;
       const arr = document.getElementById('dlDropArrow');
       if (arr) {
         arr.classList.remove('anim');
@@ -3071,11 +3073,15 @@
       }, 360);
     };
     window.onDownloadFinished = function () {
-      const arr = document.getElementById('dlDropArrow');
-      if (arr) arr.classList.remove('anim');
+      // Do NOT cut off the drop-arrow animation prematurely — let it complete smoothly!
+      if (S && S.downloads && S.downloads.length) {
+        dlJustCompletedId = S.downloads[0].id || null;
+      }
+      renderDownloadsPopup();
       clearTimeout(dlAutoCloseTimer);
       dlAutoCloseTimer = setTimeout(() => {
         dlAutoFocusOnly = false;
+        dlJustCompletedId = null;
         const m = document.getElementById('downloadsMenu');
         if (m && m.classList.contains('open')) closeMenus();
       }, 60000);
@@ -3112,7 +3118,15 @@
           </div>`;
         return;
       }
+      if (!S.active_download && dlAutoFocusOnly && (S.downloads || []).length) {
+        const latest = (dlJustCompletedId && (S.downloads || []).find(d => d.id === dlJustCompletedId)) || S.downloads[0];
+        if (latest) {
+          dlMenuBody.innerHTML = renderDownloadRowHtml(latest);
+          return;
+        }
+      }
       dlAutoFocusOnly = false;
+      dlJustCompletedId = null;
       const q = (document.getElementById('dlSearchInput')?.value || '').trim().toLowerCase();
       const dls = (S.downloads || []).filter(d => !q || (d.file_name || '').toLowerCase().includes(q));
       dlMenuBody.innerHTML = dls.length
@@ -3764,7 +3778,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.16.0</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.17.0</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }

@@ -46,6 +46,8 @@ enum UserEvent {
     TranslateResult { tab_id: String, translations: Vec<String> },
     YtStreams { url: String, title: String, audio_url: String, video_url: String },
     DownloadProgress(Option<(String, youtube::DownloadProgressInfo)>),
+    NativeDownloadStarted { url: String, file_name: String, dest: PathBuf },
+    NativeDownloadCompleted { url: String, filepath: Option<PathBuf>, success: bool },
     WebDownloadStart { url: String, file_name: String, dest: PathBuf },
     YtFormats(youtube::YouTubeFormatsResult),
     Toast(String),
@@ -114,6 +116,8 @@ struct RuntimeState {
     download_progress: Option<(String, youtube::DownloadProgressInfo)>,
     download_paused: Arc<AtomicBool>,
     download_cancelled: Arc<AtomicBool>,
+    native_dl_done: Arc<AtomicBool>,
+    native_dl_dest: Option<(String, PathBuf)>,
     captured_yt_streams: HashMap<String, (String, String, String)>,
 }
 
@@ -768,6 +772,7 @@ fn create_tab_webview(
     );
 
     let downloads_dir = paths.downloads_dir.clone();
+    let proxy_dl_done = proxy.clone();
     WebViewBuilder::new()
         .with_url(&tab.url)
         .with_incognito(tab.is_incognito)
@@ -858,23 +863,26 @@ fn create_tab_webview(
             }
         })
         .with_download_started_handler(move |url, dest| {
-            let name = dest
+            let raw_name = dest
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| "archivo".to_string());
-            let target = downloads_dir.join(&name);
-            if url.starts_with("http://") || url.starts_with("https://") {
-                let _ = proxy_dl.send_event(UserEvent::WebDownloadStart {
-                    url,
-                    file_name: name,
-                    dest: target,
-                });
-                false
-            } else {
-                *dest = target;
-                true
-            }
+            let (clean_name, target) = unique_download_path(&downloads_dir, &raw_name);
+            *dest = target.clone();
+            let _ = proxy_dl.send_event(UserEvent::NativeDownloadStarted {
+                url,
+                file_name: clean_name,
+                dest: target,
+            });
+            true
+        })
+        .with_download_completed_handler(move |url, filepath, success| {
+            let _ = proxy_dl_done.send_event(UserEvent::NativeDownloadCompleted {
+                url,
+                filepath,
+                success,
+            });
         })
         .build_as_child(window)
         .ok()
@@ -1276,6 +1284,8 @@ fn main() {
         download_progress: None,
         download_paused: Arc::new(AtomicBool::new(false)),
         download_cancelled: Arc::new(AtomicBool::new(false)),
+        native_dl_done: Arc::new(AtomicBool::new(true)),
+        native_dl_dest: None,
         captured_yt_streams: HashMap::new(),
     }));
 
@@ -2019,108 +2029,250 @@ fn main() {
                     }
                     let _ = proxy.send_event(UserEvent::SyncUi);
                 }
-                UserEvent::WebDownloadStart { url, file_name, dest } => {
-                    let (paused_flag, cancel_flag, st_arc, state_file) = {
-                        let st = state.lock().unwrap();
+                UserEvent::NativeDownloadStarted { url, file_name, dest } => {
+                    let done_flag = {
+                        let mut st = state.lock().unwrap();
                         st.download_paused.store(false, Ordering::Relaxed);
                         st.download_cancelled.store(false, Ordering::Relaxed);
-                        (st.download_paused.clone(), st.download_cancelled.clone(), state.clone(), paths.state_file.clone())
+                        st.native_dl_done.store(true, Ordering::Relaxed);
+                        let fresh = Arc::new(AtomicBool::new(false));
+                        st.native_dl_done = fresh.clone();
+                        st.native_dl_dest = Some((file_name.clone(), dest.clone()));
+                        fresh
                     };
                     let p_dl = proxy.clone();
                     let fname = file_name.clone();
                     let _ = p_dl.send_event(UserEvent::DownloadProgress(Some((
                         fname.clone(),
                         youtube::DownloadProgressInfo {
-                            pct: 1,
+                            pct: 2,
+                            speed: String::new(),
+                            detail: "Descargando...".into(),
+                        },
+                    ))));
+                    std::thread::spawn(move || {
+                        let total: u64 = if url.starts_with("http://") || url.starts_with("https://") {
+                            ureq::head(&url)
+                                .timeout(std::time::Duration::from_secs(2))
+                                .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+                                .call()
+                                .ok()
+                                .and_then(|r| r.header("Content-Length").and_then(|s| s.parse().ok()))
+                                .unwrap_or(0)
+                        } else {
+                            0
+                        };
+                        let crdl = PathBuf::from(format!("{}.crdownload", dest.display()));
+                        let start = std::time::Instant::now();
+                        let mut last_tick = std::time::Instant::now();
+                        let mut last_bytes: u64 = 0;
+                        let mut tick_count: u64 = 0;
+                        while !done_flag.load(Ordering::Relaxed) {
+                            std::thread::sleep(std::time::Duration::from_millis(240));
+                            if done_flag.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            tick_count += 1;
+                            let cur_bytes = fs::metadata(&crdl)
+                                .or_else(|_| fs::metadata(&dest))
+                                .map(|m| m.len())
+                                .unwrap_or(0);
+                            let dt = last_tick.elapsed().as_secs_f64().max(0.05);
+                            let bps = ((cur_bytes.saturating_sub(last_bytes)) as f64 / dt) as u64;
+                            last_bytes = cur_bytes;
+                            last_tick = std::time::Instant::now();
+                            let pct = if total > 0 && cur_bytes > 0 {
+                                ((cur_bytes * 100) / total).clamp(2, 99) as u8
+                            } else {
+                                ((tick_count * 4).min(92) as u8).max(3)
+                            };
+                            let spd = if bps >= 1_048_576 {
+                                format!("{:.1} MB/s", bps as f64 / 1_048_576.0)
+                            } else if bps > 0 {
+                                format!("{} KB/s", (bps / 1024).max(1))
+                            } else {
+                                String::new()
+                            };
+                            let fmt_sz = |b: u64| if b >= 1_048_576 { format!("{:.1} MB", b as f64 / 1_048_576.0) } else { format!("{} KB", (b / 1024).max(1)) };
+                            let detail = if total > 0 && cur_bytes > 0 {
+                                let eta = if total > cur_bytes && bps > 0 {
+                                    let rem = (total - cur_bytes) / bps;
+                                    if rem < 60 { format!(", {} s restantes", rem.max(1)) } else { format!(", {} min {} s", rem / 60, rem % 60) }
+                                } else { String::new() };
+                                if spd.is_empty() {
+                                    format!("{} de {}{eta}", fmt_sz(cur_bytes), fmt_sz(total))
+                                } else {
+                                    format!("{spd} - {} de {}{eta}", fmt_sz(cur_bytes), fmt_sz(total))
+                                }
+                            } else if cur_bytes > 0 {
+                                if spd.is_empty() { fmt_sz(cur_bytes) } else { format!("{spd} - {}", fmt_sz(cur_bytes)) }
+                            } else if start.elapsed().as_secs() < 2 {
+                                "Conectando...".into()
+                            } else {
+                                "Descargando archivo...".into()
+                            };
+                            let _ = p_dl.send_event(UserEvent::DownloadProgress(Some((
+                                fname.clone(),
+                                youtube::DownloadProgressInfo { pct, speed: spd, detail },
+                            ))));
+                        }
+                    });
+                }
+                UserEvent::NativeDownloadCompleted { url, filepath, success } => {
+                    let fallback = {
+                        let mut st = state.lock().unwrap();
+                        st.native_dl_done.store(true, Ordering::Relaxed);
+                        st.native_dl_dest.take()
+                    };
+                    let final_path = filepath
+                        .or_else(|| fallback.as_ref().map(|(_, p)| p.clone()))
+                        .unwrap_or_default();
+                    let fname = final_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .or_else(|| fallback.map(|(n, _)| n))
+                        .unwrap_or_else(|| "archivo".to_string());
+                    if success && final_path.exists() {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        {
+                            let mut st = state.lock().unwrap();
+                            st.persisted.downloads.insert(0, DownloadEntry {
+                                id: format!("dl-{now}"),
+                                file_name: fname.clone(),
+                                url: url.clone(),
+                                path: final_path.to_string_lossy().to_string(),
+                                timestamp: now,
+                                removed: false,
+                            });
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        let _ = proxy.send_event(UserEvent::DownloadProgress(None));
+                    } else {
+                        let _ = proxy.send_event(UserEvent::DownloadProgress(None));
+                    }
+                }
+                UserEvent::WebDownloadStart { url, file_name, dest } => {
+                    let (paused_flag, cancel_flag, st_arc, state_file, referer) = {
+                        let st = state.lock().unwrap();
+                        st.download_paused.store(false, Ordering::Relaxed);
+                        st.download_cancelled.store(false, Ordering::Relaxed);
+                        let ref_url = st.tabs.iter().find(|t| t.id == st.active_tab_id).map(|t| t.url.clone()).unwrap_or_default();
+                        (st.download_paused.clone(), st.download_cancelled.clone(), state.clone(), paths.state_file.clone(), ref_url)
+                    };
+                    let dir = dest.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| paths.downloads_dir.clone());
+                    let (fname, dest) = unique_download_path(&dir, &file_name);
+                    let p_dl = proxy.clone();
+                    let _ = p_dl.send_event(UserEvent::DownloadProgress(Some((
+                        fname.clone(),
+                        youtube::DownloadProgressInfo {
+                            pct: 2,
                             speed: String::new(),
                             detail: "Conectando...".into(),
                         },
                     ))));
                     std::thread::spawn(move || {
-                        let resp = ureq::get(&url)
+                        let mut req = ureq::get(&url)
                             .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-                            .call();
-                        let Ok(r) = resp else {
-                            let _ = p_dl.send_event(UserEvent::DownloadProgress(None));
-                            let _ = p_dl.send_event(UserEvent::Toast(format!("No se pudo descargar {fname}")));
-                            return;
-                        };
-                        let total: u64 = r.header("Content-Length").and_then(|s| s.parse().ok()).unwrap_or(0);
-                        let Ok(mut out) = fs::File::create(&dest) else {
-                            let _ = p_dl.send_event(UserEvent::DownloadProgress(None));
-                            return;
-                        };
-                        let mut reader = r.into_reader();
-                        let mut buf = [0u8; 32768];
-                        let mut downloaded: u64 = 0;
-                        let start = std::time::Instant::now();
-                        let mut last_tick = std::time::Instant::now();
-                        let mut last_bytes: u64 = 0;
+                            .set("Accept", "*/*");
+                        if referer.starts_with("http") {
+                            req = req.set("Referer", &referer);
+                        }
+                        let resp = req.call();
+                        let mut ok_saved = false;
                         let mut was_cancelled = false;
+                        if let Ok(r) = resp {
+                            let total: u64 = r.header("Content-Length").and_then(|s| s.parse().ok()).unwrap_or(0);
+                            if let Ok(mut out) = fs::File::create(&dest) {
+                                let mut reader = r.into_reader();
+                                let mut buf = [0u8; 32768];
+                                let mut downloaded: u64 = 0;
+                                let start = std::time::Instant::now();
+                                let mut last_tick = std::time::Instant::now();
+                                let mut last_bytes: u64 = 0;
 
-                        loop {
-                            if cancel_flag.load(Ordering::Relaxed) {
-                                was_cancelled = true;
-                                break;
-                            }
-                            while paused_flag.load(Ordering::Relaxed) {
-                                if cancel_flag.load(Ordering::Relaxed) {
-                                    was_cancelled = true;
-                                    break;
-                                }
-                                std::thread::sleep(std::time::Duration::from_millis(180));
-                            }
-                            if was_cancelled { break; }
-                            match reader.read(&mut buf) {
-                                Ok(0) => break,
-                                Ok(n) => {
-                                    if out.write_all(&buf[..n]).is_err() {
+                                loop {
+                                    if cancel_flag.load(Ordering::Relaxed) {
                                         was_cancelled = true;
                                         break;
                                     }
-                                    downloaded += n as u64;
-                                    if last_tick.elapsed().as_millis() >= 250 {
-                                        let dt = last_tick.elapsed().as_secs_f64().max(0.05);
-                                        let bps = ((downloaded.saturating_sub(last_bytes)) as f64 / dt) as u64;
-                                        last_bytes = downloaded;
-                                        last_tick = std::time::Instant::now();
-                                        let pct = if total > 0 {
-                                            ((downloaded * 100) / total).clamp(1, 99) as u8
-                                        } else {
-                                            ((start.elapsed().as_secs() * 7) % 90 + 5) as u8
-                                        };
-                                        let spd = if bps >= 1_048_576 {
-                                            format!("{:.1} MB/s", bps as f64 / 1_048_576.0)
-                                        } else {
-                                            format!("{} KB/s", (bps / 1024).max(1))
-                                        };
-                                        let fmt_sz = |b: u64| if b >= 1_048_576 { format!("{:.1} MB", b as f64 / 1_048_576.0) } else { format!("{} KB", (b / 1024).max(1)) };
-                                        let eta = if total > downloaded && bps > 0 {
-                                            let rem = (total - downloaded) / bps;
-                                            if rem < 60 { format!(", {} s restantes", rem.max(1)) } else { format!(", {} min {} s", rem / 60, rem % 60) }
-                                        } else { String::new() };
-                                        let detail = if total > 0 {
-                                            format!("{spd} - {} de {}{eta}", fmt_sz(downloaded), fmt_sz(total))
-                                        } else {
-                                            format!("{spd} - {}", fmt_sz(downloaded))
-                                        };
-                                        let _ = p_dl.send_event(UserEvent::DownloadProgress(Some((
-                                            fname.clone(),
-                                            youtube::DownloadProgressInfo { pct, speed: spd, detail },
-                                        ))));
+                                    while paused_flag.load(Ordering::Relaxed) {
+                                        if cancel_flag.load(Ordering::Relaxed) {
+                                            was_cancelled = true;
+                                            break;
+                                        }
+                                        std::thread::sleep(std::time::Duration::from_millis(180));
+                                    }
+                                    if was_cancelled { break; }
+                                    match reader.read(&mut buf) {
+                                        Ok(0) => { ok_saved = true; break; }
+                                        Ok(n) => {
+                                            if out.write_all(&buf[..n]).is_err() {
+                                                was_cancelled = true;
+                                                break;
+                                            }
+                                            downloaded += n as u64;
+                                            if last_tick.elapsed().as_millis() >= 250 {
+                                                let dt = last_tick.elapsed().as_secs_f64().max(0.05);
+                                                let bps = ((downloaded.saturating_sub(last_bytes)) as f64 / dt) as u64;
+                                                last_bytes = downloaded;
+                                                last_tick = std::time::Instant::now();
+                                                let pct = if total > 0 {
+                                                    ((downloaded * 100) / total).clamp(2, 99) as u8
+                                                } else {
+                                                    ((start.elapsed().as_secs() * 7) % 90 + 5) as u8
+                                                };
+                                                let spd = if bps >= 1_048_576 {
+                                                    format!("{:.1} MB/s", bps as f64 / 1_048_576.0)
+                                                } else {
+                                                    format!("{} KB/s", (bps / 1024).max(1))
+                                                };
+                                                let fmt_sz = |b: u64| if b >= 1_048_576 { format!("{:.1} MB", b as f64 / 1_048_576.0) } else { format!("{} KB", (b / 1024).max(1)) };
+                                                let eta = if total > downloaded && bps > 0 {
+                                                    let rem = (total - downloaded) / bps;
+                                                    if rem < 60 { format!(", {} s restantes", rem.max(1)) } else { format!(", {} min {} s", rem / 60, rem % 60) }
+                                                } else { String::new() };
+                                                let detail = if total > 0 {
+                                                    format!("{spd} - {} de {}{eta}", fmt_sz(downloaded), fmt_sz(total))
+                                                } else {
+                                                    format!("{spd} - {}", fmt_sz(downloaded))
+                                                };
+                                                let _ = p_dl.send_event(UserEvent::DownloadProgress(Some((
+                                                    fname.clone(),
+                                                    youtube::DownloadProgressInfo { pct, speed: spd, detail },
+                                                ))));
+                                            }
+                                        }
+                                        Err(_) => { break; }
                                     }
                                 }
-                                Err(_) => {
-                                    was_cancelled = true;
-                                    break;
-                                }
+                                drop(out);
                             }
                         }
-                        drop(out);
-                        if was_cancelled {
+                        if !ok_saved && !was_cancelled {
+                            // Fallback: Windows native curl.exe (handles HTTP/2, system certs, complex redirects)
+                            #[cfg(windows)]
+                            use std::os::windows::process::CommandExt;
+                            let mut cmd = Command::new("curl.exe");
+                            cmd.args([
+                                "-L", "-f", "-sS",
+                                "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                            ]);
+                            if referer.starts_with("http") {
+                                cmd.args(["-e", &referer]);
+                            }
+                            cmd.args(["-o", &dest.to_string_lossy(), &url]);
+                            #[cfg(windows)]
+                            cmd.creation_flags(0x08000000);
+                            if cmd.status().map(|s| s.success()).unwrap_or(false) && dest.exists() {
+                                ok_saved = true;
+                            }
+                        }
+                        if was_cancelled || !ok_saved {
                             let _ = fs::remove_file(&dest);
                             let _ = p_dl.send_event(UserEvent::DownloadProgress(None));
-                            let _ = p_dl.send_event(UserEvent::Toast(format!("Descarga cancelada: {fname}")));
                         } else {
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
                             {
@@ -2136,7 +2288,6 @@ fn main() {
                                 save_persisted(&state_file, &st.persisted);
                             }
                             let _ = p_dl.send_event(UserEvent::DownloadProgress(None));
-                            let _ = p_dl.send_event(UserEvent::Toast(format!("Descargado: {fname}")));
                         }
                     });
                 }
@@ -3608,6 +3759,35 @@ fn main() {
             _ => {}
         }
     });
+}
+
+fn unique_download_path(dir: &std::path::Path, raw_name: &str) -> (String, PathBuf) {
+    let sanitized: String = raw_name
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            other => other,
+        })
+        .collect();
+    let base = sanitized.trim_matches('.').trim().to_string();
+    let base = if base.is_empty() { "archivo".to_string() } else { base };
+    let first = dir.join(&base);
+    if !first.exists() {
+        return (base, first);
+    }
+    let p = std::path::Path::new(&base);
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| base.clone());
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    for i in 1..1000 {
+        let cand_name = format!("{stem} ({i}){ext}");
+        let cand_path = dir.join(&cand_name);
+        if !cand_path.exists() {
+            return (cand_name, cand_path);
+        }
+    }
+    (base, first)
 }
 
 fn build_remote_notch_js(ev: &remote::RemoteNotchEvent) -> String {
