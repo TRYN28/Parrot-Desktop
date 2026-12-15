@@ -20,8 +20,15 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::WindowExtWindows;
 use tao::window::{Fullscreen, Icon, Window, WindowBuilder};
+use windows_sys::Win32::Foundation::POINT;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    keybd_event, mouse_event, KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, VK_DOWN, VK_LEFT, VK_RETURN,
+    VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindow, SetWindowPos, GW_CHILD, HWND_BOTTOM, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    GetCursorPos, GetWindow, SetCursorPos, SetWindowPos, GW_CHILD, HWND_BOTTOM, HWND_TOP,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
 };
 use wry::{Rect, WebView, WebViewBuilder};
 
@@ -1157,6 +1164,7 @@ fn main() {
         port: remote::HTTP_PORT_START,
         media: remote::RemoteMediaSnapshot::default(),
         search_results: vec![],
+        last_connected_client: String::new(),
     }));
     let mut initial_tabs: Vec<BrowserTab> = Vec::new();
     if cli_url.is_none() && persisted.startup_mode == "continue" && !persisted.saved_session_urls.is_empty() {
@@ -1487,19 +1495,97 @@ fn main() {
                             .unwrap_or_else(|| st.active_tab_id.clone())
                     };
                     match action {
+                        remote::RemoteAction::ClientConnected(who) => {
+                            state.lock().unwrap().status_message = Some(format!("Control Remoto conectado: {who}"));
+                            let _ = proxy.send_event(UserEvent::SyncUi);
+                        }
                         remote::RemoteAction::PlayPause => {
                             if let Some(wv) = tab_webviews.get(&target_tid) {
-                                let _ = wv.evaluate_script("(function(){var m=document.querySelector('video,audio');if(m){if(m.paused)m.play();else m.pause();}else{var b=document.querySelector('.ytp-play-button,[aria-label*=\"Play\"],[aria-label*=\"Reproducir\"]');if(b)b.click();}})()");
+                                let _ = wv.evaluate_script("(function(){var m=document.querySelector('video,audio');if(m){if(m.paused)m.play();else m.pause();}else{var b=document.querySelector('.ytp-play-button,ytmusic-player-bar #play-pause-button,[aria-label*=\"Play\"],[aria-label*=\"Reproducir\"]');if(b)b.click();}})()");
                             }
                         }
                         remote::RemoteAction::Next => {
                             if let Some(wv) = tab_webviews.get(&target_tid) {
-                                let _ = wv.evaluate_script("(function(){var b=document.querySelector('.ytp-next-button, .next-button, button[aria-label*=\"Siguiente\"], button[aria-label*=\"Next\"]');if(b)b.click();})()");
+                                let _ = wv.evaluate_script(r#"(function(){
+                                  var b = document.querySelector('ytmusic-player-bar .next-button, .ytp-next-button:not([aria-disabled="true"]), button[data-testid="control-button-skip-forward"], button[aria-label*="Siguiente"], button[aria-label*="Next"]');
+                                  if (b && b.offsetParent !== null) { b.click(); return; }
+                                  var upNext = document.querySelector('ytd-compact-video-renderer a#thumbnail[href*="/watch"], ytd-watch-next-secondary-results-renderer a#thumbnail[href*="/watch"], a.yt-lockup-view-model-wiz__content-image[href*="/watch"]');
+                                  if (upNext && upNext.href) { location.href = upNext.href; return; }
+                                  document.dispatchEvent(new KeyboardEvent('keydown', {key:'N', code:'KeyN', shiftKey:true, keyCode:78, bubbles:true}));
+                                })()"#);
                             }
                         }
                         remote::RemoteAction::Prev => {
                             if let Some(wv) = tab_webviews.get(&target_tid) {
-                                let _ = wv.evaluate_script("(function(){var b=document.querySelector('.ytp-prev-button, .previous-button, button[aria-label*=\"Anterior\"], button[aria-label*=\"Previous\"]');if(b)b.click();else{var m=document.querySelector('video,audio');if(m)m.currentTime=0;}})()");
+                                let _ = wv.evaluate_script(r#"(function(){
+                                  var m = document.querySelector('video,audio');
+                                  if (m && isFinite(m.currentTime) && m.currentTime > 4) { m.currentTime = 0; return; }
+                                  var b = document.querySelector('ytmusic-player-bar .previous-button, .ytp-prev-button:not([aria-disabled="true"]), button[data-testid="control-button-skip-back"], button[aria-label*="Anterior"], button[aria-label*="Previous"]');
+                                  if (b && b.offsetParent !== null) { b.click(); return; }
+                                  if (history.length > 1) { history.back(); return; }
+                                  if (m) m.currentTime = 0;
+                                })()"#);
+                            }
+                        }
+                        remote::RemoteAction::MouseMove(dx, dy) => {
+                            unsafe {
+                                let mut pt = POINT { x: 0, y: 0 };
+                                if GetCursorPos(&mut pt) != 0 {
+                                    SetCursorPos(pt.x + dx, pt.y + dy);
+                                }
+                            }
+                        }
+                        remote::RemoteAction::MouseClick(right) => {
+                            unsafe {
+                                if right {
+                                    mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
+                                    mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
+                                } else {
+                                    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                                    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+                                }
+                            }
+                        }
+                        remote::RemoteAction::MouseScroll(dy) => {
+                            unsafe {
+                                mouse_event(MOUSEEVENTF_WHEEL, 0, 0, dy, 0);
+                            }
+                        }
+                        remote::RemoteAction::KeyNav(k) => {
+                            unsafe {
+                                match k.as_str() {
+                                    "up" => {
+                                        keybd_event(VK_UP as u8, 0, 0, 0);
+                                        keybd_event(VK_UP as u8, 0, KEYEVENTF_KEYUP, 0);
+                                    }
+                                    "down" => {
+                                        keybd_event(VK_DOWN as u8, 0, 0, 0);
+                                        keybd_event(VK_DOWN as u8, 0, KEYEVENTF_KEYUP, 0);
+                                    }
+                                    "left" => {
+                                        keybd_event(VK_LEFT as u8, 0, 0, 0);
+                                        keybd_event(VK_LEFT as u8, 0, KEYEVENTF_KEYUP, 0);
+                                    }
+                                    "right" => {
+                                        keybd_event(VK_RIGHT as u8, 0, 0, 0);
+                                        keybd_event(VK_RIGHT as u8, 0, KEYEVENTF_KEYUP, 0);
+                                    }
+                                    "tab" => {
+                                        keybd_event(VK_TAB as u8, 0, 0, 0);
+                                        keybd_event(VK_TAB as u8, 0, KEYEVENTF_KEYUP, 0);
+                                    }
+                                    "shift_tab" => {
+                                        keybd_event(VK_SHIFT as u8, 0, 0, 0);
+                                        keybd_event(VK_TAB as u8, 0, 0, 0);
+                                        keybd_event(VK_TAB as u8, 0, KEYEVENTF_KEYUP, 0);
+                                        keybd_event(VK_SHIFT as u8, 0, KEYEVENTF_KEYUP, 0);
+                                    }
+                                    "enter" => {
+                                        keybd_event(VK_RETURN as u8, 0, 0, 0);
+                                        keybd_event(VK_RETURN as u8, 0, KEYEVENTF_KEYUP, 0);
+                                    }
+                                    _ => {}
+                                }
                             }
                         }
                         remote::RemoteAction::SeekRel(delta) => {

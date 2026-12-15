@@ -33,10 +33,12 @@ pub struct RemoteRuntimeShared {
     pub port: u16,
     pub media: RemoteMediaSnapshot,
     pub search_results: Vec<RemoteSearchItem>,
+    pub last_connected_client: String,
 }
 
 #[derive(Debug, Clone)]
 pub enum RemoteAction {
+    ClientConnected(String),
     PlayPause,
     Next,
     Prev,
@@ -46,6 +48,10 @@ pub enum RemoteAction {
     SetVolume(f64),
     Back,
     Enter,
+    MouseMove(i32, i32),
+    MouseClick(bool),
+    MouseScroll(i32),
+    KeyNav(String),
     Search(String),
     OpenUrl(String),
 }
@@ -281,6 +287,7 @@ fn handle_http_client<F>(
 
     let mut req_account = String::new();
     let mut req_pin = String::new();
+    let mut req_client = String::new();
     for line in &mut lines {
         if line.is_empty() {
             break;
@@ -291,6 +298,8 @@ fn handle_http_client<F>(
                 req_account = v.trim().to_string();
             } else if kl == "x-parrot-pin" {
                 req_pin = v.trim().to_string();
+            } else if kl == "x-parrot-client" {
+                req_client = v.trim().to_string();
             }
         }
     }
@@ -353,6 +362,27 @@ fn handle_http_client<F>(
         return;
     }
 
+    // Notify Desktop user when a new Android client connects
+    let client_label = if !req_client.is_empty() {
+        req_client.clone()
+    } else if !req_account.is_empty() {
+        req_account.clone()
+    } else {
+        stream.peer_addr().map(|a| a.ip().to_string()).unwrap_or_else(|_| "Parrot Android".into())
+    };
+    let should_notify_connect = {
+        let mut sh = shared.lock().unwrap();
+        if sh.last_connected_client != client_label {
+            sh.last_connected_client = client_label.clone();
+            true
+        } else {
+            false
+        }
+    };
+    if should_notify_connect {
+        on_action(RemoteAction::ClientConnected(client_label));
+    }
+
     if method == "GET" && path == "/status" {
         write_json(
             &mut stream,
@@ -391,6 +421,23 @@ fn handle_http_client<F>(
             "volume" => on_action(RemoteAction::SetVolume(v["value"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0))),
             "back" => on_action(RemoteAction::Back),
             "enter" => on_action(RemoteAction::Enter),
+            "mouse_move" => {
+                let dx = v["dx"].as_i64().unwrap_or(0) as i32;
+                let dy = v["dy"].as_i64().unwrap_or(0) as i32;
+                on_action(RemoteAction::MouseMove(dx, dy));
+            }
+            "mouse_click" => on_action(RemoteAction::MouseClick(false)),
+            "mouse_right_click" => on_action(RemoteAction::MouseClick(true)),
+            "mouse_scroll" => {
+                let dy = v["dy"].as_i64().unwrap_or(0) as i32;
+                on_action(RemoteAction::MouseScroll(dy));
+            }
+            "key_nav" => {
+                let key = v["key"].as_str().unwrap_or("").to_string();
+                if !key.is_empty() {
+                    on_action(RemoteAction::KeyNav(key));
+                }
+            }
             "open_url" => {
                 if let Some(u) = v["url"].as_str() {
                     on_action(RemoteAction::OpenUrl(u.to_string()));
