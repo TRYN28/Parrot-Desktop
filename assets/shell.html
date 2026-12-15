@@ -1598,8 +1598,13 @@
       </div>
     </div>
     <div class="find-bar" id="findBar">
-      <input id="findBarInput" placeholder="Buscar en la página..." onkeydown="if(event.key==='Enter')runFindBar();if(event.key==='Escape')closeFindBar();" />
-      <button class="pill-btn soft" onclick="runFindBar()">Buscar</button>
+      <input id="findBarInput" placeholder="Buscar en la página..." onkeydown="if(event.key==='Enter')runFindBar(event.shiftKey);if(event.key==='Escape')closeFindBar();" />
+      <button class="icon-btn sq" onclick="runFindBar(true)" title="Anterior (Shift+Enter)" style="width:28px;height:28px;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m18 15-6-6-6 6"/></svg>
+      </button>
+      <button class="icon-btn sq" onclick="runFindBar(false)" title="Siguiente (Enter)" style="width:28px;height:28px;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
       <button class="icon-btn sq" onclick="closeFindBar()" title="Cerrar">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
@@ -2298,9 +2303,9 @@
       fb.classList.remove('open');
       reportTopHeight();
     }
-    function runFindBar() {
+    function runFindBar(backwards = false) {
       const inp = document.getElementById('findBarInput');
-      if (inp && inp.value.trim()) sendIpc('find_in_page', { q: inp.value.trim() });
+      if (inp && inp.value.trim()) sendIpc('find_in_page', { q: inp.value.trim(), backwards: !!backwards });
     }
 
     function toggleDlSearch() {
@@ -2411,15 +2416,43 @@
         : `<div style="font-size:12.5px;color:var(--text-muted);padding:18px 8px;text-align:center;">No hay archivos descargados</div>`;
     }
 
+    let dlTabCategory = 'all';
+    function dlFileCategory(name) {
+      const n = String(name || '').toLowerCase();
+      if (/\.(mp3|m4a|wav|flac|opus|ogg|aac)$/.test(n)) return 'audio';
+      if (/\.(mp4|mkv|webm|mov|avi)$/.test(n)) return 'video';
+      if (/\.(exe|msi|apk|xapk)$/.test(n)) return 'apps';
+      if (/\.(png|jpg|jpeg|webp|gif|svg)$/.test(n)) return 'images';
+      if (/\.(pdf|doc|docx|xls|xlsx|ppt|txt|csv|json)$/.test(n)) return 'docs';
+      return 'archives';
+    }
+    function formatDeskBytes(b) {
+      const n = Number(b || 0);
+      if (!n) return '';
+      if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+      if (n >= 1024) return Math.round(n / 1024) + ' KB';
+      return n + ' B';
+    }
     function renderDownloadsTab() {
       if (!S) return;
       const listEl = document.getElementById('dlTabList');
       if (!listEl) return;
       const q = (document.getElementById('dlTabSearchInput')?.value || '').trim().toLowerCase();
-      const dls = (S.downloads || []).filter(d => !q || (d.file_name || '').toLowerCase().includes(q));
-      listEl.innerHTML = dls.length
-        ? dls.map(d => `<div class="cs-card" style="padding:4px 6px;">${renderDownloadRowHtml(d)}</div>`).join('')
-        : `<div class="cs-card" style="padding:28px;text-align:center;color:var(--text-muted);">No hay archivos descargados todavía.</div>`;
+      const cats = [
+        ['all', 'Todo'], ['audio', 'Audio'], ['video', 'Video'],
+        ['apps', 'Apps'], ['docs', 'Docs'], ['images', 'Imágenes'], ['archives', 'Archivos']
+      ];
+      const chipsHtml = `<div class="seg-row" style="margin-bottom:12px;flex-wrap:wrap;gap:6px;">` +
+        cats.map(([k, lbl]) => `<button class="seg-chip ${dlTabCategory === k ? 'active' : ''}" onclick="dlTabCategory='${k}';renderDownloadsTab()">${lbl}</button>`).join('') +
+        `</div>`;
+      const dls = (S.downloads || []).filter(d => {
+        const qOk = !q || (d.file_name || '').toLowerCase().includes(q);
+        const cOk = dlTabCategory === 'all' || dlFileCategory(d.file_name) === dlTabCategory;
+        return qOk && cOk;
+      });
+      listEl.innerHTML = chipsHtml + (dls.length
+        ? dls.map(d => `<div class="cs-card" style="padding:4px 6px;">${renderDownloadRowHtml(d)}${d.size_bytes ? `<div style="font-size:11px;color:var(--text-muted);padding:0 12px 6px 50px;">${formatDeskBytes(d.size_bytes)}</div>` : ''}</div>`).join('')
+        : `<div class="cs-card" style="padding:28px;text-align:center;color:var(--text-muted);">No hay archivos descargados en esta categoría.</div>`);
     }
 
     function openOverlay(name) {
@@ -2822,9 +2855,16 @@
       let html = '';
       if (sec === 'privacy' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Privacidad y seguridad</div><div class="cs-card">
-          <button class="cs-row clickable" onclick="sendIpc('clear_data')"><div class="cs-row-ico">${ico.trash}</div><div class="cs-row-main"><div class="cs-row-title">Eliminar datos</div><div class="cs-row-sub">Elimina el historial, las cookies, la caché y más</div></div>${ico.chevron}</button>
-          <button class="cs-row clickable" onclick="sendIpc('export_backup')"><div class="cs-row-ico">${ico.privacy}</div><div class="cs-row-main"><div class="cs-row-title">Respaldo de configuración JSON</div><div class="cs-row-sub">Exporta tus marcadores, contraseñas y preferencias</div></div>${ico.chevron}</button>
           <div class="cs-row"><div class="cs-row-ico">${ico.privacy}</div><div class="cs-row-main"><div class="cs-row-title">Bloqueador AdDock integrado</div><div class="cs-row-sub">Bloquea anuncios, pop-ups y rastreadores</div></div><label class="sw"><input type="checkbox" ${S.adblock_enabled ? 'checked' : ''} onchange="sendIpc('set_adblock',{enabled:this.checked})" /><span></span></label></div>
+          <button class="cs-row clickable" onclick="sendIpc('export_backup')"><div class="cs-row-ico">${ico.privacy}</div><div class="cs-row-main"><div class="cs-row-title">Respaldo de configuración JSON</div><div class="cs-row-sub">Exporta tus marcadores, contraseñas y preferencias</div></div>${ico.chevron}</button>
+        </div>
+        <div class="cs-card" style="padding:14px 16px;display:flex;flex-direction:column;gap:8px;">
+          <div style="font-size:14px;font-weight:700;">Borrar datos de navegación (Chrome / Edge)</div>
+          <div class="cs-row" style="padding:6px 0;"><div class="cs-row-main"><div class="cs-row-title">Historial de navegación</div></div><label class="sw"><input type="checkbox" id="clrHist" checked /><span></span></label></div>
+          <div class="cs-row" style="padding:6px 0;"><div class="cs-row-main"><div class="cs-row-title">Cookies y almacenamiento del sitio actual</div></div><label class="sw"><input type="checkbox" id="clrCookies" /><span></span></label></div>
+          <div class="cs-row" style="padding:6px 0;"><div class="cs-row-main"><div class="cs-row-title">Historial de descargas</div></div><label class="sw"><input type="checkbox" id="clrDl" /><span></span></label></div>
+          <div class="cs-row" style="padding:6px 0;"><div class="cs-row-main"><div class="cs-row-title">Contraseñas guardadas</div></div><label class="sw"><input type="checkbox" id="clrCreds" /><span></span></label></div>
+          <button class="pill-btn danger" style="align-self:flex-start;margin-top:4px;" onclick="sendIpc('clear_data_granular',{history:document.getElementById('clrHist').checked,cookies:document.getElementById('clrCookies').checked,downloads:document.getElementById('clrDl').checked,credentials:document.getElementById('clrCreds').checked})">Borrar datos seleccionados</button>
         </div></div>`;
       }
       if (sec === 'appearance' || sec === 'all') {
@@ -2999,7 +3039,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.9.0</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.10.0</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }

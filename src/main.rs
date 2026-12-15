@@ -975,7 +975,18 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "bookmarks": state.persisted.bookmarks,
         "history": state.persisted.history,
         "credentials": state.persisted.credentials,
-        "downloads": state.persisted.downloads,
+        "downloads": state.persisted.downloads.iter().map(|d| {
+            let sz = fs::metadata(&d.path).map(|m| m.len()).unwrap_or(0);
+            json!({
+                "id": d.id,
+                "file_name": d.file_name,
+                "url": d.url,
+                "path": d.path,
+                "timestamp": d.timestamp,
+                "removed": d.removed,
+                "size_bytes": sz
+            })
+        }).collect::<Vec<_>>(),
         "status_message": state.status_message,
         "download_progress": state.download_progress.as_ref().map(|(_, p)| p.pct),
         "active_download": state.download_progress.as_ref().map(|(name, p)| json!({
@@ -2632,6 +2643,26 @@ fn main() {
                             save_persisted(&paths.state_file, &st.persisted);
                             st.status_message = Some("Historial limpiado".into());
                         }
+                        "clear_data_granular" => {
+                            let clr_hist = v["history"].as_bool().unwrap_or(false);
+                            let clr_dl = v["downloads"].as_bool().unwrap_or(false);
+                            let clr_creds = v["credentials"].as_bool().unwrap_or(false);
+                            let clr_cookies = v["cookies"].as_bool().unwrap_or(false);
+                            let tid = {
+                                let mut st = state.lock().unwrap();
+                                if clr_hist { st.persisted.history.clear(); }
+                                if clr_dl { st.persisted.downloads.clear(); }
+                                if clr_creds { st.persisted.credentials.clear(); }
+                                save_persisted(&paths.state_file, &st.persisted);
+                                st.status_message = Some("Datos seleccionados eliminados".into());
+                                st.active_tab_id.clone()
+                            };
+                            if clr_cookies {
+                                if let Some(wv) = tab_webviews.get(&tid) {
+                                    let _ = wv.evaluate_script("document.cookie.split(';').forEach(function(c){document.cookie=c.trim().split('=')[0]+'=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';});try{localStorage.clear();sessionStorage.clear();}catch(_){}");
+                                }
+                            }
+                        }
                         "export_backup" => {
                             let st = state.lock().unwrap();
                             let out = paths.downloads_dir.join("parrot_backup.json");
@@ -2643,10 +2674,11 @@ fn main() {
                         }
                         "find_in_page" => {
                             let q = v["q"].as_str().unwrap_or("");
+                            let backwards = v["backwards"].as_bool().unwrap_or(false);
                             let tid = state.lock().unwrap().active_tab_id.clone();
                             if let Some(wv) = tab_webviews.get(&tid) {
                                 let esc = serde_json::to_string(q).unwrap_or_default();
-                                let _ = wv.evaluate_script(&format!("window.find({esc});"));
+                                let _ = wv.evaluate_script(&format!("window.find({esc}, false, {backwards}, true);"));
                             }
                         }
                         "reader_mode" => {
