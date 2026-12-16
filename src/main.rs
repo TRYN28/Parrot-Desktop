@@ -67,6 +67,7 @@ enum UserEvent {
         volume: f64,
     },
     RemoteCmd(remote::RemoteAction),
+    ExternalOpenUrl(String),
     SyncUi,
 }
 
@@ -1342,10 +1343,11 @@ fn main() {
     let mut cli_pos: Option<(i32, i32)> = None;
     let mut idx = 1;
     while idx < args.len() {
-        if args[idx] == "--url" && idx + 1 < args.len() {
-            cli_url = Some(args[idx + 1].clone());
+        let arg = args[idx].trim();
+        if arg == "--url" && idx + 1 < args.len() {
+            cli_url = Some(args[idx + 1].trim().to_string());
             idx += 2;
-        } else if args[idx] == "--pos" && idx + 1 < args.len() {
+        } else if arg == "--pos" && idx + 1 < args.len() {
             let parts: Vec<&str> = args[idx + 1].split(',').collect();
             if parts.len() == 2 {
                 if let (Ok(x), Ok(y)) = (parts[0].parse::<i32>(), parts[1].parse::<i32>()) {
@@ -1353,8 +1355,40 @@ fn main() {
                 }
             }
             idx += 2;
+        } else if cli_url.is_none() && !arg.starts_with('-') && !arg.is_empty() {
+            let low = arg.to_lowercase();
+            if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("file://") {
+                cli_url = Some(arg.to_string());
+            } else if low.ends_with(".html") || low.ends_with(".htm") || low.ends_with(".pdf") || low.ends_with(".svg") {
+                let norm = arg.replace('\\', "/");
+                cli_url = Some(format!("file:///{}", norm.trim_start_matches('/')));
+            }
+            idx += 1;
         } else {
             idx += 1;
+        }
+    }
+
+    // Single-instance handoff: if another Parrot Desktop window is already running
+    // and Windows opened an external link (without --pos detach), forward the URL to it!
+    if cli_pos.is_none() {
+        if let Some(ref open_u) = cli_url {
+            if let Ok(mut stream) = std::net::TcpStream::connect_timeout(
+                &"127.0.0.1:47819".parse().unwrap(),
+                std::time::Duration::from_millis(250),
+            ) {
+                let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(400)));
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(400)));
+                let msg = format!("OPEN {open_u}\n");
+                if stream.write_all(msg.as_bytes()).is_ok() {
+                    let mut ack = [0u8; 8];
+                    if let Ok(n) = stream.read(&mut ack) {
+                        if n >= 2 && &ack[..2] == b"OK" {
+                            return;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1400,7 +1434,7 @@ fn main() {
         last_mouse_notch_ms: 0,
     }));
     let mut initial_tabs: Vec<BrowserTab> = Vec::new();
-    if cli_url.is_none() && persisted.startup_mode == "continue" && !persisted.saved_session_urls.is_empty() {
+    if persisted.startup_mode == "continue" && !persisted.saved_session_urls.is_empty() && cli_pos.is_none() {
         let mut restored_idx = 0usize;
         for u in persisted.saved_session_urls.iter().take(12) {
             if is_direct_download_url(u) {
@@ -1423,12 +1457,29 @@ fn main() {
             });
         }
     }
-    if initial_tabs.is_empty() {
-        let first_url = cli_url.unwrap_or_else(|| "parrot://newtab".to_string());
+    let mut active_initial_idx = 0usize;
+    if let Some(ext_url) = cli_url {
+        let new_id = format!("tab-{}", initial_tabs.len() + 1);
+        initial_tabs.push(BrowserTab {
+            id: new_id,
+            title: ext_url.clone(),
+            url: ext_url,
+            is_incognito: false,
+            is_desktop: false,
+            is_loading: false,
+            is_pinned: false,
+            is_muted: false,
+            is_playing_audio: false,
+            favicon: String::new(),
+            group_id: None,
+            is_sleeping: false,
+        });
+        active_initial_idx = initial_tabs.len() - 1;
+    } else if initial_tabs.is_empty() {
         initial_tabs.push(BrowserTab {
             id: "tab-1".into(),
             title: "Inicio".into(),
-            url: first_url,
+            url: "parrot://newtab".to_string(),
             is_incognito: false,
             is_desktop: false,
             is_loading: false,
@@ -1440,7 +1491,7 @@ fn main() {
             is_sleeping: false,
         });
     }
-    let first_tab = initial_tabs[0].clone();
+    let first_tab = initial_tabs[active_initial_idx].clone();
 
     let state = Arc::new(Mutex::new(RuntimeState {
         persisted,
@@ -1476,6 +1527,29 @@ fn main() {
         let proxy_rem = proxy.clone();
         remote::start_remote_servers(remote_shared.clone(), move |action| {
             let _ = proxy_rem.send_event(UserEvent::RemoteCmd(action));
+        });
+    }
+    // Single-instance listener so external links opened via Windows default browser
+    // open cleanly in a new tab inside this running Parrot window
+    {
+        let proxy_ext = proxy.clone();
+        std::thread::spawn(move || {
+            if let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:47819") {
+                for mut stream in listener.incoming().flatten() {
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                    let mut buf = [0u8; 4096];
+                    if let Ok(n) = stream.read(&mut buf) {
+                        let line = String::from_utf8_lossy(&buf[..n]).trim().to_string();
+                        if let Some(url) = line.strip_prefix("OPEN ") {
+                            let clean = url.trim().to_string();
+                            if !clean.is_empty() {
+                                let _ = proxy_ext.send_event(UserEvent::ExternalOpenUrl(clean));
+                            }
+                            let _ = stream.write_all(b"OK\n");
+                        }
+                    }
+                }
+            }
         });
     }
 
@@ -1726,6 +1800,49 @@ fn main() {
                             sh.media.volume = volume;
                         }
                     }
+                }
+                UserEvent::ExternalOpenUrl(url) => {
+                    let new_id = format!(
+                        "tab-{}",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis())
+                            .unwrap_or(0)
+                    );
+                    let new_tab = BrowserTab {
+                        id: new_id.clone(),
+                        title: url.clone(),
+                        url: url.clone(),
+                        is_incognito: false,
+                        is_desktop: false,
+                        is_loading: true,
+                        is_pinned: false,
+                        is_muted: false,
+                        is_playing_audio: false,
+                        favicon: String::new(),
+                        group_id: None,
+                        is_sleeping: false,
+                    };
+                    let (ua, tr, zoom) = {
+                        let mut st = state.lock().unwrap();
+                        st.tabs.push(new_tab.clone());
+                        st.active_tab_id = new_id.clone();
+                        st.overlay = "none".into();
+                        st.menu_open = false;
+                        let ua = ua_string(&st.persisted.ua_profile, &url, false).to_string();
+                        let (_, tr, _) = layout_bounds(&window, &st);
+                        (ua, tr, st.persisted.text_zoom)
+                    };
+                    if let Some(wv) = create_tab_webview(&window, &new_tab, &ua, &paths, proxy.clone(), tr) {
+                        let _ = wv.zoom(zoom as f64 / 100.0);
+                        for (tid, existing) in tab_webviews.iter() {
+                            let _ = existing.set_visible(tid == &new_id);
+                        }
+                        tab_webviews.insert(new_id.clone(), wv);
+                    }
+                    window.set_minimized(false);
+                    window.set_focus();
+                    let _ = proxy.send_event(UserEvent::SyncUi);
                 }
                 UserEvent::RemoteCmd(action) => {
                     // Find media-playing tab first, otherwise active tab
