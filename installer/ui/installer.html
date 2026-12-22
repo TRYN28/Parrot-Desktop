@@ -1,0 +1,861 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Instalador de Parrot Browser</title>
+  <style>
+    :root {
+      --bg: #101215;
+      --surface: #16191E;
+      --surface-elev: #1D2128;
+      --surface-hover: #252A33;
+      --hairline: #262B34;
+      --text: #F4F6F8;
+      --muted: #98A2B3;
+      --accent: #16A34A;
+      --accent-soft: #142B20;
+      --accent-text: #4ADE80;
+      --btn-primary-bg: #F4F6F8;
+      --btn-primary-fg: #101215;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+
+    .shell {
+      display: grid;
+      grid-template-columns: 376px 1fr;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+    }
+
+    /* Left Hyperrealistic Studio Panel (ZERO gradients) */
+    .hero {
+      position: relative;
+      height: 100%;
+      background: #0D0F12;
+      overflow: hidden;
+      border-right: 1px solid var(--hairline);
+    }
+
+    .hero-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scale(1.03);
+      animation: heroBreath 14s ease-in-out infinite alternate;
+    }
+
+    @keyframes heroBreath {
+      from { transform: scale(1.02); }
+      to { transform: scale(1.07); }
+    }
+
+    .hero-scrim-top {
+      position: absolute;
+      top: 18px;
+      left: 18px;
+      right: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      z-index: 3;
+    }
+
+    .brand-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: rgba(16, 18, 21, 0.84);
+      backdrop-filter: blur(14px);
+      padding: 8px 13px 8px 9px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+      animation: fadeSlideDown 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .brand-chip img {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      display: block;
+    }
+
+    .brand-chip .b-name {
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+      color: var(--text);
+    }
+
+    .brand-chip .b-ver {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent-text);
+      background: var(--accent-soft);
+      padding: 2px 7px;
+      border-radius: 7px;
+    }
+
+    .hero-footer {
+      position: absolute;
+      left: 18px;
+      right: 18px;
+      bottom: 18px;
+      z-index: 3;
+      background: rgba(16, 18, 21, 0.86);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 16px;
+      padding: 13px 15px;
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5);
+      animation: fadeSlideUp 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
+    }
+
+    .hero-footer-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 3px;
+    }
+
+    .hero-footer-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
+    /* Right Interactive Workspace */
+    .main {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      background: var(--bg);
+      position: relative;
+    }
+
+    .titlebar {
+      height: 46px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px 0 26px;
+      cursor: default;
+    }
+
+    .steps-dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .s-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 99px;
+      background: var(--surface-hover);
+      transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1), background 0.25s ease;
+    }
+
+    .s-dot.active {
+      width: 24px;
+      background: var(--accent);
+    }
+
+    .s-dot.done {
+      background: var(--accent-text);
+    }
+
+    .win-btns {
+      display: flex;
+      gap: 4px;
+    }
+
+    .win-btn {
+      width: 32px;
+      height: 30px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background 0.16s ease, color 0.16s ease;
+    }
+
+    .win-btn:hover {
+      background: var(--surface-elev);
+      color: var(--text);
+    }
+
+    .win-btn.close:hover {
+      background: #DC2626;
+      color: #FFFFFF;
+    }
+
+    .stage {
+      flex: 1;
+      position: relative;
+      padding: 12px 30px 26px 30px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .step {
+      display: none;
+      flex-direction: column;
+      height: 100%;
+      animation: stepEnter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .step.active {
+      display: flex;
+    }
+
+    @keyframes stepEnter {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes fadeSlideDown {
+      from { opacity: 0; transform: translateY(-10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(12px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .logo-header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .logo-box {
+      width: 54px;
+      height: 54px;
+      border-radius: 15px;
+      background: var(--surface);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+      animation: logoPop 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .logo-box img {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+    }
+
+    @keyframes logoPop {
+      0% { opacity: 0; transform: scale(0.84) rotate(-6deg); }
+      100% { opacity: 1; transform: scale(1) rotate(0deg); }
+    }
+
+    h1 {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.35px;
+      line-height: 1.2;
+      color: var(--text);
+    }
+
+    .subtitle {
+      font-size: 13.5px;
+      color: var(--muted);
+      line-height: 1.5;
+      margin-top: 4px;
+    }
+
+    .feat-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .feat-card {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      background: var(--surface);
+      padding: 13px 15px;
+      border-radius: 14px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+
+    .feat-card:hover {
+      background: var(--surface-elev);
+      transform: translateX(3px);
+    }
+
+    .feat-ico {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: var(--surface-elev);
+      color: var(--accent-text);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .feat-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .feat-desc {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .spacer { flex: 1; }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .btn {
+      border: none;
+      border-radius: 12px;
+      padding: 11px 20px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease, opacity 0.18s ease;
+    }
+
+    .btn:active { transform: scale(0.97); }
+
+    .btn-primary {
+      background: var(--btn-primary-bg);
+      color: var(--btn-primary-fg);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    }
+
+    .btn-primary:hover { background: #FFFFFF; }
+
+    .btn-accent {
+      background: var(--accent);
+      color: #FFFFFF;
+      box-shadow: 0 6px 18px rgba(22, 163, 74, 0.28);
+    }
+
+    .btn-accent:hover { background: #15803D; }
+
+    .btn-soft {
+      background: var(--surface-elev);
+      color: var(--text);
+    }
+
+    .btn-soft:hover { background: var(--surface-hover); }
+
+    /* Step 2: Options */
+    .field-lbl {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 7px;
+      display: block;
+    }
+
+    .path-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+
+    .path-input {
+      flex: 1;
+      border: none;
+      border-radius: 11px;
+      background: var(--surface);
+      color: var(--text);
+      padding: 11px 13px;
+      font-size: 12.5px;
+      font-family: "Consolas", "Cascadia Code", monospace;
+      outline: none;
+    }
+
+    .opt-group {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .opt-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--surface);
+      padding: 13px 15px;
+      border-radius: 13px;
+      cursor: pointer;
+      transition: background 0.16s ease;
+    }
+
+    .opt-row:hover { background: var(--surface-elev); }
+
+    .switch {
+      width: 40px;
+      height: 22px;
+      border-radius: 99px;
+      background: var(--surface-hover);
+      position: relative;
+      transition: background 0.2s ease;
+      flex-shrink: 0;
+    }
+
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #E5E7EB;
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .switch.on { background: var(--accent); }
+    .switch.on::after { transform: translateX(18px); background: #FFFFFF; }
+
+    /* Step 3: Installing */
+    .progress-wrap {
+      margin-top: 22px;
+      background: var(--surface);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    }
+
+    .prog-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 11px;
+    }
+
+    .prog-status {
+      font-size: 13px;
+      color: var(--text);
+      font-weight: 600;
+      max-width: 340px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .prog-pct {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--accent-text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .prog-track {
+      width: 100%;
+      height: 10px;
+      border-radius: 99px;
+      background: var(--surface-elev);
+      overflow: hidden;
+    }
+
+    .prog-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 99px;
+      background: var(--accent);
+      transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .rotating-tip {
+      margin-top: 18px;
+      background: var(--surface);
+      border-radius: 15px;
+      padding: 16px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-height: 82px;
+      transition: opacity 0.3s ease;
+    }
+
+    /* Step 4: Done */
+    .done-center {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 8px 10px;
+    }
+
+    .check-circle {
+      width: 76px;
+      height: 76px;
+      border-radius: 50%;
+      background: var(--accent-soft);
+      display: grid;
+      place-items: center;
+      margin-bottom: 18px;
+      animation: checkPop 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    @keyframes checkPop {
+      0% { transform: scale(0.6); opacity: 0; }
+      70% { transform: scale(1.06); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    .check-path {
+      stroke-dasharray: 48;
+      stroke-dashoffset: 48;
+      animation: drawCheck 0.5s ease 0.22s forwards;
+    }
+
+    @keyframes drawCheck {
+      to { stroke-dashoffset: 0; }
+    }
+
+    .err-box {
+      display: none;
+      margin-top: 14px;
+      background: #2C1517;
+      color: #FCA5A5;
+      padding: 12px 14px;
+      border-radius: 12px;
+      font-size: 12.5px;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- Left Hyperrealistic Visual Hero -->
+    <div class="hero">
+      <img class="hero-img" src="/hero.jpg" alt="Parrot Studio" />
+      <div class="hero-scrim-top">
+        <div class="brand-chip">
+          <img src="/logo.png" alt="Parrot" />
+          <span class="b-name">Parrot</span>
+          <span class="b-ver">v__APP_VERSION__</span>
+        </div>
+      </div>
+      <div class="hero-footer">
+        <div class="hero-footer-title">Arquitectura nativa en Rust</div>
+        <div class="hero-footer-sub">Arranque instantáneo, bloqueo nativo de 5 modos, descargas multimedia integradas y control remoto con Android.</div>
+      </div>
+    </div>
+
+    <!-- Right Interactive Installer -->
+    <div class="main">
+      <div class="titlebar" onmousedown="if(event.target.closest('.win-btns')) return; send('drag');">
+        <div class="steps-dots">
+          <div class="s-dot active" id="dot0"></div>
+          <div class="s-dot" id="dot1"></div>
+          <div class="s-dot" id="dot2"></div>
+          <div class="s-dot" id="dot3"></div>
+        </div>
+        <div class="win-btns">
+          <button class="win-btn" title="Minimizar" onclick="send('minimize')">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 6h8"/></svg>
+          </button>
+          <button class="win-btn close" title="Cerrar" onclick="send('close')">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="stage">
+        <!-- STEP 0: WELCOME -->
+        <section class="step active" id="step0">
+          <div class="logo-header">
+            <div class="logo-box">
+              <img src="/logo.png" alt="Parrot" />
+            </div>
+            <div>
+              <h1>Bienvenido a Parrot</h1>
+              <div class="subtitle">Listo para instalar Parrot Browser v__APP_VERSION__ en tu PC.</div>
+            </div>
+          </div>
+
+          <div class="feat-list">
+            <div class="feat-card">
+              <div class="feat-ico">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5.5c0 4.5 3 8.4 7 9.5 4-1.1 7-5 7-9.5V6l-7-3z"/><path d="m9.2 12 2 2 3.8-4"/></svg>
+              </div>
+              <div>
+                <div class="feat-title">Escudo Nativo de 5 modos</div>
+                <div class="feat-desc">Bloqueo programado 100% nativo con 4 modos de respaldo instantáneos.</div>
+              </div>
+            </div>
+
+            <div class="feat-card">
+              <div class="feat-ico">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+              </div>
+              <div>
+                <div class="feat-title">Descargador multimedia integrado</div>
+                <div class="feat-desc">Video y audio con carátula y metadatos, incluido sin dependencias externas.</div>
+              </div>
+            </div>
+
+            <div class="feat-card">
+              <div class="feat-ico">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+              </div>
+              <div>
+                <div class="feat-title">Inicio personalizable y temas automáticos</div>
+                <div class="feat-desc">Fondos con video, GIF o enlace y detección automática del color de la interfaz.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="spacer"></div>
+          <div class="actions">
+            <button class="btn btn-soft" onclick="goStep(1)">Personalizar</button>
+            <button class="btn btn-primary" onclick="beginInstall()">
+              <span>Instalar ahora</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+            </button>
+          </div>
+        </section>
+
+        <!-- STEP 1: CUSTOMIZE -->
+        <section class="step" id="step1">
+          <h1>Opciones de instalación</h1>
+          <div class="subtitle" style="margin-bottom:18px;">Elige la carpeta y los accesos directos para Parrot Browser.</div>
+
+          <label class="field-lbl" for="dirInput">Carpeta de destino</label>
+          <div class="path-row">
+            <input id="dirInput" class="path-input" readonly />
+            <button class="btn btn-soft" style="padding:10px 14px;" onclick="send('pick_dir')">Examinar</button>
+          </div>
+
+          <div class="opt-group">
+            <div class="opt-row" onclick="toggleOpt('desktop')">
+              <div>
+                <div class="feat-title">Acceso directo en el Escritorio</div>
+                <div class="feat-desc">Crea un icono de Parrot directamente en tu escritorio.</div>
+              </div>
+              <div class="switch on" id="swDesktop"></div>
+            </div>
+
+            <div class="opt-row" onclick="toggleOpt('startmenu')">
+              <div>
+                <div class="feat-title">Acceso directo en el Menú Inicio</div>
+                <div class="feat-desc">Encuentra Parrot rápidamente desde la búsqueda de Windows.</div>
+              </div>
+              <div class="switch on" id="swStartmenu"></div>
+            </div>
+          </div>
+
+          <div class="spacer"></div>
+          <div class="actions">
+            <button class="btn btn-soft" onclick="goStep(0)">Atrás</button>
+            <button class="btn btn-accent" onclick="beginInstall()">Instalar Parrot</button>
+          </div>
+        </section>
+
+        <!-- STEP 2: INSTALLING -->
+        <section class="step" id="step2">
+          <h1>Instalando Parrot Browser</h1>
+          <div class="subtitle">Esto tomará solo unos segundos. No cierres esta ventana.</div>
+
+          <div class="progress-wrap">
+            <div class="prog-head">
+              <div class="prog-status" id="progStatus">Preparando archivos...</div>
+              <div class="prog-pct" id="progPct">0%</div>
+            </div>
+            <div class="prog-track">
+              <div class="prog-fill" id="progFill"></div>
+            </div>
+          </div>
+
+          <div class="rotating-tip" id="tipBox">
+            <div class="feat-ico">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/></svg>
+            </div>
+            <div>
+              <div class="feat-title" id="tipTitle">Actualizaciones automáticas</div>
+              <div class="feat-desc" id="tipDesc">Parrot detecta nuevas versiones automáticamente para mantenerte al día.</div>
+            </div>
+          </div>
+
+          <div class="err-box" id="errBox"></div>
+
+          <div class="spacer"></div>
+          <div class="actions" id="errActions" style="display:none;">
+            <button class="btn btn-soft" onclick="goStep(1)">Volver</button>
+            <button class="btn btn-primary" onclick="beginInstall()">Reintentar</button>
+          </div>
+        </section>
+
+        <!-- STEP 3: COMPLETE -->
+        <section class="step" id="step3">
+          <div class="done-center">
+            <div class="check-circle">
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                <path class="check-path" d="M5 12.5 10 17.5 19 7.5" />
+              </svg>
+            </div>
+            <h1>¡Parrot está listo!</h1>
+            <div class="subtitle" style="max-width:380px;margin-top:8px;">
+              La instalación de <b>Parrot Browser v__APP_VERSION__</b> finalizó sin errores. Ya puedes empezar a navegar.
+            </div>
+          </div>
+
+          <div class="actions">
+            <button class="btn btn-soft" onclick="send('close')">Cerrar</button>
+            <button class="btn btn-accent" onclick="launchParrot()">
+              <span>Abrir Parrot ahora</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      step: 0,
+      installDir: __DEFAULT_DIR_JSON__,
+      desktop: true,
+      startmenu: true,
+      installedExe: ""
+    };
+
+    document.getElementById('dirInput').value = state.installDir;
+
+    function send(cmd, extra) {
+      try {
+        window.ipc.postMessage(JSON.stringify(Object.assign({ cmd }, extra || {})));
+      } catch (_) {}
+    }
+
+    function goStep(n) {
+      state.step = n;
+      for (let i = 0; i < 4; i++) {
+        const el = document.getElementById('step' + i);
+        const dot = document.getElementById('dot' + i);
+        if (el) el.classList.toggle('active', i === n);
+        if (dot) {
+          dot.classList.toggle('active', i === n);
+          dot.classList.toggle('done', i < n);
+        }
+      }
+    }
+
+    function toggleOpt(key) {
+      state[key] = !state[key];
+      const sw = document.getElementById(key === 'desktop' ? 'swDesktop' : 'swStartmenu');
+      if (sw) sw.classList.toggle('on', state[key]);
+    }
+
+    window.__onDirPicked = function(dir) {
+      state.installDir = dir;
+      document.getElementById('dirInput').value = dir;
+    };
+
+    const tips = [
+      ["Escudo Nativo de 5 modos", "Cambia entre 5 motores independientes de bloqueo directamente desde la barra superior."],
+      ["Control Remoto Android ↔ PC", "Controla la música, búsqueda y puntero de tu PC desde Parrot en tu teléfono."],
+      ["Fondos multimedia en Inicio", "Sube videos, GIFs o pega enlaces de YouTube con sonido opcional y color automático."]
+    ];
+    let tipIdx = 0;
+    let tipTimer = null;
+
+    function beginInstall() {
+      document.getElementById('errBox').style.display = 'none';
+      document.getElementById('errActions').style.display = 'none';
+      document.getElementById('progFill').style.width = '2%';
+      document.getElementById('progPct').textContent = '2%';
+      document.getElementById('progStatus').textContent = 'Iniciando instalación...';
+      goStep(2);
+
+      clearInterval(tipTimer);
+      tipTimer = setInterval(() => {
+        tipIdx = (tipIdx + 1) % tips.length;
+        const box = document.getElementById('tipBox');
+        box.style.opacity = '0';
+        setTimeout(() => {
+          document.getElementById('tipTitle').textContent = tips[tipIdx][0];
+          document.getElementById('tipDesc').textContent = tips[tipIdx][1];
+          box.style.opacity = '1';
+        }, 260);
+      }, 3200);
+
+      send('start_install', {
+        install_dir: state.installDir,
+        desktop_shortcut: state.desktop,
+        start_menu_shortcut: state.startmenu
+      });
+    }
+
+    window.__onProgress = function(pct, msg) {
+      document.getElementById('progFill').style.width = pct + '%';
+      document.getElementById('progPct').textContent = pct + '%';
+      document.getElementById('progStatus').textContent = msg;
+    };
+
+    window.__onInstallDone = function(exePath) {
+      clearInterval(tipTimer);
+      state.installedExe = exePath || "";
+      send('set_installed_exe', { exe: state.installedExe });
+      setTimeout(() => goStep(3), 380);
+    };
+
+    window.__onInstallError = function(err) {
+      clearInterval(tipTimer);
+      const box = document.getElementById('errBox');
+      box.textContent = err || "Ocurrió un error inesperado durante la instalación.";
+      box.style.display = 'block';
+      document.getElementById('errActions').style.display = 'flex';
+    };
+
+    function launchParrot() {
+      send('launch_and_exit', { exe: state.installedExe });
+    }
+  </script>
+</body>
+</html>

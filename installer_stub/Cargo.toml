@@ -1,0 +1,8 @@
+[package]
+name = "parrot_setup_stub"
+version = "2.3.0"
+edition = "2021"
+build = "build.rs"
+
+[build-dependencies]
+winresource = "0.1"
