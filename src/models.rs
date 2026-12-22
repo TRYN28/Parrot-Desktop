@@ -226,12 +226,50 @@ pub struct PersistedState {
     pub reading_list: Vec<ReadingListItem>,
     #[serde(default)]
     pub collections: Vec<CollectionGroup>,
+    #[serde(default = "default_true")]
+    pub ab_engine_network: bool,
+    #[serde(default = "default_true")]
+    pub ab_engine_yt_skip: bool,
+    #[serde(default = "default_true")]
+    pub ab_engine_dom: bool,
+    #[serde(default = "default_true")]
+    pub ab_engine_player_strip: bool,
+    #[serde(default = "default_true")]
+    pub ab_engine_popups: bool,
+    #[serde(default)]
+    pub ab_whitelist: Vec<String>,
+    #[serde(default)]
+    pub ab_blocked_count: u64,
+    #[serde(default = "default_home_theme")]
+    pub home_theme_id: String,
+    #[serde(default = "default_home_bg_mode")]
+    pub home_bg_mode: String,
+    #[serde(default)]
+    pub home_bg_image: String,
+    #[serde(default)]
+    pub theme_frame_color: String,
+    #[serde(default)]
+    pub theme_toolbar_color: String,
+    #[serde(default)]
+    pub theme_tab_text_color: String,
+    #[serde(default)]
+    pub theme_accent_color: String,
+    #[serde(default)]
+    pub pinned_sites: Vec<BookmarkItem>,
     pub bookmarks: Vec<BookmarkItem>,
     #[serde(default)]
     pub bookmark_folders: Vec<String>,
     pub history: Vec<HistoryItem>,
     pub credentials: Vec<SavedCredential>,
     pub downloads: Vec<DownloadEntry>,
+}
+
+fn default_home_theme() -> String {
+    "default".to_string()
+}
+
+fn default_home_bg_mode() -> String {
+    "aurora".to_string()
 }
 
 impl Default for PersistedState {
@@ -275,6 +313,27 @@ impl Default for PersistedState {
             remote_device_id: String::new(),
             reading_list: vec![],
             collections: vec![],
+            ab_engine_network: true,
+            ab_engine_yt_skip: true,
+            ab_engine_dom: true,
+            ab_engine_player_strip: true,
+            ab_engine_popups: true,
+            ab_whitelist: vec![],
+            ab_blocked_count: 0,
+            home_theme_id: "default".to_string(),
+            home_bg_mode: "aurora".to_string(),
+            home_bg_image: String::new(),
+            theme_frame_color: String::new(),
+            theme_toolbar_color: String::new(),
+            theme_tab_text_color: String::new(),
+            theme_accent_color: String::new(),
+            pinned_sites: vec![
+                BookmarkItem { title: "YouTube".into(), url: "https://www.youtube.com".into(), favicon: "https://www.google.com/s2/favicons?domain=www.youtube.com&sz=64".into(), folder: String::new() },
+                BookmarkItem { title: "Google".into(), url: "https://www.google.com".into(), favicon: "https://www.google.com/s2/favicons?domain=www.google.com&sz=64".into(), folder: String::new() },
+                BookmarkItem { title: "GitHub".into(), url: "https://github.com".into(), favicon: "https://www.google.com/s2/favicons?domain=github.com&sz=64".into(), folder: String::new() },
+                BookmarkItem { title: "Chrome Store".into(), url: "https://chromewebstore.google.com".into(), favicon: "https://www.google.com/s2/favicons?domain=chromewebstore.google.com&sz=64".into(), folder: String::new() },
+                BookmarkItem { title: "Edge Add-ons".into(), url: "https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home".into(), favicon: "https://www.google.com/s2/favicons?domain=microsoftedge.microsoft.com&sz=64".into(), folder: String::new() },
+            ],
             bookmarks: vec![
                 BookmarkItem { title: "Google".into(), url: "https://www.google.com".into(), favicon: "https://www.google.com/s2/favicons?domain=www.google.com&sz=64".into(), folder: String::new() },
                 BookmarkItem { title: "Bing (Rewards)".into(), url: "https://www.bing.com".into(), favicon: "https://www.google.com/s2/favicons?domain=www.bing.com&sz=64".into(), folder: String::new() },

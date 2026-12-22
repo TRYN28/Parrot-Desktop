@@ -1773,6 +1773,132 @@
       flex: 0 0 auto;
     }
 
+    .ntp-tile {
+      position: relative;
+    }
+
+    .ntp-tile .ntp-unpin {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 20px;
+      height: 20px;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, .55);
+      color: #fff;
+      font-size: 12px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      border: none;
+      cursor: pointer;
+    }
+
+    .ntp-tile:hover .ntp-unpin {
+      display: flex;
+    }
+
+    .ntp-icon img {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      object-fit: contain;
+    }
+
+    @keyframes parrotAurora {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+
+    .newtab-view.bg-aurora {
+      background: linear-gradient(125deg, #0f172a, #172554, #134e4a, #1e293b);
+      background-size: 280% 280%;
+      animation: parrotAurora 16s ease infinite;
+      color: #F8FAFC;
+    }
+
+    .newtab-view.bg-waves {
+      background: linear-gradient(135deg, #111827, #1e3a5f, #0f3d3e, #18181b);
+      background-size: 260% 260%;
+      animation: parrotAurora 12s ease-in-out infinite;
+      color: #F8FAFC;
+    }
+
+    .newtab-view.bg-particles {
+      background: radial-gradient(circle at 20% 25%, rgba(56, 189, 248, .22), transparent 45%),
+                  radial-gradient(circle at 80% 70%, rgba(52, 211, 153, .18), transparent 45%),
+                  #14161A;
+      color: #F8FAFC;
+    }
+
+    .newtab-view.bg-image {
+      background-size: cover !important;
+      background-position: center !important;
+      color: #FFFFFF;
+    }
+
+    .ntp-custom-drawer {
+      position: fixed;
+      right: 18px;
+      bottom: 62px;
+      width: 330px;
+      max-height: 72vh;
+      overflow-y: auto;
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 18px;
+      padding: 14px;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, .34);
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 95;
+    }
+
+    .ntp-custom-drawer.open {
+      display: flex;
+    }
+
+    .ntp-custom-fab {
+      position: fixed;
+      right: 18px;
+      bottom: 16px;
+      z-index: 94;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 600;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, .24);
+      cursor: pointer;
+    }
+
+    .newtab-view.open .ntp-custom-fab {
+      display: inline-flex;
+    }
+
+    .theme-swatch {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      cursor: pointer;
+      border: 2px solid transparent;
+      transition: transform .15s;
+    }
+
+    .theme-swatch:hover {
+      transform: scale(1.1);
+    }
+
+    .theme-swatch.active {
+      border-color: var(--primary);
+    }
+
     .detach-hint {
       position: fixed;
       top: 52px;
@@ -2524,73 +2650,54 @@
   <div class="tab-hover-card" id="tabHoverCard"></div>
   <div class="detach-hint" id="detachHint">Soltar para abrir en ventana independiente</div>
 
-  <!-- AdDock Compact Dropdown Menu (Control | Opciones | Estética | Sitios) -->
-  <div class="dropdown addock" id="adDockMenu">
+  <!-- Native 5-Engine Parrot Shield Menu (100% Native, Zero Extension) -->
+  <div class="dropdown addock" id="adDockMenu" style="width:336px;">
     <div class="row-between" style="margin-bottom:8px;">
       <div style="display:flex;align-items:center;gap:8px;">
-        <img src="data:image/png;base64,__PARROT_LOGO_B64__" style="width:20px;height:20px;border-radius:6px;" />
-        <b style="font-size:14px;">AdDock</b>
+        <img src="data:image/png;base64,__PARROT_LOGO_B64__" style="width:22px;height:22px;border-radius:6px;" />
+        <div>
+          <b style="font-size:14px;display:block;line-height:1.1;">Escudo Nativo Parrot</b>
+          <span style="font-size:10.5px;color:var(--text-muted);" id="adBlockedLbl">0 anuncios bloqueados</span>
+        </div>
       </div>
       <span class="pill-btn soft" id="adDockStatusBadge">ACTIVO</span>
     </div>
-    <div class="seg-row" style="margin-bottom:10px;">
-      <button class="seg-chip active" id="adTabControl" onclick="switchAdTab('control')">Control</button>
-      <button class="seg-chip" id="adTabOptions" onclick="switchAdTab('options')">Opciones</button>
-      <button class="seg-chip" id="adTabStyle" onclick="switchAdTab('style')">Estética</button>
-      <button class="seg-chip" id="adTabSites" onclick="switchAdTab('sites')">Sitios</button>
-    </div>
 
-    <div id="adPanelControl" style="display:flex;flex-direction:column;gap:8px;">
+    <div style="display:flex;flex-direction:column;gap:7px;">
       <div class="card" style="margin:0;background:var(--surface-muted);">
         <div class="row-between">
-          <div><b style="font-size:13px;">Protección General</b>
-            <div style="font-size:11px;color:var(--text-muted);">Bloquea anuncios y trackers</div>
+          <div><b style="font-size:12.5px;">Protección Nativa</b>
+            <div style="font-size:11px;color:var(--text-muted);">5 motores alternativos integrados</div>
           </div>
           <label class="sw"><input type="checkbox" id="adMasterToggle"
               onchange="sendIpc('set_adblock',{enabled:this.checked})" /><span></span></label>
         </div>
       </div>
-      <div class="card" style="margin:0;background:var(--surface-muted);">
-        <b style="font-size:12px;">Descargar Música / Video (YouTube)</b>
-        <div id="adDownloaderBody" style="font-size:11.5px;color:var(--text-muted);">Detectando pestaña de YouTube...
+      <div class="card" style="margin:0;background:var(--surface-muted);gap:7px;">
+        <div class="row-between">
+          <div><b style="font-size:12px;">1. Escudo de Red (URL/DNS)</b><div style="font-size:10.5px;color:var(--text-muted);">Bloquea servidores de anuncios antes de cargar</div></div>
+          <label class="sw"><input type="checkbox" id="abEngNet" onchange="sendIpc('set_ab_engine',{engine:'network',enabled:this.checked})" /><span></span></label>
+        </div>
+        <div class="row-between">
+          <div><b style="font-size:12px;">2. Hiper-Salto YouTube x16</b><div style="font-size:10.5px;color:var(--text-muted);">Acelera, silencia y salta anuncios de video</div></div>
+          <label class="sw"><input type="checkbox" id="abEngYt" onchange="sendIpc('set_ab_engine',{engine:'yt_skip',enabled:this.checked})" /><span></span></label>
+        </div>
+        <div class="row-between">
+          <div><b style="font-size:12px;">3. Cirujano DOM y Cosmético</b><div style="font-size:10.5px;color:var(--text-muted);">Elimina banners y avisos anti-adblock</div></div>
+          <label class="sw"><input type="checkbox" id="abEngDom" onchange="sendIpc('set_ab_engine',{engine:'dom',enabled:this.checked})" /><span></span></label>
+        </div>
+        <div class="row-between">
+          <div><b style="font-size:12px;">4. Interceptor Player JSON</b><div style="font-size:10.5px;color:var(--text-muted);">Limpia adPlacements en YouTube Innertube</div></div>
+          <label class="sw"><input type="checkbox" id="abEngPlayer" onchange="sendIpc('set_ab_engine',{engine:'player',enabled:this.checked})" /><span></span></label>
+        </div>
+        <div class="row-between">
+          <div><b style="font-size:12px;">5. Anti-Popups y Rastreadores</b><div style="font-size:10.5px;color:var(--text-muted);">Bloquea ventanas emergentes y telemetría</div></div>
+          <label class="sw"><input type="checkbox" id="abEngPopups" onchange="sendIpc('set_ab_engine',{engine:'popups',enabled:this.checked})" /><span></span></label>
         </div>
       </div>
-    </div>
-
-    <div id="adPanelOptions" style="display:none;flex-direction:column;gap:8px;">
-      <div class="card" style="margin:0;background:var(--surface-muted);">
-        <div class="row-between"><span style="font-size:12.5px;">Modo Rápido (16x en anuncios)</span><label
-            class="sw"><input type="checkbox" checked /><span></span></label></div>
-        <div class="row-between"><span style="font-size:12.5px;">Silenciado Automático</span><label class="sw"><input
-              type="checkbox" checked /><span></span></label></div>
-        <div class="row-between"><span style="font-size:12.5px;">Auto-Skip Instantáneo</span><label class="sw"><input
-              type="checkbox" checked /><span></span></label></div>
-        <div class="row-between"><span style="font-size:12.5px;">Return YouTube Dislike</span><label class="sw"><input
-              type="checkbox" checked /><span></span></label></div>
-        <div class="row-between"><span style="font-size:12.5px;">Bloquear Pop-ups y Trackers URL</span><label
-            class="sw"><input type="checkbox" checked /><span></span></label></div>
-        <div class="row-between"><span style="font-size:12.5px;">Ocultar Shorts y Tarjetas Finales</span><label
-            class="sw"><input type="checkbox" /><span></span></label></div>
-      </div>
-    </div>
-
-    <div id="adPanelStyle" style="display:none;flex-direction:column;gap:8px;">
-      <div class="card" style="margin:0;background:var(--surface-muted);">
-        <span style="font-size:12px;font-weight:600;">Tema sincronizado con Parrot</span>
-        <div class="seg-row">
-          <button class="seg-chip" onclick="sendIpc('set_theme',{mode:'light'})">Claro suave</button>
-          <button class="seg-chip" onclick="sendIpc('set_theme',{mode:'dark'})">Oscuro suave</button>
-          <button class="seg-chip" onclick="sendIpc('set_theme',{mode:'system'})">Sistema</button>
-        </div>
-      </div>
-    </div>
-
-    <div id="adPanelSites" style="display:none;flex-direction:column;gap:8px;">
-      <div class="card" style="margin:0;background:var(--surface-muted);font-size:12px;">
-        <b>Sitios activos</b>
-        <span style="color:var(--text-muted);" id="adCurrentDomain">youtube.com · google.com</span>
-        <button class="pill-btn soft" onclick="closeMenus();openSettingsSection('extensions')">Administrar en
-          Extensiones</button>
+      <div class="row-between" style="gap:6px;">
+        <button class="pill-btn soft" id="btnAbWhitelist" style="flex:1;justify-content:center;font-size:11.5px;" onclick="toggleCurrentSiteWhitelist()">Pausar en este sitio</button>
+        <button class="pill-btn muted" style="font-size:11.5px;" onclick="closeMenus();sendIpc('reload')">Recargar</button>
       </div>
     </div>
   </div>
@@ -3376,9 +3483,11 @@
         renderDownloadsPopup();
       }, 360);
     };
-    window.onDownloadFinished = function () {
+    window.onDownloadFinished = function (completedId) {
       // Do NOT cut off the drop-arrow animation prematurely — let it complete smoothly!
-      if (S && S.downloads && S.downloads.length) {
+      if (completedId) {
+        dlJustCompletedId = completedId;
+      } else if (S && S.downloads && S.downloads.length) {
         dlJustCompletedId = S.downloads[0].id || null;
       }
       renderDownloadsPopup();
@@ -3390,6 +3499,49 @@
         if (m && m.classList.contains('open')) closeMenus();
       }, 60000);
     };
+
+    window.openVideoDownloadForUrl = function (targetUrl) {
+      window.__ytDownloadTargetUrl = targetUrl || (S && S.active_url) || '';
+      ytFormats = null;
+      closeMenus();
+      const m = document.getElementById('ytDownloadMenu');
+      const body = document.getElementById('ytDownloadMenuBody');
+      if (body) body.innerHTML = `<div style="padding:18px;text-align:center;font-size:12.5px;color:var(--text-muted);">Analizando formatos disponibles para este video...</div>`;
+      if (m) {
+        m.classList.add('open');
+        document.getElementById('menuBackdrop').style.display = 'block';
+        sendIpc('set_menu_open', { open: true });
+      }
+    };
+
+    function toggleCurrentSiteWhitelist() {
+      if (!S || !S.active_url) return;
+      try {
+        const host = new URL(S.active_url).hostname.toLowerCase();
+        if (host) sendIpc('toggle_ab_whitelist', { host });
+      } catch (_) {}
+    }
+
+    function applyChromeThemeColors() {
+      if (!S) return;
+      const top = document.getElementById('chromeTop');
+      const titlebar = document.querySelector('.titlebar');
+      const toolbar = document.querySelector('.toolbar');
+      const frame = (S.theme_frame_color || '').trim();
+      const tb = (S.theme_toolbar_color || '').trim();
+      const txt = (S.theme_tab_text_color || '').trim();
+      const acc = (S.theme_accent_color || '').trim();
+      if (titlebar) titlebar.style.background = frame || '';
+      if (toolbar) toolbar.style.background = tb || '';
+      if (top) top.style.color = txt || '';
+      if (acc) document.documentElement.style.setProperty('--primary', acc);
+      else document.documentElement.style.removeProperty('--primary');
+    }
+
+    function toggleNtpCustomizer() {
+      const d = document.getElementById('ntpCustomDrawer');
+      if (d) d.classList.toggle('open');
+    }
 
     function renderDownloadsPopup() {
       if (!S) return;
@@ -3813,6 +3965,23 @@
       document.getElementById('mediaBarTitle').textContent = S.active_title || 'Parrot Media';
 
       if (S.status_message) showToast(S.status_message);
+      applyChromeThemeColors();
+      // Sync 5-engine native Parrot Shield controls
+      const abBlk = document.getElementById('adBlockedLbl');
+      if (abBlk) abBlk.textContent = (S.ab_blocked_count || 0) + ' anuncios bloqueados';
+      const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = v !== false; };
+      setChk('abEngNet', S.ab_engine_network);
+      setChk('abEngYt', S.ab_engine_yt_skip);
+      setChk('abEngDom', S.ab_engine_dom);
+      setChk('abEngPlayer', S.ab_engine_player_strip);
+      setChk('abEngPopups', S.ab_engine_popups);
+      const wlBtn = document.getElementById('btnAbWhitelist');
+      if (wlBtn) {
+        let curHost = '';
+        try { curHost = new URL(S.active_url || '').hostname.toLowerCase(); } catch (_) {}
+        const isWl = curHost && (S.ab_whitelist || []).includes(curHost);
+        wlBtn.textContent = isWl ? ('Reanudar en ' + curHost) : (curHost ? ('Pausar en ' + curHost) : 'Pausar en este sitio');
+      }
       if (document.getElementById('readingHubMenu')?.classList.contains('open')) renderReadingHub();
       if (currentOverlay !== 'none') renderOverlay();
       const isSettingsTab = currentOverlay === 'none' && S.active_url === 'parrot://settings';
@@ -3828,6 +3997,18 @@
       if (ntp) {
         ntp.classList.toggle('open', isNewTab);
         ntp.classList.toggle('edge-style', isEdgeHome);
+        const bgMode = S.home_bg_mode || 'aurora';
+        ntp.classList.remove('bg-aurora', 'bg-waves', 'bg-particles', 'bg-image');
+        if (bgMode === 'aurora') ntp.classList.add('bg-aurora');
+        else if (bgMode === 'waves') ntp.classList.add('bg-waves');
+        else if (bgMode === 'particles') ntp.classList.add('bg-particles');
+        else if (bgMode === 'image' && S.home_bg_image) {
+          ntp.classList.add('bg-image');
+          ntp.style.backgroundImage = `linear-gradient(rgba(0,0,0,.38),rgba(0,0,0,.38)),url('${S.home_bg_image}')`;
+        } else {
+          ntp.style.backgroundImage = '';
+        }
+        if (bgMode !== 'image') ntp.style.backgroundImage = '';
         const etb = document.getElementById('edgeTopBar');
         const cnb = document.getElementById('chromeNtpBrand');
         const eqc = document.getElementById('edgeQuickCards');
@@ -3840,7 +4021,55 @@
           const grid = document.getElementById('ntpGrid');
           if (grid) {
             grid.classList.toggle('edge-grid', isEdgeHome);
-            grid.innerHTML = (S.bookmarks || []).slice(0, isEdgeHome ? 6 : 8).map(b => `<button class="ntp-tile" onclick="sendIpc('navigate',{input:'${escapeHtml(b.url)}'})"><div class="ntp-icon">${escapeHtml((b.title || 'W')[0].toUpperCase())}</div><span class="ntp-lbl">${escapeHtml(b.title)}</span></button>`).join('');
+            const sites = (S.pinned_sites && S.pinned_sites.length) ? S.pinned_sites : (S.bookmarks || []).slice(0, 8);
+            grid.innerHTML = sites.map(b => `
+              <div class="ntp-tile" onclick="sendIpc('navigate',{input:'${escapeHtml(b.url)}'})">
+                <button class="ntp-unpin" title="Desanclar" onclick="event.stopPropagation();sendIpc('unpin_home_site',{url:'${escapeHtml(b.url)}'})">×</button>
+                <div class="ntp-icon"><img src="${escapeHtml(bmFaviconUrl(b))}" onerror="this.src='data:image/png;base64,__PARROT_LOGO_B64__'" /></div>
+                <span class="ntp-lbl">${escapeHtml(b.title)}</span>
+              </div>`).join('') + `
+              <div class="ntp-tile" onclick="toggleNtpCustomizer()">
+                <div class="ntp-icon" style="font-size:20px;font-weight:700;">+</div>
+                <span class="ntp-lbl">Anclar sitio</span>
+              </div>`;
+          }
+          if (!document.getElementById('ntpCustomFab')) {
+            const fab = document.createElement('button');
+            fab.id = 'ntpCustomFab';
+            fab.className = 'ntp-custom-fab';
+            fab.textContent = 'Personalizar';
+            fab.onclick = toggleNtpCustomizer;
+            ntp.appendChild(fab);
+            const dr = document.createElement('div');
+            dr.id = 'ntpCustomDrawer';
+            dr.className = 'ntp-custom-drawer';
+            dr.innerHTML = `
+              <div class="row-between"><b style="font-size:14px;">Personalizar Inicio y Tema</b><button class="icon-btn sq" style="width:26px;height:26px;" onclick="toggleNtpCustomizer()">×</button></div>
+              <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Temas (barra superior y pestañas)</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="theme-swatch" title="Por defecto" style="background:#2B2D31;" onclick="sendIpc('set_home_theme',{id:'default',frame:'',toolbar:'',tab_text:'',accent:''})"></button>
+                <button class="theme-swatch" title="Océano" style="background:#153448;" onclick="sendIpc('set_home_theme',{id:'ocean',frame:'#0F2636',toolbar:'#153448',tab_text:'#E2F1FA',accent:'#38BDF8'})"></button>
+                <button class="theme-swatch" title="Bosque" style="background:#16382C;" onclick="sendIpc('set_home_theme',{id:'forest',frame:'#0F2820',toolbar:'#16382C',tab_text:'#E3F7EE',accent:'#34D399'})"></button>
+                <button class="theme-swatch" title="Medianoche" style="background:#171A26;" onclick="sendIpc('set_home_theme',{id:'midnight',frame:'#10121C',toolbar:'#171A26',tab_text:'#E8ECF8',accent:'#60A5FA'})"></button>
+                <button class="theme-swatch" title="Grafito Claro" style="background:#DCE3EB;" onclick="sendIpc('set_home_theme',{id:'slate',frame:'#CFD8E3',toolbar:'#E6ECF3',tab_text:'#18202A',accent:'#2563EB'})"></button>
+                <button class="theme-swatch" title="Carmesí" style="background:#3B1C22;" onclick="sendIpc('set_home_theme',{id:'rose',frame:'#2C1318',toolbar:'#3B1C22',tab_text:'#FCE7EC',accent:'#F472B6'})"></button>
+              </div>
+              <div style="font-size:11px;color:var(--text-muted);">También compatible con temas de Chrome Web Store y Edge Add-ons.</div>
+              <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-top:4px;">Fondo de Inicio</div>
+              <div class="seg-row" style="flex-wrap:wrap;">
+                <button class="seg-chip" onclick="sendIpc('set_home_bg',{mode:'solid'})">Sólido</button>
+                <button class="seg-chip" onclick="sendIpc('set_home_bg',{mode:'aurora'})">Aurora</button>
+                <button class="seg-chip" onclick="sendIpc('set_home_bg',{mode:'waves'})">Ondas</button>
+                <button class="seg-chip" onclick="sendIpc('set_home_bg',{mode:'particles'})">Partículas</button>
+                <button class="seg-chip" onclick="sendIpc('pick_home_bg_image')">Imagen...</button>
+              </div>
+              <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-top:4px;">Anclar nuevo sitio</div>
+              <div style="display:flex;flex-direction:column;gap:6px;">
+                <input id="pinSiteTitle" class="field" placeholder="Nombre (ej. Spotify)" style="padding:7px 10px;font-size:12.5px;" />
+                <input id="pinSiteUrl" class="field" placeholder="URL (ej. https://open.spotify.com)" style="padding:7px 10px;font-size:12.5px;" />
+                <button class="pill-btn" style="justify-content:center;" onclick="const u=document.getElementById('pinSiteUrl').value.trim();const t=document.getElementById('pinSiteTitle').value.trim();if(u){sendIpc('pin_home_site',{url:u,title:t});document.getElementById('pinSiteUrl').value='';document.getElementById('pinSiteTitle').value='';}">Anclar al Inicio</button>
+              </div>`;
+            ntp.appendChild(dr);
           }
         }
       }
@@ -4106,7 +4335,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v1.18.2</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v2.0.0</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }
@@ -4151,7 +4380,7 @@
           dlBody.innerHTML = `<div style="padding:10px;border-radius:10px;background:var(--danger-soft);color:var(--danger);">${escapeHtml(res.error)}</div>`;
         } else {
           if (titleEl) titleEl.textContent = res.title || 'Descargar música o video';
-          const uEsc = escapeHtml((S && (S.yt_detected_url || S.active_url)) || '');
+          const uEsc = escapeHtml(window.__ytDownloadTargetUrl || (S && S.active_url) || '');
           dlBody.innerHTML =
             '<div style="font-size:11px;font-weight:700;color:#288E56;padding:2px 4px;">Música y Audio</div>' +
             (res.audio_options || []).map(o => `<button class="menu-item" style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 10px;" onclick="closeMenus();sendIpc('download_yt',{url:'${uEsc}',option_id:'${o.id}'})"><span style="font-weight:600;font-size:12.5px;">${escapeHtml(o.label)}</span><span style="font-size:10.5px;color:var(--text-muted);">${escapeHtml(o.hint)}</span></button>`).join('') +

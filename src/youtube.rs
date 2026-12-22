@@ -86,7 +86,11 @@ fn download_with_yt_dlp<F: Fn(DownloadProgressInfo)>(
     let mut args: Vec<String> = vec![
         "--no-warnings".into(),
         "--no-playlist".into(),
+        "--no-quiet".into(),
+        "--progress".into(),
         "--newline".into(),
+        "--progress-template".into(),
+        "download:__PARROT_PROG__:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._total_bytes_str)s|%(progress._eta_str)s".into(),
         "--windows-filenames".into(),
         "--no-overwrites".into(),
         "--add-metadata".into(),
@@ -179,19 +183,43 @@ fn download_with_yt_dlp<F: Fn(DownloadProgressInfo)>(
     });
 
     let mut final_path_str = String::new();
+    let mut last_pct: u8 = 1;
     if let Some(stdout) = child.stdout.take() {
         let reader = BufReader::new(stdout);
         for line in reader.lines().map_while(Result::ok) {
             let trimmed = line.trim();
             if let Some(p) = trimmed.strip_prefix("__PARROT_OUT__:") {
                 final_path_str = p.trim().to_string();
+            } else if let Some(prog) = trimmed.strip_prefix("__PARROT_PROG__:") {
+                let parts: Vec<&str> = prog.split('|').collect();
+                let pct_raw = parts.first().copied().unwrap_or("").trim().trim_end_matches('%').trim();
+                let parsed = pct_raw.parse::<f32>().ok().map(|v| v.round().clamp(1.0, 96.0) as u8);
+                let pct_val = parsed.unwrap_or(last_pct).max(last_pct).min(96);
+                last_pct = pct_val;
+                let speed = parts.get(1).copied().unwrap_or("").trim().replace("MiB/s", "MB/s").replace("KiB/s", "KB/s").replace("N/A", "");
+                let total = parts.get(2).copied().unwrap_or("").trim().replace("MiB", "MB").replace("KiB", "KB").replace("GiB", "GB").replace("N/A", "");
+                let eta = parts.get(3).copied().unwrap_or("").trim().replace("Unknown", "").replace("N/A", "");
+                let detail = if !speed.is_empty() && !total.is_empty() {
+                    if !eta.is_empty() {
+                        format!("{speed} - {pct_val}% de {total}, {eta} restantes")
+                    } else {
+                        format!("{speed} - {pct_val}% de {total}")
+                    }
+                } else if !speed.is_empty() {
+                    format!("{speed} - {pct_val}%")
+                } else {
+                    format!("Descargando {pct_val}%...")
+                };
+                on_progress(DownloadProgressInfo { pct: pct_val, speed, detail });
             } else if trimmed.starts_with("[download]") && trimmed.contains('%') {
                 let pct_val = trimmed
                     .find('%')
                     .and_then(|pos| trimmed[..pos].split_whitespace().last())
                     .and_then(|s| s.parse::<f32>().ok())
-                    .map(|v| v.round().clamp(1.0, 99.0) as u8)
-                    .unwrap_or(1);
+                    .map(|v| v.round().clamp(1.0, 96.0) as u8)
+                    .unwrap_or(last_pct)
+                    .max(last_pct);
+                last_pct = pct_val;
                 let total = trimmed
                     .split(" of ")
                     .nth(1)
@@ -225,8 +253,9 @@ fn download_with_yt_dlp<F: Fn(DownloadProgressInfo)>(
                     detail,
                 });
             } else if trimmed.starts_with("[ExtractAudio]") || trimmed.starts_with("[Merger]") || trimmed.starts_with("[EmbedThumbnail]") {
+                last_pct = 98;
                 on_progress(DownloadProgressInfo {
-                    pct: 99,
+                    pct: 98,
                     speed: String::new(),
                     detail: "Integrando miniatura, letras y formato...".into(),
                 });

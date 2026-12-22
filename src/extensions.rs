@@ -6,42 +6,58 @@ use std::path::{Path, PathBuf};
 use zip::ZipArchive;
 
 pub fn install_bundled_addocks(extensions_dir: &Path) {
-    let target = extensions_dir.join("addocks_ext");
-    let marker = target.join(".parrot_pc_v1");
-    if marker.exists() {
-        return;
+    // Ad blocking is now 100% native inside Parrot (5 engines) — clean up legacy bundled extension if present.
+    let legacy = extensions_dir.join("addocks_ext");
+    if legacy.exists() {
+        let _ = fs::remove_dir_all(&legacy);
     }
-    let _ = fs::create_dir_all(target.join("content"));
-    let _ = fs::create_dir_all(target.join("popup"));
-    let _ = fs::create_dir_all(target.join("icons"));
+}
 
-    let files: &[(&str, &[u8])] = &[
-        ("manifest.json", include_bytes!("../assets/addocks_ext/manifest.json")),
-        ("background.js", include_bytes!("../assets/addocks_ext/background.js")),
-        ("content/ad-dock.css", include_bytes!("../assets/addocks_ext/content/ad-dock.css")),
-        ("content/dock-shared.js", include_bytes!("../assets/addocks_ext/content/dock-shared.js")),
-        ("content/generic.js", include_bytes!("../assets/addocks_ext/content/generic.js")),
-        ("content/popup-guard.js", include_bytes!("../assets/addocks_ext/content/popup-guard.js")),
-        ("content/spotify.js", include_bytes!("../assets/addocks_ext/content/spotify.js")),
-        ("content/youtube.js", include_bytes!("../assets/addocks_ext/content/youtube.js")),
-        ("popup/popup.html", include_bytes!("../assets/addocks_ext/popup/popup.html")),
-        ("popup/popup.css", include_bytes!("../assets/addocks_ext/popup/popup.css")),
-        ("popup/popup.js", include_bytes!("../assets/addocks_ext/popup/popup.js")),
-        ("popup/dev-downloader.js", include_bytes!("../assets/addocks_ext/popup/dev-downloader.js")),
-        ("icons/icon-16.png", include_bytes!("../assets/addocks_ext/icons/icon-16.png")),
-        ("icons/icon-48.png", include_bytes!("../assets/addocks_ext/icons/icon-48.png")),
-        ("icons/icon-128.png", include_bytes!("../assets/addocks_ext/icons/icon-128.png")),
-    ];
+#[derive(Debug, Clone)]
+pub struct ChromeThemeExtracted {
+    pub name: String,
+    pub frame: String,
+    pub toolbar: String,
+    pub tab_text: String,
+    pub accent: String,
+}
 
-    for (rel, bytes) in files {
-        let _ = fs::write(target.join(rel), bytes);
+fn rgb_arr_to_hex(val: Option<&Value>) -> String {
+    if let Some(arr) = val.and_then(|v| v.as_array()) {
+        if arr.len() >= 3 {
+            let r = arr[0].as_u64().unwrap_or(0).min(255);
+            let g = arr[1].as_u64().unwrap_or(0).min(255);
+            let b = arr[2].as_u64().unwrap_or(0).min(255);
+            return format!("#{r:02X}{g:02X}{b:02X}");
+        }
     }
-    let meta = serde_json::json!({
-        "id": "addocks_ext",
-        "enabled": true
-    });
-    let _ = fs::write(target.join("parrot_meta.json"), meta.to_string());
-    let _ = fs::write(marker, b"1");
+    String::new()
+}
+
+pub fn try_extract_chrome_theme(bytes: &[u8]) -> Option<ChromeThemeExtracted> {
+    let zip_start = bytes.windows(4).position(|w| w == b"PK\x03\x04")?;
+    let cursor = Cursor::new(&bytes[zip_start..]);
+    let mut archive = ZipArchive::new(cursor).ok()?;
+    let mut manifest_file = archive.by_name("manifest.json").ok()?;
+    let mut raw = String::new();
+    manifest_file.read_to_string(&mut raw).ok()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    let theme = v.get("theme")?;
+    let colors = theme.get("colors")?;
+    let frame = rgb_arr_to_hex(colors.get("frame").or_else(|| colors.get("frame_inactive")));
+    let toolbar = rgb_arr_to_hex(colors.get("toolbar").or_else(|| colors.get("ntp_background")));
+    let tab_text = rgb_arr_to_hex(colors.get("tab_text").or_else(|| colors.get("bookmark_text")));
+    let accent = rgb_arr_to_hex(colors.get("omnibox_text").or_else(|| colors.get("ntp_link")));
+    if frame.is_empty() && toolbar.is_empty() {
+        return None;
+    }
+    Some(ChromeThemeExtracted {
+        name: v["name"].as_str().unwrap_or("Tema Chrome/Edge").to_string(),
+        frame,
+        toolbar,
+        tab_text,
+        accent,
+    })
 }
 
 pub fn list_extensions(extensions_dir: &Path) -> Vec<ExtensionInfo> {

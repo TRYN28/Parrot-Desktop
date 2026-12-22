@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 #![recursion_limit = "256"]
 
+mod adblock_native;
 mod extensions;
 mod models;
 mod remote;
@@ -48,6 +49,10 @@ enum UserEvent {
     TranslateSelectionResult { tab_id: String, translated: String },
     YtStreams { url: String, title: String, audio_url: String, video_url: String },
     DownloadProgress(Option<(String, youtube::DownloadProgressInfo)>),
+    DownloadCompletedId(String),
+    AdBlocked(u64),
+    OpenVideoDownload(String),
+    InstallStoreExt { ext_id: String, store: String },
     NativeDownloadStarted { url: String, file_name: String, dest: PathBuf },
     NativeDownloadCompleted { url: String, filepath: Option<PathBuf>, success: bool },
     WebDownloadStart { url: String, file_name: String, dest: PathBuf },
@@ -349,6 +354,7 @@ fn create_tab_webview(
     let proxy_ipc = proxy.clone();
     let proxy_dl = proxy.clone();
     let ext_script = extensions::build_content_script_bundle(&paths.extensions_dir, &tab.url);
+    let native_ab_script = adblock_native::build_native_adblock_js(&load_persisted(&paths.state_file), &tab.url);
     let init_js = format!(
         r#"
         (function(){{
@@ -910,8 +916,139 @@ fn create_tab_webview(
               hideSelBar();
             }}, true);
             document.addEventListener('scroll', hideSelBar, true);
+
+            // SPA URL watcher (YouTube / modern SPAs) so switching videos ALWAYS updates the active tab URL immediately
+            var lastSpaHref = location.href;
+            function syncSpaUrl(){{
+              if (location.href !== lastSpaHref) {{
+                lastSpaHref = location.href;
+                if (window.ipc) {{
+                  window.ipc.postMessage(JSON.stringify({{ type: 'nav', url: location.href, title: document.title || location.href, favicon: '' }}));
+                }}
+              }}
+            }}
+            window.addEventListener('yt-navigate-finish', function(){{ setTimeout(syncSpaUrl, 120); }});
+            window.addEventListener('popstate', function(){{ setTimeout(syncSpaUrl, 120); }});
+            setInterval(syncSpaUrl, 450);
+
+            // Adaptive Black/White Download Button in top-right corner of video player (100% Pure DOM API)
+            var vidDlBtn = null, vidDlCanvas = null, vidDlCtx = null;
+            function mountVideoCornerButton(){{
+              try {{
+                var h = location.hostname.toLowerCase();
+                var isSupported = h.indexOf('youtube.com') >= 0 || h.indexOf('tiktok.com') >= 0 || h.indexOf('instagram.com') >= 0 || h.indexOf('twitch.tv') >= 0 || h.indexOf('facebook.com') >= 0;
+                if (!isSupported) return;
+                var player = document.querySelector('#movie_player, .html5-video-player, ytd-reel-video-renderer[is-active] #player-container');
+                if (!player) return;
+                var v = player.querySelector('video');
+                if (!v) return;
+                var isWatch = location.pathname.indexOf('/watch') >= 0 || location.pathname.indexOf('/shorts/') >= 0 || location.pathname.indexOf('/live/') >= 0 || h.indexOf('youtube.com') < 0;
+                if (!isWatch) {{
+                  if (vidDlBtn) vidDlBtn.style.display = 'none';
+                  return;
+                }}
+                if (!vidDlBtn || !player.contains(vidDlBtn)) {{
+                  var NS = 'http://www.w3.org/2000/svg';
+                  vidDlBtn = document.createElement('button');
+                  vidDlBtn.id = '__parrot_vid_dl_btn';
+                  vidDlBtn.type = 'button';
+                  vidDlBtn.title = 'Descargar video o música';
+                  vidDlBtn.style.cssText = 'position:absolute;top:14px;right:14px;z-index:99990;width:38px;height:38px;border-radius:50%;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;background:#FFFFFF;color:#111111;box-shadow:0 4px 14px rgba(0,0,0,0.34);transition:transform 160ms cubic-bezier(0.22,1,0.36,1),background 220ms ease,color 220ms ease,opacity 180ms ease;opacity:0.92;padding:0;';
+                  var svg = document.createElementNS(NS, 'svg');
+                  svg.setAttribute('viewBox', '0 0 24 24');
+                  svg.setAttribute('width', '19');
+                  svg.setAttribute('height', '19');
+                  svg.setAttribute('fill', 'none');
+                  svg.setAttribute('stroke', 'currentColor');
+                  svg.setAttribute('stroke-width', '2.3');
+                  svg.setAttribute('stroke-linecap', 'round');
+                  svg.setAttribute('stroke-linejoin', 'round');
+                  var p1 = document.createElementNS(NS, 'path');
+                  p1.setAttribute('d', 'M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14');
+                  svg.appendChild(p1);
+                  vidDlBtn.appendChild(svg);
+                  vidDlBtn.onmouseenter = function(){{ vidDlBtn.style.transform = 'scale(1.09)'; vidDlBtn.style.opacity = '1'; }};
+                  vidDlBtn.onmouseleave = function(){{ vidDlBtn.style.transform = 'scale(1)'; vidDlBtn.style.opacity = '0.92'; }};
+                  vidDlBtn.onclick = function(e){{
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (window.ipc && window.ipc.postMessage) {{
+                      window.ipc.postMessage(JSON.stringify({{ type: 'open_video_download', url: location.href }}));
+                    }}
+                  }};
+                  if (getComputedStyle(player).position === 'static') player.style.position = 'relative';
+                  player.appendChild(vidDlBtn);
+                }}
+                vidDlBtn.style.display = 'flex';
+                // Adapt button contrast to the top-right corner of the video frame
+                try {{
+                  if (v.videoWidth > 32 && v.videoHeight > 32) {{
+                    if (!vidDlCanvas) {{
+                      vidDlCanvas = document.createElement('canvas');
+                      vidDlCanvas.width = 12; vidDlCanvas.height = 12;
+                      vidDlCtx = vidDlCanvas.getContext('2d', {{ willReadFrequently: true }});
+                    }}
+                    if (vidDlCtx) {{
+                      vidDlCtx.drawImage(v, Math.max(0, v.videoWidth - 80), 0, 80, 80, 0, 0, 12, 12);
+                      var px = vidDlCtx.getImageData(0, 0, 12, 12).data;
+                      var sum = 0, cnt = 0;
+                      for (var i = 0; i < px.length; i += 4) {{
+                        sum += 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+                        cnt++;
+                      }}
+                      var luma = cnt ? (sum / cnt) : 60;
+                      if (luma > 165) {{
+                        vidDlBtn.style.background = '#121316';
+                        vidDlBtn.style.color = '#FFFFFF';
+                      }} else {{
+                        vidDlBtn.style.background = '#FFFFFF';
+                        vidDlBtn.style.color = '#121316';
+                      }}
+                    }}
+                  }}
+                }} catch(_){{}}
+              }} catch(_){{}}
+            }}
+            setInterval(mountVideoCornerButton, 1200);
+
+            // Chrome Web Store / Edge Add-ons / Opera Add-ons 1-Click Installer (extensions & themes)
+            function mountStoreInstallBtn(){{
+              try {{
+                var h = location.hostname.toLowerCase();
+                var p = location.pathname;
+                var info = null;
+                if (h.indexOf('chromewebstore.google.com') >= 0 || h.indexOf('chrome.google.com') >= 0) {{
+                  var m = p.match(/\/([a-p]{{32}})(?:\/|$|\?)/i);
+                  if (m) info = {{ id: m[1], store: 'chrome' }};
+                }} else if (h.indexOf('microsoftedge.microsoft.com') >= 0) {{
+                  var m2 = p.match(/\/([a-p]{{32}})(?:\/|$|\?)/i);
+                  if (m2) info = {{ id: m2[1], store: 'edge' }};
+                }} else if (h.indexOf('addons.opera.com') >= 0) {{
+                  var m3 = p.match(/\/extensions\/details\/([^\/?#]+)/i);
+                  if (m3) info = {{ id: m3[1], store: 'opera' }};
+                }}
+                var existing = document.getElementById('__parrot_store_btn');
+                if (!info) {{ if (existing) existing.remove(); return; }}
+                if (!existing) {{
+                  existing = document.createElement('button');
+                  existing.id = '__parrot_store_btn';
+                  existing.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483645;background:#1A73E8;color:#FFFFFF;border:none;border-radius:999px;padding:12px 20px;font-size:13.5px;font-weight:700;font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.32);cursor:pointer;';
+                  existing.textContent = 'Instalar en Parrot';
+                  document.documentElement.appendChild(existing);
+                }}
+                existing.onclick = function(){{
+                  existing.textContent = 'Instalando...';
+                  if (window.ipc && window.ipc.postMessage) {{
+                    window.ipc.postMessage(JSON.stringify({{ type: 'install_store_ext', ext_id: info.id, store: info.store }}));
+                  }}
+                  setTimeout(function(){{ existing.textContent = 'Instalar en Parrot'; }}, 3000);
+                }};
+              }} catch(_){{}}
+            }}
+            setInterval(mountStoreInstallBtn, 1200);
           }} catch(e){{}}
         }})();
+        {native_ab_script}
         {ext_script}
         "#
     );
@@ -1007,6 +1144,20 @@ fn create_tab_webview(
                             tl,
                         });
                     }
+                } else if kind == "ab_blocked" {
+                    let count = v["count"].as_u64().unwrap_or(1);
+                    let _ = proxy_ipc.send_event(UserEvent::AdBlocked(count));
+                } else if kind == "open_video_download" {
+                    let url = v["url"].as_str().unwrap_or("").trim().to_string();
+                    if !url.is_empty() {
+                        let _ = proxy_ipc.send_event(UserEvent::OpenVideoDownload(url));
+                    }
+                } else if kind == "install_store_ext" {
+                    let ext_id = v["ext_id"].as_str().unwrap_or("").trim().to_string();
+                    let store = v["store"].as_str().unwrap_or("chrome").trim().to_string();
+                    if !ext_id.is_empty() {
+                        let _ = proxy_ipc.send_event(UserEvent::InstallStoreExt { ext_id, store });
+                    }
                 } else if kind == "yt_streams" {
                     let _ = proxy_ipc.send_event(UserEvent::YtStreams {
                         url: v["url"].as_str().unwrap_or("").to_string(),
@@ -1084,12 +1235,11 @@ fn build_dock_html() -> &'static str {
     svg{width:19px;height:19px;}
     @keyframes pulse{0%,100%{transform:scale(.9);opacity:.7;}50%{transform:scale(1.15);opacity:1;}}
     </style></head><body>
-    <button class="fab-green" id="btnDl" style="display:none;" title="Descargar música o video" onclick="sendIpc('open_yt_download')"><svg class="fab-ring" id="dlRing" viewBox="0 0 36 36" style="display:none;"><circle cx="18" cy="18" r="16" fill="none" stroke="rgba(255,255,255,.28)" stroke-width="2.6"/><circle id="dlRingArc" cx="18" cy="18" r="16" fill="none" stroke="#8CF4B8" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="100.53" stroke-dashoffset="100.53"/></svg><svg id="dlArrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg><span class="fab-pct" id="dlPct">0%</span><span class="fab-dot" id="dlDot"></span></button>
     <button class="fab-circle" id="btnPip" title="Mini Ventana" onclick="sendIpc('toggle_pip')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="7" height="5" rx="1" fill="currentColor"/></svg></button>
     <button class="fab-circle" id="btnBg" title="Reproducción en segundo plano" onclick="sendIpc('toggle_bg_audio')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="7" rx="1.5"/><rect x="17" y="13" width="4" height="7" rx="1.5"/></svg></button>
     <script>
     function sendIpc(cmd){const m=JSON.stringify({cmd});if(window.ipc&&window.ipc.postMessage)window.ipc.postMessage(m);else if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage(m);}
-    window.onDockState=function(d){document.body.classList.toggle('dark',!!d.is_dark);document.getElementById('btnDl').style.display=d.is_yt_watch?'grid':'none';document.getElementById('btnBg').classList.toggle('active',!!d.bg);var p=d.dl_progress;var ring=document.getElementById('dlRing'),arc=document.getElementById('dlRingArc'),pct=document.getElementById('dlPct'),arr=document.getElementById('dlArrow'),dot=document.getElementById('dlDot');if(typeof p==='number'){ring.style.display='block';pct.style.display='grid';pct.textContent=p+'%';arr.style.opacity='0';dot.style.display='none';arc.setAttribute('stroke-dashoffset',String(100.53-(100.53*Math.min(100,Math.max(0,p))/100)));}else{ring.style.display='none';pct.style.display='none';arr.style.opacity='1';dot.style.display='block';}};
+    window.onDockState=function(d){document.body.classList.toggle('dark',!!d.is_dark);document.getElementById('btnBg').classList.toggle('active',!!d.bg);};
     </script></body></html>"##
 }
 
@@ -1263,6 +1413,21 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "search_engine": state.persisted.search_engine,
         "ua_profile": state.persisted.ua_profile,
         "adblock_enabled": state.persisted.adblock_enabled,
+        "ab_engine_network": state.persisted.ab_engine_network,
+        "ab_engine_yt_skip": state.persisted.ab_engine_yt_skip,
+        "ab_engine_dom": state.persisted.ab_engine_dom,
+        "ab_engine_player_strip": state.persisted.ab_engine_player_strip,
+        "ab_engine_popups": state.persisted.ab_engine_popups,
+        "ab_whitelist": state.persisted.ab_whitelist,
+        "ab_blocked_count": state.persisted.ab_blocked_count,
+        "home_theme_id": state.persisted.home_theme_id,
+        "home_bg_mode": state.persisted.home_bg_mode,
+        "home_bg_image": state.persisted.home_bg_image,
+        "theme_frame_color": state.persisted.theme_frame_color,
+        "theme_toolbar_color": state.persisted.theme_toolbar_color,
+        "theme_tab_text_color": state.persisted.theme_tab_text_color,
+        "theme_accent_color": state.persisted.theme_accent_color,
+        "pinned_sites": state.persisted.pinned_sites,
         "background_playback_enabled": state.persisted.background_playback_enabled,
         "developer_mode": state.persisted.developer_mode,
         "show_default_ext_icon": state.persisted.show_default_ext_icon,
@@ -2374,6 +2539,89 @@ fn main() {
                     }
                     let _ = proxy.send_event(UserEvent::SyncUi);
                 }
+                UserEvent::DownloadCompletedId(dl_id) => {
+                    state.lock().unwrap().download_progress = None;
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                    if let Ok(id_js) = serde_json::to_string(&dl_id) {
+                        let _ = shell_wv.evaluate_script(&format!(
+                            "setTimeout(function(){{if(window.onDownloadFinished)window.onDownloadFinished({id_js});}},60);"
+                        ));
+                    }
+                }
+                UserEvent::AdBlocked(count) => {
+                    let mut st = state.lock().unwrap();
+                    st.persisted.ab_blocked_count = st.persisted.ab_blocked_count.saturating_add(count);
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::OpenVideoDownload(url) => {
+                    let captured = {
+                        let mut st = state.lock().unwrap();
+                        let active_id = st.active_tab_id.clone();
+                        if let Some(t) = st.tabs.iter_mut().find(|t| t.id == active_id) {
+                            t.url = url.clone();
+                        }
+                        st.menu_open = true;
+                        youtube::extract_video_id(&url).and_then(|vid| st.captured_yt_streams.get(&vid).cloned())
+                    };
+                    if let Ok(u_js) = serde_json::to_string(&url) {
+                        let _ = shell_wv.evaluate_script(&format!("if(window.openVideoDownloadForUrl)window.openVideoDownloadForUrl({u_js});else openOverlay('yt_download');"));
+                    }
+                    let p = proxy.clone();
+                    std::thread::spawn(move || {
+                        let res = youtube::fetch_youtube_formats_with_fallback(&url, captured);
+                        let _ = p.send_event(UserEvent::YtFormats(res));
+                    });
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::InstallStoreExt { ext_id, store } => {
+                    let p = proxy.clone();
+                    let ext_dir = paths.extensions_dir.clone();
+                    let st_arc = Arc::clone(&state);
+                    let state_file = paths.state_file.clone();
+                    std::thread::spawn(move || {
+                        let crx_url = match store.to_lowercase().as_str() {
+                            "edge" => format!("https://edge.microsoft.com/extensionwebstorebase/v1/crx?response=redirect&x=id%3D{ext_id}%26installsource%3Dondemand%26uc"),
+                            "opera" => format!("https://addons.opera.com/extensions/download/{ext_id}/"),
+                            _ => format!("https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0.6778.200&acceptformat=crx2,crx3&x=id%3D{ext_id}%26uc"),
+                        };
+                        let bytes = ureq::get(&crx_url)
+                            .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+                            .call()
+                            .ok()
+                            .and_then(|r| {
+                                let mut buf = Vec::new();
+                                r.into_reader().read_to_end(&mut buf).ok().map(|_| buf)
+                            });
+                        let Some(raw) = bytes else {
+                            let _ = p.send_event(UserEvent::Toast("No se pudo descargar la extensión desde la tienda".into()));
+                            return;
+                        };
+                        if let Some(theme) = extensions::try_extract_chrome_theme(&raw) {
+                            let mut st = st_arc.lock().unwrap();
+                            st.persisted.home_theme_id = "custom_crx".into();
+                            st.persisted.theme_frame_color = theme.frame;
+                            st.persisted.theme_toolbar_color = theme.toolbar;
+                            st.persisted.theme_tab_text_color = theme.tab_text;
+                            if !theme.accent.is_empty() {
+                                st.persisted.theme_accent_color = theme.accent;
+                            }
+                            save_persisted(&state_file, &st.persisted);
+                            drop(st);
+                            let _ = p.send_event(UserEvent::Toast(format!("Tema aplicado: {}", theme.name)));
+                            let _ = p.send_event(UserEvent::SyncUi);
+                            return;
+                        }
+                        match extensions::install_extension_bytes(&ext_dir, &raw) {
+                            Ok(_) => {
+                                let _ = p.send_event(UserEvent::Toast("Extensión instalada en Parrot".into()));
+                                let _ = p.send_event(UserEvent::SyncUi);
+                            }
+                            Err(e) => {
+                                let _ = p.send_event(UserEvent::Toast(format!("Error instalando extensión: {e}")));
+                            }
+                        }
+                    });
+                }
                 UserEvent::NativeDownloadStarted { url, file_name, dest } => {
                     let done_flag = {
                         let mut st = state.lock().unwrap();
@@ -2482,10 +2730,11 @@ fn main() {
                             .duration_since(std::time::UNIX_EPOCH)
                             .map(|d| d.as_secs())
                             .unwrap_or(0);
+                        let dl_id = format!("dl-{now}");
                         {
                             let mut st = state.lock().unwrap();
                             st.persisted.downloads.insert(0, DownloadEntry {
-                                id: format!("dl-{now}"),
+                                id: dl_id.clone(),
                                 file_name: fname.clone(),
                                 url: url.clone(),
                                 path: final_path.to_string_lossy().to_string(),
@@ -2494,7 +2743,7 @@ fn main() {
                             });
                             save_persisted(&paths.state_file, &st.persisted);
                         }
-                        let _ = proxy.send_event(UserEvent::DownloadProgress(None));
+                        let _ = proxy.send_event(UserEvent::DownloadCompletedId(dl_id));
                     } else {
                         let _ = proxy.send_event(UserEvent::DownloadProgress(None));
                     }
@@ -2637,10 +2886,11 @@ fn main() {
                             let _ = p_dl.send_event(UserEvent::DownloadProgress(None));
                         } else {
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                            let dl_id = format!("dl-{now}");
                             {
                                 let mut st = st_arc.lock().unwrap();
                                 st.persisted.downloads.insert(0, DownloadEntry {
-                                    id: format!("dl-{now}"),
+                                    id: dl_id.clone(),
                                     file_name: fname.clone(),
                                     url: url.clone(),
                                     path: dest.to_string_lossy().to_string(),
@@ -2649,7 +2899,7 @@ fn main() {
                                 });
                                 save_persisted(&state_file, &st.persisted);
                             }
-                            let _ = p_dl.send_event(UserEvent::DownloadProgress(None));
+                            let _ = p_dl.send_event(UserEvent::DownloadCompletedId(dl_id));
                         }
                     });
                 }
@@ -3801,31 +4051,130 @@ fn main() {
                                 let res = youtube::download_youtube_media_with_fallback(&url, &option_id, &dl_dir, captured, |info| {
                                     let _ = p2.send_event(UserEvent::DownloadProgress(Some((dn2.clone(), info))));
                                 });
-                                let _ = p.send_event(UserEvent::DownloadProgress(None));
                                 match res {
                                     Ok((fname, out_path, stream_url)) => {
-                                        let mut st = st_arc.lock().unwrap();
-                                        let dl_id = format!("dl-{}", st.persisted.downloads.len() + 1);
-                                        st.persisted.downloads.insert(
-                                            0,
-                                            DownloadEntry {
-                                                id: dl_id,
-                                                file_name: fname.clone(),
-                                                url: stream_url,
-                                                path: out_path.to_string_lossy().to_string(),
-                                                timestamp: 0,
-                                                removed: false,
-                                            },
-                                        );
-                                        save_persisted(&state_file, &st.persisted);
-                                        drop(st);
-                                        let _ = p.send_event(UserEvent::Toast(format!("Descargado: {fname}")));
+                                        let now = std::time::SystemTime::now()
+                                            .duration_since(std::time::UNIX_EPOCH)
+                                            .map(|d| d.as_secs())
+                                            .unwrap_or(0);
+                                        let dl_id = format!("dl-{now}-yt");
+                                        {
+                                            let mut st = st_arc.lock().unwrap();
+                                            st.persisted.downloads.insert(
+                                                0,
+                                                DownloadEntry {
+                                                    id: dl_id.clone(),
+                                                    file_name: fname.clone(),
+                                                    url: stream_url,
+                                                    path: out_path.to_string_lossy().to_string(),
+                                                    timestamp: now,
+                                                    removed: false,
+                                                },
+                                            );
+                                            save_persisted(&state_file, &st.persisted);
+                                        }
+                                        let _ = p.send_event(UserEvent::DownloadCompletedId(dl_id));
                                     }
                                     Err(e) => {
+                                        let _ = p.send_event(UserEvent::DownloadProgress(None));
                                         let _ = p.send_event(UserEvent::Toast(e));
                                     }
                                 }
                             });
+                        }
+                        "set_ab_engine" => {
+                            let eng = v["engine"].as_str().unwrap_or("");
+                            let en = v["enabled"].as_bool().unwrap_or(true);
+                            let mut st = state.lock().unwrap();
+                            match eng {
+                                "network" => st.persisted.ab_engine_network = en,
+                                "yt_skip" => st.persisted.ab_engine_yt_skip = en,
+                                "dom" => st.persisted.ab_engine_dom = en,
+                                "player" => st.persisted.ab_engine_player_strip = en,
+                                "popups" => st.persisted.ab_engine_popups = en,
+                                _ => {}
+                            }
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "toggle_ab_whitelist" => {
+                            let host = v["host"].as_str().unwrap_or("").trim().to_lowercase();
+                            if !host.is_empty() {
+                                let mut st = state.lock().unwrap();
+                                if let Some(pos) = st.persisted.ab_whitelist.iter().position(|h| h == &host) {
+                                    st.persisted.ab_whitelist.remove(pos);
+                                } else {
+                                    st.persisted.ab_whitelist.push(host);
+                                }
+                                save_persisted(&paths.state_file, &st.persisted);
+                            }
+                        }
+                        "set_home_theme" => {
+                            let id = v["id"].as_str().unwrap_or("default").to_string();
+                            let frame = v["frame"].as_str().unwrap_or("").to_string();
+                            let toolbar = v["toolbar"].as_str().unwrap_or("").to_string();
+                            let tab_text = v["tab_text"].as_str().unwrap_or("").to_string();
+                            let accent = v["accent"].as_str().unwrap_or("").to_string();
+                            let mut st = state.lock().unwrap();
+                            st.persisted.home_theme_id = id;
+                            st.persisted.theme_frame_color = frame;
+                            st.persisted.theme_toolbar_color = toolbar;
+                            st.persisted.theme_tab_text_color = tab_text;
+                            st.persisted.theme_accent_color = accent;
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "set_home_bg" => {
+                            let mode = v["mode"].as_str().unwrap_or("aurora").to_string();
+                            let mut st = state.lock().unwrap();
+                            st.persisted.home_bg_mode = mode;
+                            if let Some(img) = v["image"].as_str() {
+                                st.persisted.home_bg_image = img.to_string();
+                            }
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
+                        "pick_home_bg_image" => {
+                            if let Some(path) = rfd::FileDialog::new().add_filter("Imagen", &["png", "jpg", "jpeg", "webp", "gif"]).pick_file() {
+                                if let Ok(bytes) = fs::read(&path) {
+                                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_lowercase();
+                                    let mime = match ext.as_str() {
+                                        "jpg" | "jpeg" => "image/jpeg",
+                                        "webp" => "image/webp",
+                                        "gif" => "image/gif",
+                                        _ => "image/png",
+                                    };
+                                    let b64 = base64_encode(&bytes);
+                                    let mut st = state.lock().unwrap();
+                                    st.persisted.home_bg_mode = "image".into();
+                                    st.persisted.home_bg_image = format!("data:{mime};base64,{b64}");
+                                    save_persisted(&paths.state_file, &st.persisted);
+                                }
+                            }
+                        }
+                        "pin_home_site" => {
+                            let url = v["url"].as_str().unwrap_or("").trim().to_string();
+                            let title = v["title"].as_str().unwrap_or("").trim().to_string();
+                            if !url.is_empty() {
+                                let norm = if url.starts_with("http") { url } else { format!("https://{url}") };
+                                let host = norm.split("://").nth(1).unwrap_or(&norm).split('/').next().unwrap_or("").to_string();
+                                let fav = format!("https://www.google.com/s2/favicons?domain={host}&sz=64");
+                                let mut st = state.lock().unwrap();
+                                if !st.persisted.pinned_sites.iter().any(|s| s.url == norm) {
+                                    st.persisted.pinned_sites.push(BookmarkItem {
+                                        title: if title.is_empty() { host } else { title },
+                                        url: norm,
+                                        favicon: fav,
+                                        folder: String::new(),
+                                    });
+                                    save_persisted(&paths.state_file, &st.persisted);
+                                }
+                            }
+                        }
+                        "unpin_home_site" => {
+                            let url = v["url"].as_str().unwrap_or("").trim();
+                            if !url.is_empty() {
+                                let mut st = state.lock().unwrap();
+                                st.persisted.pinned_sites.retain(|s| s.url != url);
+                                save_persisted(&paths.state_file, &st.persisted);
+                            }
                         }
                         "media_toggle" => {
                             let tid = state.lock().unwrap().active_tab_id.clone();
@@ -4240,7 +4589,13 @@ fn is_direct_download_url(url: &str) -> bool {
     if file_exts.iter().any(|ext| without_query.ends_with(ext)) {
         return true;
     }
-    lower.contains("/releases/download/") || lower.contains("download=1") || lower.contains("response-content-disposition=attachment")
+    lower.contains("/releases/download/")
+        || lower.contains("objects.githubusercontent.com")
+        || lower.contains("codeload.github.com")
+        || lower.contains("googlevideo.com/videoplayback")
+        || lower.contains("download=1")
+        || lower.contains("response-content-disposition=attachment")
+        || lower.contains("export=download")
 }
 
 fn unique_download_path(dir: &std::path::Path, raw_name: &str) -> (String, PathBuf) {
