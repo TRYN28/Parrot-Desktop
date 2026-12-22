@@ -226,6 +226,8 @@ pub struct PersistedState {
     pub reading_list: Vec<ReadingListItem>,
     #[serde(default)]
     pub collections: Vec<CollectionGroup>,
+    #[serde(default = "default_ab_mode")]
+    pub ab_mode: u8, // 1=Híbrido Red+16x, 2=Innertube JSON, 3=Cirujano DOM, 4=Reproductor Fantasma, 5=Fortaleza Total
     #[serde(default = "default_true")]
     pub ab_engine_network: bool,
     #[serde(default = "default_true")]
@@ -262,6 +264,10 @@ pub struct PersistedState {
     pub history: Vec<HistoryItem>,
     pub credentials: Vec<SavedCredential>,
     pub downloads: Vec<DownloadEntry>,
+}
+
+fn default_ab_mode() -> u8 {
+    1
 }
 
 fn default_home_theme() -> String {
@@ -313,6 +319,7 @@ impl Default for PersistedState {
             remote_device_id: String::new(),
             reading_list: vec![],
             collections: vec![],
+            ab_mode: 1,
             ab_engine_network: true,
             ab_engine_yt_skip: true,
             ab_engine_dom: true,

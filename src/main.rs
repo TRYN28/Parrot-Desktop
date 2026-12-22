@@ -931,8 +931,15 @@ fn create_tab_webview(
             window.addEventListener('popstate', function(){{ setTimeout(syncSpaUrl, 120); }});
             setInterval(syncSpaUrl, 450);
 
-            // Adaptive Black/White Download Button in top-right corner of video player (100% Pure DOM API)
-            var vidDlBtn = null, vidDlCanvas = null, vidDlCtx = null;
+            // Adaptive Black/White Draggable Download Button (Right-click: Fijar / Desfijar, 100% Pure DOM API)
+            var vidDlBtn = null, vidDlMenu = null, vidDlPinDot = null, vidDlCanvas = null, vidDlCtx = null;
+            var vidDlPinned = false;
+            try {{ vidDlPinned = localStorage.getItem('__parrot_dl_pinned') === '1'; }} catch(_){{}}
+            function hideVidDlMenu(){{ if (vidDlMenu) vidDlMenu.style.display = 'none'; }}
+            function updateVidDlPinUi(){{
+              if (vidDlPinDot) vidDlPinDot.style.display = vidDlPinned ? 'block' : 'none';
+              if (vidDlBtn) vidDlBtn.style.cursor = vidDlPinned ? 'pointer' : 'grab';
+            }}
             function mountVideoCornerButton(){{
               try {{
                 var h = location.hostname.toLowerCase();
@@ -945,15 +952,27 @@ fn create_tab_webview(
                 var isWatch = location.pathname.indexOf('/watch') >= 0 || location.pathname.indexOf('/shorts/') >= 0 || location.pathname.indexOf('/live/') >= 0 || h.indexOf('youtube.com') < 0;
                 if (!isWatch) {{
                   if (vidDlBtn) vidDlBtn.style.display = 'none';
+                  hideVidDlMenu();
                   return;
                 }}
-                if (!vidDlBtn || !player.contains(vidDlBtn)) {{
+                if (!vidDlBtn || !document.documentElement.contains(vidDlBtn)) {{
                   var NS = 'http://www.w3.org/2000/svg';
                   vidDlBtn = document.createElement('button');
                   vidDlBtn.id = '__parrot_vid_dl_btn';
                   vidDlBtn.type = 'button';
-                  vidDlBtn.title = 'Descargar video o música';
-                  vidDlBtn.style.cssText = 'position:absolute;top:14px;right:14px;z-index:99990;width:38px;height:38px;border-radius:50%;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;background:#FFFFFF;color:#111111;box-shadow:0 4px 14px rgba(0,0,0,0.34);transition:transform 160ms cubic-bezier(0.22,1,0.36,1),background 220ms ease,color 220ms ease,opacity 180ms ease;opacity:0.92;padding:0;';
+                  vidDlBtn.title = 'Descargar video o música (Arrastra para mover · Clic derecho para Fijar/Desfijar)';
+                  var savedLeft = null, savedTop = null;
+                  try {{
+                    var rawPos = JSON.parse(localStorage.getItem('__parrot_dl_pos') || 'null');
+                    if (rawPos && typeof rawPos.x === 'number' && typeof rawPos.y === 'number') {{
+                      savedLeft = Math.min(Math.max(8, rawPos.x), Math.max(8, window.innerWidth - 48));
+                      savedTop = Math.min(Math.max(8, rawPos.y), Math.max(8, window.innerHeight - 48));
+                    }}
+                  }} catch(_){{}}
+                  var pr = player.getBoundingClientRect();
+                  var initLeft = savedLeft !== null ? savedLeft : Math.min(Math.max(12, pr.right - 56), window.innerWidth - 52);
+                  var initTop = savedTop !== null ? savedTop : Math.max(14, pr.top + 14);
+                  vidDlBtn.style.cssText = 'position:fixed;left:' + Math.round(initLeft) + 'px;top:' + Math.round(initTop) + 'px;z-index:2147483644;width:40px;height:40px;border-radius:50%;border:none;display:flex;align-items:center;justify-content:center;background:#FFFFFF;color:#111111;box-shadow:0 4px 16px rgba(0,0,0,0.36);transition:background 200ms ease,color 200ms ease,opacity 180ms ease;opacity:0.94;padding:0;user-select:none;';
                   var svg = document.createElementNS(NS, 'svg');
                   svg.setAttribute('viewBox', '0 0 24 24');
                   svg.setAttribute('width', '19');
@@ -967,20 +986,91 @@ fn create_tab_webview(
                   p1.setAttribute('d', 'M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14');
                   svg.appendChild(p1);
                   vidDlBtn.appendChild(svg);
-                  vidDlBtn.onmouseenter = function(){{ vidDlBtn.style.transform = 'scale(1.09)'; vidDlBtn.style.opacity = '1'; }};
-                  vidDlBtn.onmouseleave = function(){{ vidDlBtn.style.transform = 'scale(1)'; vidDlBtn.style.opacity = '0.92'; }};
+                  vidDlPinDot = document.createElement('span');
+                  vidDlPinDot.style.cssText = 'position:absolute;right:1px;top:1px;width:9px;height:9px;border-radius:50%;background:#1A73E8;display:none;pointer-events:none;';
+                  vidDlBtn.appendChild(vidDlPinDot);
+
+                  // Right-click menu (Fijar / Desfijar)
+                  vidDlMenu = document.createElement('div');
+                  vidDlMenu.style.cssText = 'position:fixed;z-index:2147483645;display:none;flex-direction:column;gap:2px;background:#1A1C20;color:#F1F5F9;padding:5px;border-radius:12px;box-shadow:0 10px 28px rgba(0,0,0,0.45);font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;min-width:124px;';
+                  function mkPinItem(lbl, pinVal){{
+                    var b = document.createElement('button');
+                    b.type = 'button';
+                    b.textContent = lbl;
+                    b.style.cssText = 'background:transparent;border:none;color:#E2E8F0;font-size:12.5px;font-weight:600;padding:7px 12px;border-radius:8px;cursor:pointer;text-align:left;';
+                    b.onmouseenter = function(){{ b.style.background = '#2B2F37'; }};
+                    b.onmouseleave = function(){{ b.style.background = 'transparent'; }};
+                    b.onclick = function(e){{
+                      e.preventDefault(); e.stopPropagation();
+                      vidDlPinned = pinVal;
+                      try {{ localStorage.setItem('__parrot_dl_pinned', pinVal ? '1' : '0'); }} catch(_){{}}
+                      updateVidDlPinUi();
+                      hideVidDlMenu();
+                    }};
+                    return b;
+                  }}
+                  vidDlMenu.appendChild(mkPinItem('Fijar', true));
+                  vidDlMenu.appendChild(mkPinItem('Desfijar', false));
+                  document.documentElement.appendChild(vidDlMenu);
+                  document.addEventListener('mousedown', function(e){{
+                    if (vidDlMenu && vidDlMenu.style.display !== 'none' && !vidDlMenu.contains(e.target) && e.target !== vidDlBtn) hideVidDlMenu();
+                  }}, true);
+
+                  vidDlBtn.oncontextmenu = function(e){{
+                    e.preventDefault(); e.stopPropagation();
+                    var r = vidDlBtn.getBoundingClientRect();
+                    vidDlMenu.style.left = Math.min(Math.max(8, r.left - 80), window.innerWidth - 136) + 'px';
+                    vidDlMenu.style.top = Math.min(Math.max(8, r.bottom + 6), window.innerHeight - 90) + 'px';
+                    vidDlMenu.style.display = 'flex';
+                  }};
+
+                  var dragStarted = false, justDragged = false, sx = 0, sy = 0, ol = 0, ot = 0;
+                  vidDlBtn.onmousedown = function(e){{
+                    if (e.button !== 0 || vidDlPinned) return;
+                    dragStarted = false; justDragged = false;
+                    sx = e.clientX; sy = e.clientY;
+                    var r = vidDlBtn.getBoundingClientRect();
+                    ol = r.left; ot = r.top;
+                    var onMove = function(ev){{
+                      var dx = ev.clientX - sx, dy = ev.clientY - sy;
+                      if (!dragStarted && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) {{
+                        dragStarted = true;
+                        vidDlBtn.style.cursor = 'grabbing';
+                        hideVidDlMenu();
+                      }}
+                      if (!dragStarted) return;
+                      var nx = Math.min(Math.max(6, ol + dx), window.innerWidth - 46);
+                      var ny = Math.min(Math.max(6, ot + dy), window.innerHeight - 46);
+                      vidDlBtn.style.left = Math.round(nx) + 'px';
+                      vidDlBtn.style.top = Math.round(ny) + 'px';
+                    }};
+                    var onUp = function(){{
+                      document.removeEventListener('mousemove', onMove);
+                      document.removeEventListener('mouseup', onUp);
+                      if (dragStarted) {{
+                        justDragged = true;
+                        var r2 = vidDlBtn.getBoundingClientRect();
+                        try {{ localStorage.setItem('__parrot_dl_pos', JSON.stringify({{ x: r2.left, y: r2.top }})); }} catch(_){{}}
+                        updateVidDlPinUi();
+                      }}
+                    }};
+                    document.addEventListener('mousemove', onMove);
+                    document.addEventListener('mouseup', onUp);
+                  }};
+
                   vidDlBtn.onclick = function(e){{
-                    e.preventDefault();
-                    e.stopPropagation();
+                    e.preventDefault(); e.stopPropagation();
+                    if (justDragged) {{ justDragged = false; return; }}
+                    hideVidDlMenu();
                     if (window.ipc && window.ipc.postMessage) {{
                       window.ipc.postMessage(JSON.stringify({{ type: 'open_video_download', url: location.href }}));
                     }}
                   }};
-                  if (getComputedStyle(player).position === 'static') player.style.position = 'relative';
-                  player.appendChild(vidDlBtn);
+                  updateVidDlPinUi();
+                  document.documentElement.appendChild(vidDlBtn);
                 }}
                 vidDlBtn.style.display = 'flex';
-                // Adapt button contrast to the top-right corner of the video frame
+                // Adapt button contrast to the video brightness
                 try {{
                   if (v.videoWidth > 32 && v.videoHeight > 32) {{
                     if (!vidDlCanvas) {{
@@ -1413,6 +1503,7 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "search_engine": state.persisted.search_engine,
         "ua_profile": state.persisted.ua_profile,
         "adblock_enabled": state.persisted.adblock_enabled,
+        "ab_mode": state.persisted.ab_mode,
         "ab_engine_network": state.persisted.ab_engine_network,
         "ab_engine_yt_skip": state.persisted.ab_engine_yt_skip,
         "ab_engine_dom": state.persisted.ab_engine_dom,
@@ -4081,6 +4172,18 @@ fn main() {
                                     }
                                 }
                             });
+                        }
+                        "set_ab_mode" => {
+                            let m = v["mode"].as_u64().unwrap_or(1).clamp(1, 5) as u8;
+                            let tid = {
+                                let mut st = state.lock().unwrap();
+                                st.persisted.ab_mode = m;
+                                save_persisted(&paths.state_file, &st.persisted);
+                                st.active_tab_id.clone()
+                            };
+                            if let Some(wv) = tab_webviews.get(&tid) {
+                                let _ = wv.evaluate_script("location.reload()");
+                            }
                         }
                         "set_ab_engine" => {
                             let eng = v["engine"].as_str().unwrap_or("");

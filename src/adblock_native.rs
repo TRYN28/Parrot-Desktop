@@ -1,6 +1,8 @@
 use crate::models::PersistedState;
 
-/// Generates the 100% native 5-engine Parrot Ad Blocker script (zero extension, pure DOM API, Trusted Types safe).
+/// Generates the 100% native Parrot Ad Blocker script with 5 independent selectable modes
+/// (if one mode fails on a site, the user can switch to any of the other 4 backup modes).
+/// Pure DOM API (zero .innerHTML) — 100% Trusted Types safe on YouTube/Google.
 pub fn build_native_adblock_js(persisted: &PersistedState, url: &str) -> String {
     if !persisted.adblock_enabled {
         return String::new();
@@ -21,25 +23,27 @@ pub fn build_native_adblock_js(persisted: &PersistedState, url: &str) -> String 
         return String::new();
     }
 
-    let e_net = persisted.ab_engine_network;
-    let e_yt_skip = persisted.ab_engine_yt_skip;
-    let e_dom = persisted.ab_engine_dom;
-    let e_player = persisted.ab_engine_player_strip;
-    let e_popups = persisted.ab_engine_popups;
-
-    if !e_net && !e_yt_skip && !e_dom && !e_player && !e_popups {
-        return String::new();
-    }
+    let mode = persisted.ab_mode.clamp(1, 5);
+    // Mode 1: Escudo Híbrido (Red + Salto 16x)
+    // Mode 2: Interceptor Innertube (JSON Stripper)
+    // Mode 3: Cirujano DOM y Cosmético (CSS + MutationObserver + Anti-Adblock Modal Remover)
+    // Mode 4: Reproductor Fantasma (Seek-to-End Instantáneo + Auto-Skip agresivo)
+    // Mode 5: Fortaleza Total (Todos los motores + Anti-Popups y Rastreadores estricto)
+    let e_net = mode == 1 || mode == 5;
+    let e_yt_skip = mode == 1 || mode == 5;
+    let e_player = mode == 2 || mode == 5;
+    let e_dom = mode == 3 || mode == 5;
+    let e_ghost = mode == 4 || mode == 5;
+    let e_popups = mode == 5;
 
     format!(
         r#"(function(){{
   if (window.__parrotNativeShieldLoaded) return;
   window.__parrotNativeShieldLoaded = true;
-  var CFG = {{ net: {e_net}, ytSkip: {e_yt_skip}, dom: {e_dom}, player: {e_player}, popups: {e_popups} }};
+  var MODE = {mode};
+  var CFG = {{ net: {e_net}, ytSkip: {e_yt_skip}, dom: {e_dom}, player: {e_player}, ghost: {e_ghost}, popups: {e_popups} }};
   var blockedBatch = 0;
-  function reportBlocked(n) {{
-    blockedBatch += (n || 1);
-  }}
+  function reportBlocked(n) {{ blockedBatch += (n || 1); }}
   setInterval(function(){{
     if (blockedBatch > 0) {{
       var send = blockedBatch;
@@ -54,19 +58,19 @@ pub fn build_native_adblock_js(persisted: &PersistedState, url: &str) -> String 
 
   var AD_HOST_RE = /(doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google|pagead2\.googlesyndication|youtube\.com\/pagead|youtube\.com\/api\/stats\/ads|youtube\.com\/ptracking|taboola\.com|outbrain\.com|criteo\.com|adnxs\.com|amazon-adsystem\.com|pubmatic\.com|rubiconproject\.com|popads\.net|propellerads\.com|adsterra|exoclick|trafficjunky|mgid\.com|revcontent\.com|openx\.net|zedo\.com|scorecardresearch\.com)/i;
 
-  // ENGINE 1: Network Shield (fetch + XMLHttpRequest + sendBeacon)
-  if (CFG.net) {{
+  // MODE 1 & 5: Network Shield (fetch + XHR)
+  // MODE 2 & 5: YouTube Innertube JSON Player Stripper
+  if (CFG.net || CFG.player) {{
     try {{
       var origFetch = window.fetch;
       if (typeof origFetch === 'function') {{
         window.fetch = function(input, init) {{
           var u = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-          if (u && AD_HOST_RE.test(u)) {{
+          if (CFG.net && u && AD_HOST_RE.test(u)) {{
             reportBlocked(1);
             return Promise.resolve(new Response('', {{ status: 204, statusText: 'Blocked by Parrot Shield' }}));
           }}
           var p = origFetch.apply(this, arguments);
-          // ENGINE 4: YouTube Innertube JSON Player Stripper
           if (CFG.player && u && (u.indexOf('/youtubei/v1/player') >= 0 || u.indexOf('/youtubei/v1/next') >= 0)) {{
             return p.then(function(res) {{
               try {{
@@ -95,54 +99,49 @@ pub fn build_native_adblock_js(persisted: &PersistedState, url: &str) -> String 
       }}
     }} catch(_){{}}
 
-    try {{
-      var origOpen = XMLHttpRequest.prototype.open;
-      var origSend = XMLHttpRequest.prototype.send;
-      XMLHttpRequest.prototype.open = function(method, url) {{
-        this.__parrotUrl = String(url || '');
-        return origOpen.apply(this, arguments);
-      }};
-      XMLHttpRequest.prototype.send = function() {{
-        if (this.__parrotUrl && AD_HOST_RE.test(this.__parrotUrl)) {{
-          reportBlocked(1);
-          try {{ Object.defineProperty(this, 'readyState', {{ value: 4 }}); Object.defineProperty(this, 'status', {{ value: 204 }}); }} catch(_){{}}
-          return;
-        }}
-        return origSend.apply(this, arguments);
-      }};
-    }} catch(_){{}}
+    if (CFG.net) {{
+      try {{
+        var origOpen = XMLHttpRequest.prototype.open;
+        var origSend = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.open = function(method, url) {{
+          this.__parrotUrl = String(url || '');
+          return origOpen.apply(this, arguments);
+        }};
+        XMLHttpRequest.prototype.send = function() {{
+          if (this.__parrotUrl && AD_HOST_RE.test(this.__parrotUrl)) {{
+            reportBlocked(1);
+            try {{ Object.defineProperty(this, 'readyState', {{ value: 4 }}); Object.defineProperty(this, 'status', {{ value: 204 }}); }} catch(_){{}}
+            return;
+          }}
+          return origSend.apply(this, arguments);
+        }};
+      }} catch(_){{}}
+    }}
   }}
 
-  // ENGINE 4 (initial payload): Strip ytInitialPlayerResponse ad keys immediately
   if (CFG.player) {{
-    try {{
-      var stripYtObj = function(obj) {{
-        if (!obj || typeof obj !== 'object') return;
-        if (Array.isArray(obj.adPlacements) && obj.adPlacements.length) {{ reportBlocked(obj.adPlacements.length); obj.adPlacements = []; }}
-        if (Array.isArray(obj.playerAds) && obj.playerAds.length) {{ reportBlocked(obj.playerAds.length); obj.playerAds = []; }}
-        if (Array.isArray(obj.adSlots) && obj.adSlots.length) {{ reportBlocked(obj.adSlots.length); obj.adSlots = []; }}
-      }};
-      if (window.ytInitialPlayerResponse) stripYtObj(window.ytInitialPlayerResponse);
-      setInterval(function(){{ if (window.ytInitialPlayerResponse) stripYtObj(window.ytInitialPlayerResponse); }}, 900);
-    }} catch(_){{}}
+    var stripYtObj = function(obj) {{
+      if (!obj || typeof obj !== 'object') return;
+      if (Array.isArray(obj.adPlacements) && obj.adPlacements.length) {{ reportBlocked(obj.adPlacements.length); obj.adPlacements = []; }}
+      if (Array.isArray(obj.playerAds) && obj.playerAds.length) {{ reportBlocked(obj.playerAds.length); obj.playerAds = []; }}
+      if (Array.isArray(obj.adSlots) && obj.adSlots.length) {{ reportBlocked(obj.adSlots.length); obj.adSlots = []; }}
+    }};
+    setInterval(function(){{ try {{ if (window.ytInitialPlayerResponse) stripYtObj(window.ytInitialPlayerResponse); }} catch(_){{}} }}, 700);
   }}
 
-  // ENGINE 5: Strict Anti-Popups & Anti-Adblock Guard
+  // MODE 5: Strict Anti-Popups
   if (CFG.popups) {{
     try {{
       var origWinOpen = window.open;
       window.open = function(url) {{
         var u = String(url || '');
-        if (u && AD_HOST_RE.test(u)) {{
-          reportBlocked(1);
-          return null;
-        }}
+        if (u && AD_HOST_RE.test(u)) {{ reportBlocked(1); return null; }}
         return origWinOpen.apply(this, arguments);
       }};
     }} catch(_){{}}
   }}
 
-  // ENGINE 3: Cosmetic & DOM Surgeon (pure CSS + MutationObserver, zero innerHTML)
+  // MODE 3 & 5: Cosmetic & DOM Surgeon
   if (CFG.dom) {{
     var injectCss = function() {{
       if (!document.head && !document.documentElement) return;
@@ -155,97 +154,79 @@ pub fn build_native_adblock_js(persisted: &PersistedState, url: &str) -> String 
     }};
     injectCss();
     document.addEventListener('DOMContentLoaded', injectCss);
-    var cleanDom = function() {{
+    setInterval(function(){{
       try {{
         var nodes = document.querySelectorAll('ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-display-ad-renderer,#masthead-ad,ytd-enforcement-message-view-model,ins.adsbygoogle');
-        if (nodes.length) {{
-          nodes.forEach(function(n){{
-            if (!n.dataset.__pBlk) {{ n.dataset.__pBlk = '1'; reportBlocked(1); }}
-            n.style.setProperty('display', 'none', 'important');
-          }});
-        }}
-        // Dismiss YouTube anti-adblock popup modal if it appears
+        nodes.forEach(function(n){{
+          if (!n.dataset.__pBlk) {{ n.dataset.__pBlk = '1'; reportBlocked(1); }}
+          n.style.setProperty('display', 'none', 'important');
+        }});
         var dlg = document.querySelector('tp-yt-paper-dialog ytd-enforcement-message-view-model');
         if (dlg) {{
-          var parent = dlg.closest('tp-yt-paper-dialog');
-          if (parent) parent.remove();
-          var bd = document.querySelector('tp-yt-iron-overlay-backdrop');
-          if (bd) bd.remove();
-          var v = document.querySelector('video');
-          if (v && v.paused) v.play().catch(function(){{}});
+          var p = dlg.closest('tp-yt-paper-dialog'); if (p) p.remove();
+          var bd = document.querySelector('tp-yt-iron-overlay-backdrop'); if (bd) bd.remove();
+          var v = document.querySelector('video'); if (v && v.paused) v.play().catch(function(){{}});
           reportBlocked(1);
         }}
       }} catch(_){{}}
-    }};
-    setInterval(cleanDom, 1100);
+    }}, 900);
   }}
 
-  // ENGINE 2: YouTube Hyper-Skip x16 with clean dark overlay (pure DOM API)
-  if (CFG.ytSkip) {{
-    var skipOv = null;
-    var wasMutedBeforeAd = false;
-    var inAd = false;
-    function showSkipOverlay(player) {{
+  // MODE 1, 4 & 5: Video Ad Skipper (16x Hyper-Skip / Ghost Instant Jump)
+  if (CFG.ytSkip || CFG.ghost) {{
+    var skipOv = null, wasMuted = false, inAd = false;
+    function showOv(player) {{
       if (!player) return;
       if (!skipOv || !player.contains(skipOv)) {{
         skipOv = document.createElement('div');
         skipOv.id = '__parrot_ad_skip_ov';
-        skipOv.style.cssText = 'position:absolute;inset:0;z-index:99999;background:rgba(15,17,20,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#F1F5F9;font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;pointer-events:none;';
+        skipOv.style.cssText = 'position:absolute;inset:0;z-index:99999;background:rgba(15,17,20,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:#F1F5F9;font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;pointer-events:none;';
         var t1 = document.createElement('div');
-        t1.textContent = 'Parrot Shield · Saltando anuncio a 16x';
-        t1.style.cssText = 'font-size:15px;font-weight:700;letter-spacing:0.2px;';
-        var t2 = document.createElement('div');
-        t2.textContent = 'Bloqueador nativo activo';
-        t2.style.cssText = 'font-size:12px;color:#94A3B8;';
+        t1.textContent = CFG.ghost && !CFG.ytSkip ? 'Parrot Modo 4 · Salto Fantasma' : 'Parrot Shield · Saltando anuncio 16x';
+        t1.style.cssText = 'font-size:15px;font-weight:700;';
         skipOv.appendChild(t1);
-        skipOv.appendChild(t2);
         player.appendChild(skipOv);
       }}
       skipOv.style.display = 'flex';
     }}
-    function hideSkipOverlay() {{
-      if (skipOv) skipOv.style.display = 'none';
-    }}
     setInterval(function(){{
       try {{
-        var h = location.hostname.toLowerCase();
-        if (h.indexOf('youtube.com') < 0) return;
+        if (location.hostname.toLowerCase().indexOf('youtube.com') < 0) return;
         var player = document.querySelector('#movie_player, .html5-video-player');
         if (!player) return;
         var isAd = player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting') || !!document.querySelector('.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout');
         var v = player.querySelector('video');
         if (isAd) {{
-          if (!inAd) {{
-            inAd = true;
-            wasMutedBeforeAd = v ? !!v.muted : false;
-            reportBlocked(1);
-          }}
-          showSkipOverlay(player);
+          if (!inAd) {{ inAd = true; wasMuted = v ? !!v.muted : false; reportBlocked(1); }}
+          showOv(player);
           if (v) {{
             v.muted = true;
-            try {{ v.playbackRate = 16; }} catch(_){{}}
-            if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.15) {{
-              try {{ v.currentTime = v.duration - 0.05; }} catch(_){{}}
+            if (CFG.ghost && isFinite(v.duration) && v.duration > 0) {{
+              try {{ v.currentTime = v.duration; }} catch(_){{}}
+            }} else {{
+              try {{ v.playbackRate = 16; }} catch(_){{}}
+              if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.15) {{
+                try {{ v.currentTime = v.duration - 0.05; }} catch(_){{}}
+              }}
             }}
           }}
-          var skipBtn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, button[id^="skip-button"]');
-          if (skipBtn) skipBtn.click();
+          var sk = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, button[id^="skip-button"]');
+          if (sk) sk.click();
         }} else if (inAd) {{
           inAd = false;
-          hideSkipOverlay();
-          if (v) {{
-            try {{ v.playbackRate = 1; }} catch(_){{}}
-            v.muted = wasMutedBeforeAd;
-          }}
+          if (skipOv) skipOv.style.display = 'none';
+          if (v) {{ try {{ v.playbackRate = 1; }} catch(_){{}} v.muted = wasMuted; }}
         }}
       }} catch(_){{}}
-    }}, 160);
+    }}, 140);
   }}
 }})();"#,
+        mode = mode,
         e_net = e_net,
         e_yt_skip = e_yt_skip,
         e_dom = e_dom,
         e_player = e_player,
+        e_ghost = e_ghost,
         e_popups = e_popups
     )
 }

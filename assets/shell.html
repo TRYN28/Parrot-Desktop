@@ -2673,27 +2673,28 @@
               onchange="sendIpc('set_adblock',{enabled:this.checked})" /><span></span></label>
         </div>
       </div>
-      <div class="card" style="margin:0;background:var(--surface-muted);gap:7px;">
-        <div class="row-between">
-          <div><b style="font-size:12px;">1. Escudo de Red (URL/DNS)</b><div style="font-size:10.5px;color:var(--text-muted);">Bloquea servidores de anuncios antes de cargar</div></div>
-          <label class="sw"><input type="checkbox" id="abEngNet" onchange="sendIpc('set_ab_engine',{engine:'network',enabled:this.checked})" /><span></span></label>
-        </div>
-        <div class="row-between">
-          <div><b style="font-size:12px;">2. Hiper-Salto YouTube x16</b><div style="font-size:10.5px;color:var(--text-muted);">Acelera, silencia y salta anuncios de video</div></div>
-          <label class="sw"><input type="checkbox" id="abEngYt" onchange="sendIpc('set_ab_engine',{engine:'yt_skip',enabled:this.checked})" /><span></span></label>
-        </div>
-        <div class="row-between">
-          <div><b style="font-size:12px;">3. Cirujano DOM y Cosmético</b><div style="font-size:10.5px;color:var(--text-muted);">Elimina banners y avisos anti-adblock</div></div>
-          <label class="sw"><input type="checkbox" id="abEngDom" onchange="sendIpc('set_ab_engine',{engine:'dom',enabled:this.checked})" /><span></span></label>
-        </div>
-        <div class="row-between">
-          <div><b style="font-size:12px;">4. Interceptor Player JSON</b><div style="font-size:10.5px;color:var(--text-muted);">Limpia adPlacements en YouTube Innertube</div></div>
-          <label class="sw"><input type="checkbox" id="abEngPlayer" onchange="sendIpc('set_ab_engine',{engine:'player',enabled:this.checked})" /><span></span></label>
-        </div>
-        <div class="row-between">
-          <div><b style="font-size:12px;">5. Anti-Popups y Rastreadores</b><div style="font-size:10.5px;color:var(--text-muted);">Bloquea ventanas emergentes y telemetría</div></div>
-          <label class="sw"><input type="checkbox" id="abEngPopups" onchange="sendIpc('set_ab_engine',{engine:'popups',enabled:this.checked})" /><span></span></label>
-        </div>
+      <div class="card" style="margin:0;background:var(--surface-muted);gap:6px;">
+        <div style="font-size:11px;font-weight:700;color:var(--text-muted);">Elige el modo de bloqueo (si 1 falla, cambia a otro respaldo):</div>
+        <button class="menu-item" id="abModeBtn1" style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;" onclick="sendIpc('set_ab_mode',{mode:1})">
+          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 1 · Escudo Híbrido (Red + 16x)</b><span class="prof-badge" id="abModeTag1" style="margin:0;">Activo</span></div>
+          <span style="font-size:10.5px;color:var(--text-muted);">Bloquea URLs de anuncios y salta anuncios de video a 16x</span>
+        </button>
+        <button class="menu-item" id="abModeBtn2" style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;" onclick="sendIpc('set_ab_mode',{mode:2})">
+          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 2 · Interceptor Innertube JSON</b><span class="prof-badge" id="abModeTag2" style="margin:0;">Respaldo</span></div>
+          <span style="font-size:10.5px;color:var(--text-muted);">Elimina adPlacements y playerAds antes de cargar el video</span>
+        </button>
+        <button class="menu-item" id="abModeBtn3" style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;" onclick="sendIpc('set_ab_mode',{mode:3})">
+          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 3 · Cirujano DOM y Cosmético</b><span class="prof-badge" id="abModeTag3" style="margin:0;">Respaldo</span></div>
+          <span style="font-size:10.5px;color:var(--text-muted);">Oculta banners, anuncios in-feed y carteles anti-adblock</span>
+        </button>
+        <button class="menu-item" id="abModeBtn4" style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;" onclick="sendIpc('set_ab_mode',{mode:4})">
+          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 4 · Reproductor Fantasma</b><span class="prof-badge" id="abModeTag4" style="margin:0;">Respaldo</span></div>
+          <span style="font-size:10.5px;color:var(--text-muted);">Salto instantáneo al final del anuncio y reanudación limpia</span>
+        </button>
+        <button class="menu-item" id="abModeBtn5" style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;" onclick="sendIpc('set_ab_mode',{mode:5})">
+          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 5 · Fortaleza Total + Anti-Popups</b><span class="prof-badge" id="abModeTag5" style="margin:0;">Respaldo</span></div>
+          <span style="font-size:10.5px;color:var(--text-muted);">Combina los 4 modos anteriores + bloqueo estricto de popups</span>
+        </button>
       </div>
       <div class="row-between" style="gap:6px;">
         <button class="pill-btn soft" id="btnAbWhitelist" style="flex:1;justify-content:center;font-size:11.5px;" onclick="toggleCurrentSiteWhitelist()">Pausar en este sitio</button>
@@ -3966,15 +3967,20 @@
 
       if (S.status_message) showToast(S.status_message);
       applyChromeThemeColors();
-      // Sync 5-engine native Parrot Shield controls
+      // Sync 5-mode native Parrot Shield selector
       const abBlk = document.getElementById('adBlockedLbl');
       if (abBlk) abBlk.textContent = (S.ab_blocked_count || 0) + ' anuncios bloqueados';
-      const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = v !== false; };
-      setChk('abEngNet', S.ab_engine_network);
-      setChk('abEngYt', S.ab_engine_yt_skip);
-      setChk('abEngDom', S.ab_engine_dom);
-      setChk('abEngPlayer', S.ab_engine_player_strip);
-      setChk('abEngPopups', S.ab_engine_popups);
+      const curMode = S.ab_mode || 1;
+      for (let m = 1; m <= 5; m++) {
+        const b = document.getElementById('abModeBtn' + m);
+        const tg = document.getElementById('abModeTag' + m);
+        if (b) b.style.background = (m === curMode) ? 'var(--primary-soft)' : '';
+        if (tg) {
+          tg.textContent = (m === curMode) ? 'Activo' : 'Respaldo';
+          tg.style.background = (m === curMode) ? 'var(--primary)' : '';
+          tg.style.color = (m === curMode) ? '#fff' : '';
+        }
+      }
       const wlBtn = document.getElementById('btnAbWhitelist');
       if (wlBtn) {
         let curHost = '';
@@ -4335,7 +4341,7 @@
       }
       if (sec === 'about' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v2.0.0</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v2.1.0</div><div class="cs-row-sub">${S.available_update ? ('Nueva versión disponible: v' + escapeHtml(S.available_update.version)) : 'Estás en la versión más reciente conocida'}</div></div>${S.available_update ? `<button class="pill-btn" onclick="sendIpc('download_update')">Actualizar ahora</button>` : ''}</div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Comprobar si hay una nueva versión disponible</div></div>${ico.chevron}</button>
         </div></div>`;
       }
