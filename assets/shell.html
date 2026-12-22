@@ -178,8 +178,8 @@
     }
 
     .tab-pill.active {
-      background: var(--surface);
-      color: var(--text);
+      background: var(--theme-toolbar, var(--surface));
+      color: var(--theme-text, var(--text));
       font-weight: 600;
       box-shadow: 0 0 12px rgba(0, 0, 0, .06);
     }
@@ -3526,17 +3526,97 @@
     function applyChromeThemeColors() {
       if (!S) return;
       const top = document.getElementById('chromeTop');
-      const titlebar = document.querySelector('.titlebar');
+      const tabStrip = document.getElementById('tabStrip');
       const toolbar = document.querySelector('.toolbar');
+      const bmBar = document.getElementById('bookmarksBar');
+      const ntp = document.getElementById('newTabView');
       const frame = (S.theme_frame_color || '').trim();
       const tb = (S.theme_toolbar_color || '').trim();
       const txt = (S.theme_tab_text_color || '').trim();
       const acc = (S.theme_accent_color || '').trim();
-      if (titlebar) titlebar.style.background = frame || '';
+      if (tabStrip) tabStrip.style.background = frame || '';
+      if (top) {
+        top.style.background = frame || '';
+        top.style.color = txt || '';
+      }
       if (toolbar) toolbar.style.background = tb || '';
-      if (top) top.style.color = txt || '';
+      if (bmBar) bmBar.style.background = tb || '';
+      if (tb) document.documentElement.style.setProperty('--theme-toolbar', tb);
+      else document.documentElement.style.removeProperty('--theme-toolbar');
+      if (txt) document.documentElement.style.setProperty('--theme-text', txt);
+      else document.documentElement.style.removeProperty('--theme-text');
       if (acc) document.documentElement.style.setProperty('--primary', acc);
       else document.documentElement.style.removeProperty('--primary');
+      if (ntp && (S.home_bg_mode === 'solid' || !S.home_bg_mode)) {
+        ntp.style.backgroundColor = tb || '';
+      } else if (ntp) {
+        ntp.style.backgroundColor = '';
+      }
+    }
+
+    function extractYtIdFromUrl(u) {
+      if (!u) return '';
+      try {
+        const url = new URL(u);
+        if (url.hostname.includes('youtu.be')) return url.pathname.replace(/^\/+/, '').split('/')[0];
+        if (url.pathname.includes('/shorts/')) return url.pathname.split('/shorts/')[1].split('/')[0];
+        if (url.pathname.includes('/embed/')) return url.pathname.split('/embed/')[1].split('/')[0];
+        return url.searchParams.get('v') || '';
+      } catch (_) { return ''; }
+    }
+
+    function applyAutoThemeFromRgb(r, g, b) {
+      const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
+      const toHex = (rr, gg, bb) => '#' + [rr, gg, bb].map(x => clamp(x).toString(16).padStart(2, '0')).join('');
+      // Harmonious soft dark chrome tint derived from dominant color
+      const tbR = r * 0.28 + 16, tbG = g * 0.28 + 16, tbB = b * 0.28 + 18;
+      const frR = tbR * 0.72, frG = tbG * 0.72, frB = tbB * 0.72;
+      const maxC = Math.max(r, g, b, 1);
+      const scale = Math.min(1.6, 215 / maxC);
+      const acR = Math.max(90, r * scale), acG = Math.max(90, g * scale), acB = Math.max(90, b * scale);
+      const frame = toHex(frR, frG, frB);
+      const toolbar = toHex(tbR, tbG, tbB);
+      const accent = toHex(acR, acG, acB);
+      sendIpc('set_home_theme', { id: 'auto_wallpaper', frame, toolbar, tab_text: '#F1F5F9', accent });
+    }
+
+    function sampleElementColor(el, key) {
+      if (!el || window.__parrotLastAutoColorKey === key) return;
+      try {
+        const c = document.createElement('canvas');
+        c.width = 16; c.height = 16;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(el, 0, 0, 16, 16);
+        const d = ctx.getImageData(0, 0, 16, 16).data;
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] < 40) continue;
+          r += d[i]; g += d[i + 1]; b += d[i + 2]; n++;
+        }
+        if (n > 0) {
+          window.__parrotLastAutoColorKey = key;
+          applyAutoThemeFromRgb(r / n, g / n, b / n);
+        }
+      } catch (_) {}
+    }
+
+    function autoColorFromYoutube(vid) {
+      const key = 'yt:' + vid;
+      if (!vid || window.__parrotLastAutoColorKey === key) return;
+      const port = S && S.home_bg_server_port;
+      if (!port) return;
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => sampleElementColor(img, key);
+      img.src = `http://127.0.0.1:${port}/yt-thumb?vid=${encodeURIComponent(vid)}`;
+    }
+
+    function setNtpOrientHint(msg) {
+      const el = document.getElementById('ntpOrientHint');
+      if (!el) return;
+      el.textContent = msg || '';
+      el.style.display = msg ? 'block' : 'none';
     }
 
     function toggleNtpCustomizer() {
@@ -4005,16 +4085,105 @@
         ntp.classList.toggle('edge-style', isEdgeHome);
         const bgMode = S.home_bg_mode || 'aurora';
         ntp.classList.remove('bg-aurora', 'bg-waves', 'bg-particles', 'bg-image');
-        if (bgMode === 'aurora') ntp.classList.add('bg-aurora');
-        else if (bgMode === 'waves') ntp.classList.add('bg-waves');
-        else if (bgMode === 'particles') ntp.classList.add('bg-particles');
+        let bgLayer = document.getElementById('ntpBgLayer');
+        if (!bgLayer) {
+          bgLayer = document.createElement('div');
+          bgLayer.id = 'ntpBgLayer';
+          bgLayer.style.cssText = 'position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none;';
+          ntp.insertBefore(bgLayer, ntp.firstChild);
+        }
+        Array.from(ntp.children).forEach(ch => {
+          if (ch.id !== 'ntpBgLayer' && ch.id !== 'ntpCustomDrawer' && ch.id !== 'ntpCustomFab') {
+            ch.style.position = ch.style.position || 'relative';
+            ch.style.zIndex = '2';
+          }
+        });
+        if (bgMode === 'aurora') { ntp.classList.add('bg-aurora'); bgLayer.innerHTML = ''; setNtpOrientHint(''); }
+        else if (bgMode === 'waves') { ntp.classList.add('bg-waves'); bgLayer.innerHTML = ''; setNtpOrientHint(''); }
+        else if (bgMode === 'particles') { ntp.classList.add('bg-particles'); bgLayer.innerHTML = ''; setNtpOrientHint(''); }
         else if (bgMode === 'image' && S.home_bg_image) {
           ntp.classList.add('bg-image');
+          bgLayer.innerHTML = '';
           ntp.style.backgroundImage = `linear-gradient(rgba(0,0,0,.38),rgba(0,0,0,.38)),url('${S.home_bg_image}')`;
+        } else if (bgMode === 'media' && S.home_bg_media_url) {
+          ntp.style.backgroundImage = '';
+          const mUrl = S.home_bg_media_url;
+          const mType = S.home_bg_media_type || 'image';
+          const muted = S.home_bg_muted !== false;
+          const renderKey = `${mType}|${mUrl}|${muted}`;
+          if (bgLayer.dataset.key !== renderKey) {
+            bgLayer.dataset.key = renderKey;
+            bgLayer.innerHTML = '';
+            const scrim = document.createElement('div');
+            scrim.style.cssText = 'position:absolute;inset:0;background:rgba(0,0,0,0.34);z-index:2;pointer-events:none;';
+            if (mType === 'video') {
+              const vid = document.createElement('video');
+              vid.src = mUrl;
+              vid.autoplay = true;
+              vid.loop = true;
+              vid.playsInline = true;
+              vid.muted = muted;
+              vid.crossOrigin = 'anonymous';
+              vid.style.cssText = 'width:100%;height:100%;object-fit:cover;position:absolute;inset:0;z-index:1;';
+              vid.onloadedmetadata = () => {
+                if (vid.videoHeight > vid.videoWidth) {
+                  setNtpOrientHint('Este video es vertical. En Windows se recomienda un video horizontal para mejor encuadre.');
+                } else setNtpOrientHint('');
+              };
+              vid.onloadeddata = () => setTimeout(() => sampleElementColor(vid, mUrl), 250);
+              bgLayer.appendChild(vid);
+              bgLayer.appendChild(scrim);
+            } else if (mType === 'youtube') {
+              const ytId = extractYtIdFromUrl(mUrl);
+              if (mUrl.toLowerCase().includes('/shorts/')) {
+                setNtpOrientHint('Este enlace de YouTube es vertical (Shorts). En Windows se recomienda un video horizontal.');
+              } else setNtpOrientHint('');
+              const ifr = document.createElement('iframe');
+              ifr.src = `https://www.youtube.com/embed/${encodeURIComponent(ytId)}?autoplay=1&loop=1&playlist=${encodeURIComponent(ytId)}&controls=0&rel=0&modestbranding=1&playsinline=1&mute=${muted ? 1 : 0}`;
+              ifr.allow = 'autoplay; encrypted-media';
+              ifr.style.cssText = 'position:absolute;top:50%;left:50%;width:177.78vh;min-width:100%;height:56.25vw;min-height:100%;transform:translate(-50%,-50%);border:0;z-index:1;pointer-events:none;';
+              bgLayer.appendChild(ifr);
+              bgLayer.appendChild(scrim);
+              autoColorFromYoutube(ytId);
+            } else if (mType === 'web') {
+              setNtpOrientHint('');
+              const ifr = document.createElement('iframe');
+              ifr.src = mUrl;
+              ifr.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;z-index:1;pointer-events:none;';
+              bgLayer.appendChild(ifr);
+              bgLayer.appendChild(scrim);
+            } else {
+              const img = document.createElement('img');
+              img.crossOrigin = 'anonymous';
+              img.src = mUrl;
+              img.style.cssText = 'width:100%;height:100%;object-fit:cover;position:absolute;inset:0;z-index:1;';
+              img.onload = () => {
+                if (img.naturalHeight > img.naturalWidth * 1.15) {
+                  setNtpOrientHint('Esta imagen/GIF es vertical. En Windows se recomienda formato horizontal.');
+                } else setNtpOrientHint('');
+                sampleElementColor(img, mUrl);
+              };
+              bgLayer.appendChild(img);
+              bgLayer.appendChild(scrim);
+            }
+          } else {
+            const vid = bgLayer.querySelector('video');
+            if (vid) vid.muted = muted;
+          }
         } else {
           ntp.style.backgroundImage = '';
+          bgLayer.innerHTML = '';
+          bgLayer.dataset.key = '';
+          setNtpOrientHint('');
         }
         if (bgMode !== 'image') ntp.style.backgroundImage = '';
+        const soundBtn = document.getElementById('btnBgSoundToggle');
+        if (soundBtn) {
+          const isMuted = S.home_bg_muted !== false;
+          soundBtn.textContent = isMuted ? 'Sonido del fondo: Apagado' : 'Sonido del fondo: Encendido';
+          soundBtn.style.background = isMuted ? '' : 'var(--primary-soft)';
+          soundBtn.style.color = isMuted ? '' : 'var(--primary)';
+        }
         const etb = document.getElementById('edgeTopBar');
         const cnb = document.getElementById('chromeNtpBrand');
         const eqc = document.getElementById('edgeQuickCards');
@@ -4061,14 +4230,20 @@
                 <button class="theme-swatch" title="Carmesí" style="background:#3B1C22;" onclick="sendIpc('set_home_theme',{id:'rose',frame:'#2C1318',toolbar:'#3B1C22',tab_text:'#FCE7EC',accent:'#F472B6'})"></button>
               </div>
               <div style="font-size:11px;color:var(--text-muted);">También compatible con temas de Chrome Web Store y Edge Add-ons.</div>
-              <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-top:4px;">Fondo de Inicio</div>
+              <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-top:4px;">Fondo de Inicio (Imagen, GIF, Video o Enlace)</div>
               <div class="seg-row" style="flex-wrap:wrap;">
                 <button class="seg-chip" onclick="sendIpc('set_home_bg',{mode:'solid'})">Sólido</button>
                 <button class="seg-chip" onclick="sendIpc('set_home_bg',{mode:'aurora'})">Aurora</button>
                 <button class="seg-chip" onclick="sendIpc('set_home_bg',{mode:'waves'})">Ondas</button>
                 <button class="seg-chip" onclick="sendIpc('set_home_bg',{mode:'particles'})">Partículas</button>
-                <button class="seg-chip" onclick="sendIpc('pick_home_bg_image')">Imagen...</button>
+                <button class="seg-chip" onclick="sendIpc('pick_home_bg_image')">Subir archivo...</button>
               </div>
+              <div style="display:flex;gap:6px;margin-top:2px;">
+                <input id="ntpBgUrlInput" class="field" placeholder="Enlace YouTube, video, GIF o web..." style="flex:1;padding:7px 10px;font-size:12px;" />
+                <button class="pill-btn" style="padding:6px 10px;font-size:12px;" onclick="const u=document.getElementById('ntpBgUrlInput').value.trim();if(u){sendIpc('set_home_bg_url',{url:u});document.getElementById('ntpBgUrlInput').value='';}">Usar</button>
+              </div>
+              <button id="btnBgSoundToggle" class="seg-chip" style="width:100%;text-align:center;" onclick="sendIpc('set_home_bg_muted',{muted:!(S?.home_bg_muted !== false)})">Sonido del fondo: Apagado</button>
+              <div id="ntpOrientHint" style="display:none;font-size:11px;color:#38BDF8;background:rgba(56,189,248,0.12);padding:6px 8px;border-radius:8px;"></div>
               <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-top:4px;">Anclar nuevo sitio</div>
               <div style="display:flex;flex-direction:column;gap:6px;">
                 <input id="pinSiteTitle" class="field" placeholder="Nombre (ej. Spotify)" style="padding:7px 10px;font-size:12.5px;" />

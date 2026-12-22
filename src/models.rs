@@ -249,6 +249,12 @@ pub struct PersistedState {
     #[serde(default)]
     pub home_bg_image: String,
     #[serde(default)]
+    pub home_bg_media_url: String,
+    #[serde(default)]
+    pub home_bg_media_type: String,
+    #[serde(default = "default_true")]
+    pub home_bg_muted: bool,
+    #[serde(default)]
     pub theme_frame_color: String,
     #[serde(default)]
     pub theme_toolbar_color: String,
@@ -330,6 +336,9 @@ impl Default for PersistedState {
             home_theme_id: "default".to_string(),
             home_bg_mode: "aurora".to_string(),
             home_bg_image: String::new(),
+            home_bg_media_url: String::new(),
+            home_bg_media_type: String::new(),
+            home_bg_muted: true,
             theme_frame_color: String::new(),
             theme_toolbar_color: String::new(),
             theme_tab_text_color: String::new(),

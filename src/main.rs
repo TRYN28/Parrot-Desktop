@@ -1514,6 +1514,10 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "home_theme_id": state.persisted.home_theme_id,
         "home_bg_mode": state.persisted.home_bg_mode,
         "home_bg_image": state.persisted.home_bg_image,
+        "home_bg_media_url": state.persisted.home_bg_media_url,
+        "home_bg_media_type": state.persisted.home_bg_media_type,
+        "home_bg_muted": state.persisted.home_bg_muted,
+        "home_bg_server_port": BG_MEDIA_PORT.load(std::sync::atomic::Ordering::Relaxed),
         "theme_frame_color": state.persisted.theme_frame_color,
         "theme_toolbar_color": state.persisted.theme_toolbar_color,
         "theme_tab_text_color": state.persisted.theme_tab_text_color,
@@ -1650,8 +1654,14 @@ fn main() {
 
     let paths = AppPaths::new();
     extensions::install_bundled_addocks(&paths.extensions_dir);
+    let bg_dir = paths.state_file.parent().unwrap_or(std::path::Path::new(".")).to_path_buf();
+    let bg_port = ensure_bg_media_server(bg_dir);
 
     let mut persisted = load_persisted(&paths.state_file);
+    if persisted.home_bg_media_url.starts_with("http://127.0.0.1:") && persisted.home_bg_media_url.contains("/bg") {
+        let q = persisted.home_bg_media_url.split("/bg").nth(1).unwrap_or("");
+        persisted.home_bg_media_url = format!("http://127.0.0.1:{bg_port}/bg{q}");
+    }
     let mut remote_changed = false;
     if persisted.remote_device_name.trim().is_empty() {
         persisted.remote_device_name = remote::default_device_name();
@@ -4234,20 +4244,64 @@ fn main() {
                             }
                             save_persisted(&paths.state_file, &st.persisted);
                         }
+                        "set_home_bg_url" => {
+                            let raw_url = v["url"].as_str().unwrap_or("").trim().to_string();
+                            if !raw_url.is_empty() {
+                                let norm = if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
+                                    raw_url
+                                } else {
+                                    format!("https://{raw_url}")
+                                };
+                                let low = norm.to_lowercase();
+                                let mtype = if low.contains("youtube.com/watch") || low.contains("youtu.be/") || low.contains("youtube.com/shorts/") {
+                                    "youtube"
+                                } else if low.ends_with(".mp4") || low.ends_with(".webm") || low.ends_with(".mov") || low.contains(".mp4?") || low.contains(".webm?") {
+                                    "video"
+                                } else if low.ends_with(".gif") || low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".jpeg") || low.ends_with(".webp") || low.contains(".gif?") || low.contains(".webp?") {
+                                    "image"
+                                } else {
+                                    "web"
+                                };
+                                let mut st = state.lock().unwrap();
+                                st.persisted.home_bg_mode = "media".into();
+                                st.persisted.home_bg_media_url = norm;
+                                st.persisted.home_bg_media_type = mtype.into();
+                                save_persisted(&paths.state_file, &st.persisted);
+                            }
+                        }
+                        "set_home_bg_muted" => {
+                            let muted = v["muted"].as_bool().unwrap_or(true);
+                            let mut st = state.lock().unwrap();
+                            st.persisted.home_bg_muted = muted;
+                            save_persisted(&paths.state_file, &st.persisted);
+                        }
                         "pick_home_bg_image" => {
-                            if let Some(path) = rfd::FileDialog::new().add_filter("Imagen", &["png", "jpg", "jpeg", "webp", "gif"]).pick_file() {
-                                if let Ok(bytes) = fs::read(&path) {
-                                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_lowercase();
-                                    let mime = match ext.as_str() {
-                                        "jpg" | "jpeg" => "image/jpeg",
-                                        "webp" => "image/webp",
-                                        "gif" => "image/gif",
-                                        _ => "image/png",
-                                    };
-                                    let b64 = base64_encode(&bytes);
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Multimedia (Imagen, GIF, Video)", &["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov", "mkv"])
+                                .pick_file()
+                            {
+                                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_lowercase();
+                                let is_vid = matches!(ext.as_str(), "mp4" | "webm" | "mov" | "mkv");
+                                let bg_dir = paths.state_file.parent().unwrap_or(std::path::Path::new(".")).to_path_buf();
+                                // Remove old home_bg_media.* files
+                                if let Ok(rd) = fs::read_dir(&bg_dir) {
+                                    for entry in rd.flatten() {
+                                        if let Some(name) = entry.file_name().to_str() {
+                                            if name.starts_with("home_bg_media.") {
+                                                let _ = fs::remove_file(entry.path());
+                                            }
+                                        }
+                                    }
+                                }
+                                let dest = bg_dir.join(format!("home_bg_media.{ext}"));
+                                if fs::copy(&path, &dest).is_ok() {
+                                    let port = ensure_bg_media_server(bg_dir);
+                                    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(1);
+                                    let url = format!("http://127.0.0.1:{port}/bg?v={ts}");
                                     let mut st = state.lock().unwrap();
-                                    st.persisted.home_bg_mode = "image".into();
-                                    st.persisted.home_bg_image = format!("data:{mime};base64,{b64}");
+                                    st.persisted.home_bg_mode = "media".into();
+                                    st.persisted.home_bg_media_url = url;
+                                    st.persisted.home_bg_media_type = if is_vid { "video".into() } else { "image".into() };
                                     save_persisted(&paths.state_file, &st.persisted);
                                 }
                             }
@@ -4976,4 +5030,121 @@ fn build_remote_notch_js(ev: &remote::RemoteNotchEvent) -> String {
 }})();"#,
         payload = payload
     )
+}
+
+static BG_MEDIA_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+fn ensure_bg_media_server(data_dir: PathBuf) -> u16 {
+    let existing = BG_MEDIA_PORT.load(std::sync::atomic::Ordering::Relaxed);
+    if existing != 0 {
+        return existing;
+    }
+    let listener = match std::net::TcpListener::bind("127.0.0.1:0") {
+        Ok(l) => l,
+        Err(_) => return 0,
+    };
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    BG_MEDIA_PORT.store(port, std::sync::atomic::Ordering::Relaxed);
+    std::thread::spawn(move || {
+        use std::io::{Read, Seek, SeekFrom, Write};
+        for stream in listener.incoming().flatten() {
+            let dir = data_dir.clone();
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                let mut buf = [0u8; 4096];
+                let n = match stream.read(&mut buf) {
+                    Ok(n) if n > 0 => n,
+                    _ => return,
+                };
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+                let path = first_line.split_whitespace().nth(1).unwrap_or("/");
+                if path.starts_with("/yt-thumb?vid=") {
+                    let vid = path.trim_start_matches("/yt-thumb?vid=").split('&').next().unwrap_or("");
+                    if !vid.is_empty() && vid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                        let url = format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg");
+                        if let Ok(resp) = ureq::get(&url).call() {
+                            let mut bytes = Vec::new();
+                            if resp.into_reader().read_to_end(&mut bytes).is_ok() && !bytes.is_empty() {
+                                let hdr = format!(
+                                    "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: public, max-age=3600\r\nConnection: close\r\n\r\n",
+                                    bytes.len()
+                                );
+                                let _ = stream.write_all(hdr.as_bytes());
+                                let _ = stream.write_all(&bytes);
+                                return;
+                            }
+                        }
+                    }
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
+                    return;
+                }
+                if !path.starts_with("/bg") {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+                    return;
+                }
+                let media_file = fs::read_dir(&dir).ok().and_then(|rd| {
+                    rd.flatten().map(|e| e.path()).find(|p| {
+                        p.file_name().and_then(|n| n.to_str()).map(|s| s.starts_with("home_bg_media.")).unwrap_or(false)
+                    })
+                });
+                let Some(file_path) = media_file else {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
+                    return;
+                };
+                let ext = file_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+                let mime = match ext.as_str() {
+                    "mp4" => "video/mp4",
+                    "webm" => "video/webm",
+                    "mov" => "video/quicktime",
+                    "mkv" => "video/x-matroska",
+                    "gif" => "image/gif",
+                    "webp" => "image/webp",
+                    "jpg" | "jpeg" => "image/jpeg",
+                    _ => "image/png",
+                };
+                let Ok(mut f) = fs::File::open(&file_path) else { return; };
+                let total = f.metadata().map(|m| m.len()).unwrap_or(0);
+                if total == 0 { return; }
+                let range_hdr = req.lines().find(|l| l.to_ascii_lowercase().starts_with("range: bytes="));
+                if let Some(rh) = range_hdr {
+                    let spec = rh.split('=').nth(1).unwrap_or("").trim();
+                    let mut parts = spec.split('-');
+                    let start: u64 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let end_req: u64 = parts.next().and_then(|s| if s.is_empty() { None } else { s.parse().ok() }).unwrap_or(total - 1);
+                    let end = end_req.min(total - 1).min(start.saturating_add(4 * 1024 * 1024 - 1));
+                    if start >= total {
+                        let _ = stream.write_all(b"HTTP/1.1 416 Range Not Satisfiable\r\nConnection: close\r\n\r\n");
+                        return;
+                    }
+                    let len = end - start + 1;
+                    let hdr = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{total}\r\nContent-Length: {len}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+                    );
+                    if stream.write_all(hdr.as_bytes()).is_err() { return; }
+                    if f.seek(SeekFrom::Start(start)).is_err() { return; }
+                    let mut rem = len;
+                    let mut chunk = [0u8; 65536];
+                    while rem > 0 {
+                        let to_read = (rem as usize).min(chunk.len());
+                        match f.read(&mut chunk[..to_read]) {
+                            Ok(0) | Err(_) => break,
+                            Ok(r) => {
+                                if stream.write_all(&chunk[..r]).is_err() { break; }
+                                rem -= r as u64;
+                            }
+                        }
+                    }
+                } else {
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Length: {total}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+                    );
+                    if stream.write_all(hdr.as_bytes()).is_err() { return; }
+                    let _ = std::io::copy(&mut f, &mut stream);
+                }
+            });
+        }
+    });
+    port
 }
