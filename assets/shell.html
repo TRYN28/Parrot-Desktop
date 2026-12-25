@@ -1735,7 +1735,7 @@
       white-space: nowrap;
       position: relative;
       user-select: none;
-      transition: background .15s, transform .16s cubic-bezier(.22,1,.36,1), box-shadow .16s;
+      transition: background .15s, transform .16s cubic-bezier(.22, 1, .36, 1), box-shadow .16s;
     }
 
     .bm-chip:hover {
@@ -1806,9 +1806,17 @@
     }
 
     @keyframes parrotAurora {
-      0% { background-position: 0% 50%; }
-      50% { background-position: 100% 50%; }
-      100% { background-position: 0% 50%; }
+      0% {
+        background-position: 0% 50%;
+      }
+
+      50% {
+        background-position: 100% 50%;
+      }
+
+      100% {
+        background-position: 0% 50%;
+      }
     }
 
     .newtab-view.bg-aurora {
@@ -1827,8 +1835,8 @@
 
     .newtab-view.bg-particles {
       background: radial-gradient(circle at 20% 25%, rgba(56, 189, 248, .22), transparent 45%),
-                  radial-gradient(circle at 80% 70%, rgba(52, 211, 153, .18), transparent 45%),
-                  #14161A;
+        radial-gradient(circle at 80% 70%, rgba(52, 211, 153, .18), transparent 45%),
+        #14161A;
       color: #F8FAFC;
     }
 
@@ -2314,11 +2322,18 @@
         <button class="pill-btn muted" onclick="sendIpc('dismiss_default_prompt')">Ahora no</button>
       </div>
     </div>
-    <div class="banner secondary" id="updateBanner" style="display:none;">
-      <span id="updateBannerText">Nueva versión disponible</span>
-      <div style="display:flex;gap:6px;">
-        <button class="pill-btn" onclick="sendIpc('download_update')">Instalar</button>
-        <button class="pill-btn muted" onclick="sendIpc('dismiss_update')">Cerrar</button>
+    <div class="banner secondary" id="updateBanner" style="display:none;gap:12px;">
+      <div style="display:flex;flex-direction:column;gap:4px;flex:1;min-width:0;">
+        <span id="updateBannerText" style="font-weight:600;">Nueva versión disponible</span>
+        <div id="updateBannerBarWrap"
+          style="display:none;height:5px;border-radius:99px;background:rgba(128,128,128,0.22);overflow:hidden;max-width:340px;">
+          <div id="updateBannerBar" style="height:100%;width:0%;background:#16A34A;transition:width .2s ease;"></div>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <button class="pill-btn" id="btnDownloadUpdate" onclick="sendIpc('download_update')">Descargar e
+          instalar</button>
+        <button class="pill-btn muted" id="btnDismissUpdate" onclick="sendIpc('dismiss_update')">Cerrar</button>
       </div>
     </div>
     <div class="banner" id="savePasswordBanner" style="display:none;">
@@ -2674,31 +2689,54 @@
         </div>
       </div>
       <div class="card" style="margin:0;background:var(--surface-muted);gap:6px;">
-        <div style="font-size:11px;font-weight:700;color:var(--text-muted);">Elige el modo de bloqueo (si 1 falla, cambia a otro respaldo):</div>
-        <button class="menu-item" id="abModeBtn1" style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;" onclick="sendIpc('set_ab_mode',{mode:1})">
-          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 1 · Escudo Híbrido (Red + 16x)</b><span class="prof-badge" id="abModeTag1" style="margin:0;">Activo</span></div>
-          <span style="font-size:10.5px;color:var(--text-muted);">Bloquea URLs de anuncios y salta anuncios de video a 16x</span>
+        <div style="font-size:11px;font-weight:700;color:var(--text-muted);">Elige el modo de bloqueo (si 1 falla,
+          cambia a otro respaldo):</div>
+        <button class="menu-item" id="abModeBtn1"
+          style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;"
+          onclick="sendIpc('set_ab_mode',{mode:1})">
+          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 1 · Escudo Híbrido (Red +
+              16x)</b><span class="prof-badge" id="abModeTag1" style="margin:0;">Activo</span></div>
+          <span style="font-size:10.5px;color:var(--text-muted);">Bloquea URLs de anuncios y salta anuncios de video a
+            16x</span>
         </button>
-        <button class="menu-item" id="abModeBtn2" style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;" onclick="sendIpc('set_ab_mode',{mode:2})">
-          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 2 · Interceptor Innertube JSON</b><span class="prof-badge" id="abModeTag2" style="margin:0;">Respaldo</span></div>
-          <span style="font-size:10.5px;color:var(--text-muted);">Elimina adPlacements y playerAds antes de cargar el video</span>
+        <button class="menu-item" id="abModeBtn2"
+          style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;"
+          onclick="sendIpc('set_ab_mode',{mode:2})">
+          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 2 · Interceptor Innertube
+              JSON</b><span class="prof-badge" id="abModeTag2" style="margin:0;">Respaldo</span></div>
+          <span style="font-size:10.5px;color:var(--text-muted);">Elimina adPlacements y playerAds antes de cargar el
+            video</span>
         </button>
-        <button class="menu-item" id="abModeBtn3" style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;" onclick="sendIpc('set_ab_mode',{mode:3})">
-          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 3 · Cirujano DOM y Cosmético</b><span class="prof-badge" id="abModeTag3" style="margin:0;">Respaldo</span></div>
-          <span style="font-size:10.5px;color:var(--text-muted);">Oculta banners, anuncios in-feed y carteles anti-adblock</span>
+        <button class="menu-item" id="abModeBtn3"
+          style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;"
+          onclick="sendIpc('set_ab_mode',{mode:3})">
+          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 3 · Cirujano DOM y
+              Cosmético</b><span class="prof-badge" id="abModeTag3" style="margin:0;">Respaldo</span></div>
+          <span style="font-size:10.5px;color:var(--text-muted);">Oculta banners, anuncios in-feed y carteles
+            anti-adblock</span>
         </button>
-        <button class="menu-item" id="abModeBtn4" style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;" onclick="sendIpc('set_ab_mode',{mode:4})">
-          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 4 · Reproductor Fantasma</b><span class="prof-badge" id="abModeTag4" style="margin:0;">Respaldo</span></div>
-          <span style="font-size:10.5px;color:var(--text-muted);">Salto instantáneo al final del anuncio y reanudación limpia</span>
+        <button class="menu-item" id="abModeBtn4"
+          style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;"
+          onclick="sendIpc('set_ab_mode',{mode:4})">
+          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 4 · Reproductor Fantasma</b><span
+              class="prof-badge" id="abModeTag4" style="margin:0;">Respaldo</span></div>
+          <span style="font-size:10.5px;color:var(--text-muted);">Salto instantáneo al final del anuncio y reanudación
+            limpia</span>
         </button>
-        <button class="menu-item" id="abModeBtn5" style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;" onclick="sendIpc('set_ab_mode',{mode:5})">
-          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 5 · Fortaleza Total + Anti-Popups</b><span class="prof-badge" id="abModeTag5" style="margin:0;">Respaldo</span></div>
-          <span style="font-size:10.5px;color:var(--text-muted);">Combina los 4 modos anteriores + bloqueo estricto de popups</span>
+        <button class="menu-item" id="abModeBtn5"
+          style="flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;"
+          onclick="sendIpc('set_ab_mode',{mode:5})">
+          <div class="row-between" style="width:100%;"><b style="font-size:12px;">Modo 5 · Fortaleza Total +
+              Anti-Popups</b><span class="prof-badge" id="abModeTag5" style="margin:0;">Respaldo</span></div>
+          <span style="font-size:10.5px;color:var(--text-muted);">Combina los 4 modos anteriores + bloqueo estricto de
+            popups</span>
         </button>
       </div>
       <div class="row-between" style="gap:6px;">
-        <button class="pill-btn soft" id="btnAbWhitelist" style="flex:1;justify-content:center;font-size:11.5px;" onclick="toggleCurrentSiteWhitelist()">Pausar en este sitio</button>
-        <button class="pill-btn muted" style="font-size:11.5px;" onclick="closeMenus();sendIpc('reload')">Recargar</button>
+        <button class="pill-btn soft" id="btnAbWhitelist" style="flex:1;justify-content:center;font-size:11.5px;"
+          onclick="toggleCurrentSiteWhitelist()">Pausar en este sitio</button>
+        <button class="pill-btn muted" style="font-size:11.5px;"
+          onclick="closeMenus();sendIpc('reload')">Recargar</button>
       </div>
     </div>
   </div>
@@ -3119,7 +3157,7 @@
       const cleanUrl = (u) => {
         try {
           const p = new URL(u);
-          ['utm_source','utm_medium','utm_campaign','utm_term','utm_content','fbclid','gclid','si'].forEach(k => p.searchParams.delete(k));
+          ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'fbclid', 'gclid', 'si'].forEach(k => p.searchParams.delete(k));
           return p.toString();
         } catch (_) { return u; }
       };
@@ -3142,18 +3180,18 @@
       const cutBtn = document.getElementById('omniCut');
       if (cutBtn) cutBtn.onclick = () => {
         const txt = omnibox.value.slice(selStart, selEnd);
-        if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
+        if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => { });
         omnibox.value = omnibox.value.slice(0, selStart) + omnibox.value.slice(selEnd);
         closeMenus();
       };
       document.getElementById('omniCopy').onclick = () => {
         const txt = hasSel ? selectedVal : (omnibox.value || activeUrl || '');
-        if (navigator.clipboard && txt) navigator.clipboard.writeText(txt).catch(() => {});
+        if (navigator.clipboard && txt) navigator.clipboard.writeText(txt).catch(() => { });
         closeMenus();
       };
       const cleanBtn = document.getElementById('omniCopyClean');
       if (cleanBtn) cleanBtn.onclick = () => {
-        if (navigator.clipboard && qrTarget) navigator.clipboard.writeText(cleanUrl(qrTarget)).catch(() => {});
+        if (navigator.clipboard && qrTarget) navigator.clipboard.writeText(cleanUrl(qrTarget)).catch(() => { });
         closeMenus();
       };
       document.getElementById('omniPaste').onclick = async () => {
@@ -3163,7 +3201,7 @@
             omnibox.value = omnibox.value.slice(0, selStart) + txt + omnibox.value.slice(selEnd);
             omnibox.focus();
           }
-        } catch (_) {}
+        } catch (_) { }
         closeMenus();
       };
       document.getElementById('omniPasteGo').onclick = async () => {
@@ -3175,7 +3213,7 @@
             sendIpc('navigate', { input: txt });
             return;
           }
-        } catch (_) {}
+        } catch (_) { }
         closeMenus();
       };
       document.getElementById('omniSelAll').onclick = () => {
@@ -3283,7 +3321,7 @@
       try {
         const host = new URL(b.url).hostname;
         if (host) return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`;
-      } catch (_) {}
+      } catch (_) { }
       return 'data:image/png;base64,__PARROT_LOGO_B64__';
     }
 
@@ -3520,7 +3558,7 @@
       try {
         const host = new URL(S.active_url).hostname.toLowerCase();
         if (host) sendIpc('toggle_ab_whitelist', { host });
-      } catch (_) {}
+      } catch (_) { }
     }
 
     function applyChromeThemeColors() {
@@ -3598,7 +3636,7 @@
           window.__parrotLastAutoColorKey = key;
           applyAutoThemeFromRgb(r / n, g / n, b / n);
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     function autoColorFromYoutube(vid) {
@@ -3751,8 +3789,28 @@
       document.getElementById('adMasterToggle').checked = !!S.adblock_enabled;
       document.getElementById('adDockStatusBadge').textContent = S.adblock_enabled ? 'ACTIVO' : 'PAUSADO';
       document.getElementById('defaultBrowserBanner').style.display = (!S.is_default_browser && !S.default_browser_prompt_dismissed) ? 'flex' : 'none';
-      document.getElementById('updateBanner').style.display = S.available_update ? 'flex' : 'none';
-      if (S.available_update) document.getElementById('updateBannerText').textContent = 'Nueva versión disponible: v' + S.available_update.version;
+      const uBanner = document.getElementById('updateBanner');
+      const uText = document.getElementById('updateBannerText');
+      const uBarWrap = document.getElementById('updateBannerBarWrap');
+      const uBar = document.getElementById('updateBannerBar');
+      const uBtn = document.getElementById('btnDownloadUpdate');
+      if (S.available_update || S.update_progress) {
+        uBanner.style.display = 'flex';
+        if (S.update_progress) {
+          uText.textContent = 'Descargando Parrot v' + (S.available_update ? S.available_update.version : '') + ' · ' + (S.update_progress.detail || (S.update_progress.pct + '%'));
+          if (uBarWrap) uBarWrap.style.display = 'block';
+          if (uBar) uBar.style.width = Math.min(100, Math.max(2, S.update_progress.pct || 0)) + '%';
+          if (uBtn) { uBtn.disabled = true; uBtn.textContent = (S.update_progress.pct || 0) + '%'; }
+        } else {
+          uText.textContent = 'Nueva versión de Parrot disponible: v' + S.available_update.version;
+          if (uBarWrap) uBarWrap.style.display = 'none';
+          if (uBtn) { uBtn.disabled = false; uBtn.textContent = 'Descargar e instalar'; }
+        }
+      } else {
+        uBanner.style.display = 'none';
+      }
+      const topChrome = document.getElementById('chromeTop');
+      if (topChrome) topChrome.style.display = S.is_fullscreen ? 'none' : '';
       const pCred = S.pending_cred_prompt;
       document.getElementById('savePasswordBanner').style.display = pCred ? 'flex' : 'none';
       if (pCred) document.getElementById('savePasswordText').textContent = `¿Guardar contraseña para ${pCred.site} (${pCred.username})?`;
@@ -4064,7 +4122,7 @@
       const wlBtn = document.getElementById('btnAbWhitelist');
       if (wlBtn) {
         let curHost = '';
-        try { curHost = new URL(S.active_url || '').hostname.toLowerCase(); } catch (_) {}
+        try { curHost = new URL(S.active_url || '').hostname.toLowerCase(); } catch (_) { }
         const isWl = curHost && (S.ab_whitelist || []).includes(curHost);
         wlBtn.textContent = isWl ? ('Reanudar en ' + curHost) : (curHost ? ('Pausar en ' + curHost) : 'Pausar en este sitio');
       }

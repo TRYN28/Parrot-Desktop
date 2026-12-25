@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 
 mod adblock_native;
 mod extensions;
@@ -59,6 +59,10 @@ enum UserEvent {
     YtFormats(youtube::YouTubeFormatsResult),
     Toast(String),
     UpdateAvailable(AppUpdateInfo),
+    UpdateProgress(Option<(u32, String)>),
+    ToggleFullscreen,
+    ToggleBgAudio,
+    TogglePip,
     TabMediaMeta {
         tab_id: String,
         url: String,
@@ -114,12 +118,14 @@ struct RuntimeState {
     is_media_playing: bool,
     is_default_browser: bool,
     available_update: Option<AppUpdateInfo>,
+    update_progress: Option<(u32, String)>,
     pending_cred_prompt: Option<PendingCredentialPrompt>,
     external_app_prompt: Option<ExternalAppPrompt>,
     dismissed_app_hosts: Vec<String>,
     protocol_cache: HashMap<String, bool>,
     split_tab_id: Option<String>,
     is_maximized: bool,
+    is_fullscreen: bool,
     status_message: Option<String>,
     download_progress: Option<(String, youtube::DownloadProgressInfo)>,
     download_paused: Arc<AtomicBool>,
@@ -1101,6 +1107,164 @@ fn create_tab_webview(
             }}
             setInterval(mountVideoCornerButton, 1200);
 
+            // Global F11 fullscreen hotkey from inside ANY webpage
+            window.addEventListener('keydown', function(e){{
+              if (e.key === 'F11') {{
+                e.preventDefault();
+                e.stopPropagation();
+                try {{ if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(JSON.stringify({{ type: 'toggle_fullscreen' }})); }} catch(_){{}}
+              }}
+            }}, true);
+
+            // Unclipped, individually draggable & pinnable Headphones (Background Audio) + Mini-Window (PiP) buttons
+            (function(){{
+              var NS = 'http://www.w3.org/2000/svg';
+              var mediaHosts = ['youtube.com','youtu.be','music.youtube.com','twitch.tv','spotify.com','soundcloud.com','vimeo.com','tiktok.com'];
+              function isMediaPage(){{
+                var h = location.hostname.toLowerCase();
+                return mediaHosts.some(function(d){{ return h === d || h.endsWith('.' + d); }});
+              }}
+              var pinMenu = null;
+              function closePinMenu(){{ if (pinMenu && pinMenu.parentNode) pinMenu.parentNode.removeChild(pinMenu); pinMenu = null; }}
+              function makeDraggableFab(cfg){{
+                if (document.getElementById(cfg.id)) return document.getElementById(cfg.id);
+                var btn = document.createElement('button');
+                btn.id = cfg.id;
+                btn.type = 'button';
+                btn.title = cfg.title;
+                var savedPos = null;
+                try {{ savedPos = JSON.parse(localStorage.getItem(cfg.posKey) || 'null'); }} catch(_){{}}
+                var initX = (savedPos && typeof savedPos.x === 'number') ? Math.max(8, Math.min(window.innerWidth - 52, savedPos.x)) : Math.max(8, window.innerWidth - 62);
+                var initY = (savedPos && typeof savedPos.y === 'number') ? Math.max(8, Math.min(window.innerHeight - 52, savedPos.y)) : Math.max(8, window.innerHeight - cfg.defaultBottom);
+                btn.style.cssText = 'position:fixed;left:'+initX+'px;top:'+initY+'px;z-index:2147483635;width:44px;height:44px;border-radius:50%;border:none;display:none;align-items:center;justify-content:center;background:#1C1E24;color:#F4F6F8;box-shadow:0 6px 20px rgba(0,0,0,0.42);cursor:grab;padding:0;user-select:none;transition:transform .16s ease,background .18s ease,color .18s ease;';
+                var svg = document.createElementNS(NS, 'svg');
+                svg.setAttribute('viewBox', '0 0 24 24');
+                svg.setAttribute('width', '20');
+                svg.setAttribute('height', '20');
+                svg.setAttribute('fill', 'none');
+                svg.setAttribute('stroke', 'currentColor');
+                svg.setAttribute('stroke-width', '2');
+                svg.setAttribute('stroke-linecap', 'round');
+                svg.setAttribute('stroke-linejoin', 'round');
+                cfg.buildSvg(svg, NS);
+                btn.appendChild(svg);
+
+                var dot = document.createElement('span');
+                dot.style.cssText = 'position:absolute;top:2px;right:2px;width:8px;height:8px;border-radius:50%;background:#38BDF8;pointer-events:none;display:none;';
+                btn.appendChild(dot);
+
+                function isPinned(){{ try {{ return localStorage.getItem(cfg.pinKey) === '1'; }} catch(_){{ return false; }} }}
+                function setPinned(v){{
+                  try {{ localStorage.setItem(cfg.pinKey, v ? '1' : '0'); }} catch(_){{}}
+                  dot.style.display = v ? 'block' : 'none';
+                  btn.style.cursor = v ? 'pointer' : 'grab';
+                }}
+                setPinned(isPinned());
+
+                var dragging = false, moved = false, sx = 0, sy = 0, ol = 0, ot = 0;
+                btn.addEventListener('mousedown', function(e){{
+                  if (e.button !== 0 || isPinned()) return;
+                  dragging = true; moved = false;
+                  sx = e.clientX; sy = e.clientY;
+                  var r = btn.getBoundingClientRect();
+                  ol = r.left; ot = r.top;
+                  btn.style.cursor = 'grabbing';
+                  e.preventDefault();
+                }});
+                window.addEventListener('mousemove', function(e){{
+                  if (!dragging) return;
+                  var dx = e.clientX - sx, dy = e.clientY - sy;
+                  if (Math.abs(dx) > 4 || Math.abs(dy) > 4) moved = true;
+                  if (moved) {{
+                    var nx = Math.max(8, Math.min(window.innerWidth - 52, ol + dx));
+                    var ny = Math.max(8, Math.min(window.innerHeight - 52, ot + dy));
+                    btn.style.left = nx + 'px';
+                    btn.style.top = ny + 'px';
+                  }}
+                }});
+                window.addEventListener('mouseup', function(){{
+                  if (!dragging) return;
+                  dragging = false;
+                  btn.style.cursor = isPinned() ? 'pointer' : 'grab';
+                  if (moved) {{
+                    var r = btn.getBoundingClientRect();
+                    try {{ localStorage.setItem(cfg.posKey, JSON.stringify({{ x: Math.round(r.left), y: Math.round(r.top) }})); }} catch(_){{}}
+                  }}
+                }});
+                btn.addEventListener('contextmenu', function(e){{
+                  e.preventDefault(); e.stopPropagation();
+                  closePinMenu();
+                  pinMenu = document.createElement('div');
+                  var left = Math.max(8, Math.min(window.innerWidth - 146, e.clientX - 60));
+                  var top = Math.max(8, Math.min(window.innerHeight - 92, e.clientY - 82));
+                  pinMenu.style.cssText = 'position:fixed;left:'+left+'px;top:'+top+'px;z-index:2147483647;background:#1A1D22;color:#F4F6F8;border-radius:12px;padding:6px;min-width:132px;box-shadow:0 12px 28px rgba(0,0,0,0.48);font-family:"Segoe UI Variable","Segoe UI",sans-serif;display:flex;flex-direction:column;gap:4px;';
+                  function opt(label, active, fn){{
+                    var b = document.createElement('button');
+                    b.type = 'button';
+                    b.textContent = label + (active ? ' ✓' : '');
+                    b.style.cssText = 'border:none;border-radius:8px;padding:8px 10px;text-align:left;font-size:12.5px;font-weight:600;cursor:pointer;background:'+(active ? 'rgba(56,189,248,0.22)' : 'transparent')+';color:'+(active ? '#7DD3FC' : '#F4F6F8')+';';
+                    b.onclick = function(ev){{ ev.preventDefault(); ev.stopPropagation(); fn(); closePinMenu(); }};
+                    return b;
+                  }}
+                  var pNow = isPinned();
+                  pinMenu.appendChild(opt('Fijar', pNow, function(){{ setPinned(true); }}));
+                  pinMenu.appendChild(opt('Desfijar', !pNow, function(){{ setPinned(false); }}));
+                  document.documentElement.appendChild(pinMenu);
+                  setTimeout(function(){{
+                    var d = function(ev){{ if (pinMenu && !pinMenu.contains(ev.target)) {{ closePinMenu(); document.removeEventListener('mousedown', d, true); }} }};
+                    document.addEventListener('mousedown', d, true);
+                  }}, 30);
+                }});
+                btn.onclick = function(e){{
+                  e.preventDefault(); e.stopPropagation();
+                  if (moved) {{ moved = false; return; }}
+                  closePinMenu();
+                  cfg.onClick();
+                }};
+                document.documentElement.appendChild(btn);
+                return btn;
+              }}
+
+              window.__parrotSyncMediaFabs = function(showDock, bgOn){{
+                try {{
+                  var ok = !!showDock && isMediaPage();
+                  var bgBtn = makeDraggableFab({{
+                    id: '__parrot_bg_audio_btn',
+                    title: 'Reproducción en segundo plano (arrastra para mover · clic derecho: Fijar/Desfijar)',
+                    posKey: '__parrot_bg_pos',
+                    pinKey: '__parrot_bg_pin',
+                    defaultBottom: 126,
+                    buildSvg: function(svg, NS){{
+                      var p = document.createElementNS(NS, 'path'); p.setAttribute('d', 'M4 14v-2a8 8 0 0 1 16 0v2'); svg.appendChild(p);
+                      var r1 = document.createElementNS(NS, 'rect'); r1.setAttribute('x','3'); r1.setAttribute('y','13'); r1.setAttribute('width','4'); r1.setAttribute('height','7'); r1.setAttribute('rx','1.5'); svg.appendChild(r1);
+                      var r2 = document.createElementNS(NS, 'rect'); r2.setAttribute('x','17'); r2.setAttribute('y','13'); r2.setAttribute('width','4'); r2.setAttribute('height','7'); r2.setAttribute('rx','1.5'); svg.appendChild(r2);
+                    }},
+                    onClick: function(){{
+                      try {{ window.ipc && window.ipc.postMessage(JSON.stringify({{ type: 'toggle_bg_audio' }})); }} catch(_){{}}
+                    }}
+                  }});
+                  var pipBtn = makeDraggableFab({{
+                    id: '__parrot_pip_btn',
+                    title: 'Mini Ventana (arrastra para mover · clic derecho: Fijar/Desfijar)',
+                    posKey: '__parrot_pip_pos',
+                    pinKey: '__parrot_pip_pin',
+                    defaultBottom: 72,
+                    buildSvg: function(svg, NS){{
+                      var r1 = document.createElementNS(NS, 'rect'); r1.setAttribute('x','3'); r1.setAttribute('y','5'); r1.setAttribute('width','18'); r1.setAttribute('height','14'); r1.setAttribute('rx','2'); svg.appendChild(r1);
+                      var r2 = document.createElementNS(NS, 'rect'); r2.setAttribute('x','12'); r2.setAttribute('y','11'); r2.setAttribute('width','7'); r2.setAttribute('height','5'); r2.setAttribute('rx','1'); r2.setAttribute('fill','currentColor'); svg.appendChild(r2);
+                    }},
+                    onClick: function(){{
+                      try {{ window.ipc && window.ipc.postMessage(JSON.stringify({{ type: 'toggle_pip' }})); }} catch(_){{}}
+                    }}
+                  }});
+                  bgBtn.style.display = ok ? 'flex' : 'none';
+                  pipBtn.style.display = ok ? 'flex' : 'none';
+                  if (bgOn) {{ bgBtn.style.background = '#16A34A'; bgBtn.style.color = '#FFFFFF'; }}
+                  else {{ bgBtn.style.background = '#1C1E24'; bgBtn.style.color = '#F4F6F8'; }}
+                }} catch(_){{}}
+              }};
+            }})();
+
             // Chrome Web Store / Edge Add-ons / Opera Add-ons 1-Click Installer (extensions & themes)
             function mountStoreInstallBtn(){{
               try {{
@@ -1242,6 +1406,12 @@ fn create_tab_webview(
                     if !url.is_empty() {
                         let _ = proxy_ipc.send_event(UserEvent::OpenVideoDownload(url));
                     }
+                } else if kind == "toggle_fullscreen" {
+                    let _ = proxy_ipc.send_event(UserEvent::ToggleFullscreen);
+                } else if kind == "toggle_bg_audio" {
+                    let _ = proxy_ipc.send_event(UserEvent::ToggleBgAudio);
+                } else if kind == "toggle_pip" {
+                    let _ = proxy_ipc.send_event(UserEvent::TogglePip);
                 } else if kind == "install_store_ext" {
                     let ext_id = v["ext_id"].as_str().unwrap_or("").trim().to_string();
                     let store = v["store"].as_str().unwrap_or("chrome").trim().to_string();
@@ -1353,9 +1523,34 @@ fn is_newer_version(remote: &str, current: &str) -> bool {
 }
 
 fn fetch_latest_release_info() -> Option<AppUpdateInfo> {
-    // 1. Primary: GitHub web /releases/latest redirect (never rate-limited)
+    // 1. Primary (same reliable method as Parrot Android): GitHub REST API -> exact .exe asset URL
+    if let Ok(resp) = ureq::get("https://api.github.com/repos/TRYN28/Parrot-Desktop/releases/latest")
+        .set("Accept", "application/vnd.github+json")
+        .set("User-Agent", "Parrot-Desktop-Updater")
+        .timeout(std::time::Duration::from_secs(12))
+        .call()
+    {
+        if let Ok(v) = resp.into_json::<Value>() {
+            let tag = v["tag_name"].as_str().unwrap_or("").trim().trim_start_matches('v');
+            if !tag.is_empty() && is_newer_version(tag, env!("CARGO_PKG_VERSION")) {
+                if let Some(url) = v["assets"]
+                    .as_array()
+                    .and_then(|arr| arr.iter().find(|a| a["name"].as_str().unwrap_or("").to_lowercase().ends_with(".exe")))
+                    .and_then(|a| a["browser_download_url"].as_str())
+                {
+                    return Some(AppUpdateInfo {
+                        version: tag.to_string(),
+                        notes: v["body"].as_str().unwrap_or("").to_string(),
+                        download_url: url.to_string(),
+                    });
+                }
+            }
+        }
+    }
+    // 2. Fallback: GitHub web /releases/latest redirect (never API rate-limited)
     if let Ok(resp) = ureq::get("https://github.com/TRYN28/Parrot-Desktop/releases/latest")
         .set("User-Agent", "Parrot-Desktop-Updater")
+        .timeout(std::time::Duration::from_secs(12))
         .call()
     {
         let final_url = resp.get_url().to_string();
@@ -1370,29 +1565,6 @@ fn fetch_latest_release_info() -> Option<AppUpdateInfo> {
             }
         }
     }
-    // 2. Fallback: GitHub REST API
-    if let Ok(resp) = ureq::get("https://api.github.com/repos/TRYN28/Parrot-Desktop/releases/latest")
-        .set("Accept", "application/vnd.github+json")
-        .set("User-Agent", "Parrot-Desktop-Updater")
-        .call()
-    {
-        if let Ok(v) = resp.into_json::<Value>() {
-            let tag = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v');
-            if !tag.is_empty() && is_newer_version(tag, env!("CARGO_PKG_VERSION")) {
-                if let Some(url) = v["assets"]
-                    .as_array()
-                    .and_then(|arr| arr.iter().find(|a| a["name"].as_str().unwrap_or("").ends_with(".exe")))
-                    .and_then(|a| a["browser_download_url"].as_str())
-                {
-                    return Some(AppUpdateInfo {
-                        version: tag.to_string(),
-                        notes: v["body"].as_str().unwrap_or("").to_string(),
-                        download_url: url.to_string(),
-                    });
-                }
-            }
-        }
-    }
     None
 }
 
@@ -1402,30 +1574,85 @@ fn spawn_auto_update(tag: String, download_url: String, proxy: EventLoopProxy<Us
         return;
     }
     std::thread::spawn(move || {
-        let _ = proxy.send_event(UserEvent::Toast(format!("Descargando actualización automática v{tag}...")));
+        use std::io::{Read, Write};
+        let _ = proxy.send_event(UserEvent::UpdateProgress(Some((1, format!("Conectando para descargar v{tag}...")))));
         let dest = std::env::temp_dir().join(format!("Parrot-Setup-v{tag}.exe"));
         let mut ok = false;
-        if let Ok(resp) = ureq::get(&download_url).set("User-Agent", "Parrot-Desktop-Updater").call() {
-            let mut reader = resp.into_reader();
-            if let Ok(mut file) = std::fs::File::create(&dest) {
-                if let Ok(bytes) = std::io::copy(&mut reader, &mut file) {
-                    ok = bytes > 1_000_000;
+        let mut err_msg = String::new();
+        match ureq::get(&download_url)
+            .set("User-Agent", "Parrot-Desktop-Updater")
+            .timeout(std::time::Duration::from_secs(180))
+            .call()
+        {
+            Ok(resp) => {
+                let total_len: u64 = resp
+                    .header("Content-Length")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
+                let mut reader = resp.into_reader();
+                match std::fs::File::create(&dest) {
+                    Ok(mut file) => {
+                        let mut buf = [0u8; 65536];
+                        let mut downloaded: u64 = 0;
+                        let mut last_pct: u32 = 0;
+                        loop {
+                            match reader.read(&mut buf) {
+                                Ok(0) => {
+                                    ok = downloaded > 5_000_000;
+                                    if !ok {
+                                        err_msg = "El archivo descargado está incompleto.".into();
+                                    }
+                                    break;
+                                }
+                                Ok(n) => {
+                                    if file.write_all(&buf[..n]).is_err() {
+                                        err_msg = "Error escribiendo el instalador en disco.".into();
+                                        break;
+                                    }
+                                    downloaded += n as u64;
+                                    let pct = if total_len > 0 {
+                                        ((downloaded * 100) / total_len).min(99) as u32
+                                    } else {
+                                        ((downloaded / (1024 * 1024)) as u32).min(95).max(2)
+                                    };
+                                    if pct != last_pct {
+                                        last_pct = pct;
+                                        let dl_mb = downloaded as f64 / 1_048_576.0;
+                                        let detail = if total_len > 0 {
+                                            let tot_mb = total_len as f64 / 1_048_576.0;
+                                            format!("{pct}% · {dl_mb:.1} MB de {tot_mb:.1} MB")
+                                        } else {
+                                            format!("{pct}% · {dl_mb:.1} MB descargados")
+                                        };
+                                        let _ = proxy.send_event(UserEvent::UpdateProgress(Some((pct, detail))));
+                                    }
+                                }
+                                Err(e) => {
+                                    err_msg = format!("Error de red durante la descarga: {e}");
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => err_msg = format!("No se pudo crear el archivo temporal: {e}"),
                 }
             }
+            Err(e) => err_msg = format!("No se pudo conectar con GitHub: {e}"),
         }
         if ok {
-            let _ = proxy.send_event(UserEvent::Toast(format!("Instalando Parrot v{tag} automáticamente...")));
-            std::thread::sleep(std::time::Duration::from_millis(600));
-            if Command::new(&dest)
-                .args(["/SILENT", "/FORCECLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
-                .spawn()
-                .is_ok()
-            {
-                std::thread::sleep(std::time::Duration::from_millis(500));
+            let _ = proxy.send_event(UserEvent::UpdateProgress(Some((100, format!("Abriendo instalador v{tag}...")))));
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if Command::new(&dest).spawn().is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(700));
                 std::process::exit(0);
+            } else {
+                err_msg = "No se pudo ejecutar el instalador descargado.".into();
             }
-        } else {
-            UPDATING.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        UPDATING.store(false, std::sync::atomic::Ordering::SeqCst);
+        let _ = proxy.send_event(UserEvent::UpdateProgress(None));
+        if !err_msg.is_empty() {
+            let _ = proxy.send_event(UserEvent::Toast(err_msg));
         }
     });
 }
@@ -1433,7 +1660,6 @@ fn spawn_auto_update(tag: String, download_url: String, proxy: EventLoopProxy<Us
 fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect, Rect) {
     let phys = window.inner_size();
     let scale = window.scale_factor();
-    let top_h = (state.top_h.max(84.0) * scale).round() as u32;
     let is_internal_tab = state
         .tabs
         .iter()
@@ -1441,6 +1667,11 @@ fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect, Rect) {
         .map(|t| t.url == "parrot://settings" || t.url == "parrot://newtab" || t.url == "parrot://downloads")
         .unwrap_or(false);
     let full_shell = state.overlay != "none" || state.menu_open || is_internal_tab;
+    let top_h = if state.is_fullscreen && !full_shell {
+        0
+    } else {
+        (state.top_h.max(84.0) * scale).round() as u32
+    };
     let sidebar_w = if state.persisted.vertical_tabs && !full_shell {
         (224.0 * scale).round() as u32
     } else {
@@ -1539,6 +1770,8 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "is_default_browser": state.is_default_browser,
         "default_browser_prompt_dismissed": state.persisted.default_browser_prompt_dismissed,
         "available_update": state.available_update,
+        "update_progress": state.update_progress.as_ref().map(|(pct, detail)| json!({ "pct": pct, "detail": detail })),
+        "is_fullscreen": state.is_fullscreen,
         "pending_cred_prompt": state.pending_cred_prompt,
         "external_app_prompt": state.external_app_prompt,
         "profiles": state.persisted.profiles,
@@ -1771,12 +2004,14 @@ fn main() {
         is_media_playing: false,
         is_default_browser: check_windows_default_browser(),
         available_update: None,
+        update_progress: None,
         pending_cred_prompt: None,
         external_app_prompt: None,
         dismissed_app_hosts: vec![],
         protocol_cache: HashMap::new(),
         split_tab_id: None,
         is_maximized: false,
+        is_fullscreen: false,
         status_message: None,
         download_progress: None,
         download_paused: Arc::new(AtomicBool::new(false)),
@@ -1888,15 +2123,12 @@ fn main() {
         sync_shell(&shell_wv, &st, &paths);
     }
 
-    // Background GitHub update check (waits briefly so UI is ready, then checks + auto-updates)
+    // Background GitHub update check (notifies clearly in top banner like Android, user clicks "Descargar e instalar")
     let proxy_upd = proxy.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(1500));
+        std::thread::sleep(std::time::Duration::from_millis(1800));
         if let Some(info) = fetch_latest_release_info() {
-            let ver = info.version.clone();
-            let dl = info.download_url.clone();
             let _ = proxy_upd.send_event(UserEvent::UpdateAvailable(info));
-            spawn_auto_update(ver, dl, proxy_upd.clone());
         }
     });
 
@@ -2006,25 +2238,17 @@ fn main() {
                             }
                         }
                     }
-                    let show_dock = st.persisted.show_media_dock && is_media_site(&active_url) && !full_shell;
-                    if last_dock_vis != Some(show_dock) {
-                        last_dock_vis = Some(show_dock);
-                        let _ = dock_wv.set_visible(show_dock);
-                        if show_dock && !dock_hwnd.is_null() {
-                            unsafe {
-                                SetWindowPos(dock_hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                            }
-                        }
+                    // Legacy clipped dock_wv stays hidden; unclipped draggable/pinnable buttons live inside active tab DOM
+                    if last_dock_vis != Some(false) {
+                        last_dock_vis = Some(false);
+                        let _ = dock_wv.set_visible(false);
                     }
-                    if show_dock {
-                        let is_dark = st.persisted.theme_mode == "dark";
-                        let dock_payload = json!({
-                            "is_dark": is_dark,
-                            "is_yt_watch": is_yt_watch(&active_url),
-                            "bg": st.persisted.background_playback_enabled,
-                            "dl_progress": st.download_progress.as_ref().map(|(_, p)| p.pct),
-                        });
-                        let _ = dock_wv.evaluate_script(&format!("if(window.onDockState)window.onDockState({dock_payload});"));
+                    let show_dock = st.persisted.show_media_dock && is_media_site(&active_url) && !full_shell;
+                    if let Some(active_wv) = tab_webviews.get(&st.active_tab_id) {
+                        let bg_on = st.persisted.background_playback_enabled;
+                        let _ = active_wv.evaluate_script(&format!(
+                            "if(window.__parrotSyncMediaFabs)window.__parrotSyncMediaFabs({show_dock},{bg_on});"
+                        ));
                     }
                     if false && full_shell && !shell_hwnd.is_null() {
                         unsafe {
@@ -2049,6 +2273,46 @@ fn main() {
                 UserEvent::UpdateAvailable(info) => {
                     state.lock().unwrap().available_update = Some(info);
                     let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::UpdateProgress(prog) => {
+                    state.lock().unwrap().update_progress = prog;
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::ToggleFullscreen => {
+                    let entering = window.fullscreen().is_none();
+                    if entering {
+                        window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                    } else {
+                        window.set_fullscreen(None);
+                    }
+                    {
+                        let mut st = state.lock().unwrap();
+                        st.is_fullscreen = entering;
+                    }
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::ToggleBgAudio => {
+                    let enabled = {
+                        let mut st = state.lock().unwrap();
+                        st.persisted.background_playback_enabled = !st.persisted.background_playback_enabled;
+                        save_persisted(&paths.state_file, &st.persisted);
+                        st.status_message = Some(if st.persisted.background_playback_enabled {
+                            "Reproducción en segundo plano activada".into()
+                        } else {
+                            "Reproducción en segundo plano desactivada".into()
+                        });
+                        st.persisted.background_playback_enabled
+                    };
+                    let _ = enabled;
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::TogglePip => {
+                    let tid = state.lock().unwrap().active_tab_id.clone();
+                    if let Some(wv) = tab_webviews.get(&tid) {
+                        let _ = wv.evaluate_script(
+                            "(async function(){try{if(document.pictureInPictureElement){await document.exitPictureInPicture();return;}var v=Array.from(document.querySelectorAll('video')).find(function(x){return x.readyState>=2;})||document.querySelector('video');if(v&&v.requestPictureInPicture){await v.requestPictureInPicture();}}catch(e){}})();"
+                        );
+                    }
                 }
                 UserEvent::TabMediaMeta { tab_id, url, title, artist, thumbnail, current_time, duration, is_playing, is_muted, volume } => {
                     let is_active = state.lock().unwrap().active_tab_id == tab_id;
@@ -3809,11 +4073,13 @@ fn main() {
                             save_persisted(&paths.state_file, &st.persisted);
                         }
                         "toggle_fullscreen" => {
-                            if window.fullscreen().is_some() {
-                                window.set_fullscreen(None);
-                            } else {
+                            let entering = window.fullscreen().is_none();
+                            if entering {
                                 window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                            } else {
+                                window.set_fullscreen(None);
                             }
+                            state.lock().unwrap().is_fullscreen = entering;
                         }
                         "print_page" => {
                             let tid = state.lock().unwrap().active_tab_id.clone();
