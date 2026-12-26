@@ -6,6 +6,7 @@ mod browser_import;
 mod extensions;
 mod models;
 mod remote;
+mod sari_ai;
 mod shell_html;
 mod youtube;
 
@@ -62,6 +63,9 @@ enum UserEvent {
     UpdateAvailable(AppUpdateInfo),
     UpdateCheckStatus(String),
     UpdateProgress(Option<(u32, String)>),
+    SariReplyReady(Result<sari_ai::SariReply, String>),
+    SariAttachProgress(String),
+    SariAttachmentsAdded(Vec<sari_ai::SariAttachment>),
     ToggleFullscreen,
     ToggleBgAudio,
     TogglePip,
@@ -123,6 +127,11 @@ struct RuntimeState {
     update_check_status: String,
     update_progress: Option<(u32, String)>,
     detected_browsers: Vec<browser_import::DetectedBrowserProfile>,
+    sari_messages: Vec<sari_ai::SariMessage>,
+    sari_attachments: Vec<sari_ai::SariAttachment>,
+    sari_loading: bool,
+    sari_status: String,
+    sari_persona: String,
     pending_cred_prompt: Option<PendingCredentialPrompt>,
     external_app_prompt: Option<ExternalAppPrompt>,
     dismissed_app_hosts: Vec<String>,
@@ -1813,6 +1822,11 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "update_check_status": state.update_check_status,
         "update_progress": state.update_progress.as_ref().map(|(pct, detail)| json!({ "pct": pct, "detail": detail })),
         "detected_browsers": state.detected_browsers,
+        "sari_messages": state.sari_messages,
+        "sari_attachments": state.sari_attachments.iter().map(|a| json!({ "name": a.name, "size_bytes": a.size_bytes, "mime": a.mime })).collect::<Vec<_>>(),
+        "sari_loading": state.sari_loading,
+        "sari_status": state.sari_status,
+        "sari_persona": state.sari_persona,
         "is_fullscreen": state.is_fullscreen,
         "pending_cred_prompt": state.pending_cred_prompt,
         "external_app_prompt": state.external_app_prompt,
@@ -2050,6 +2064,16 @@ fn main() {
         update_check_status: String::new(),
         update_progress: None,
         detected_browsers: browser_import::scan_installed_browsers(),
+        sari_messages: vec![sari_ai::SariMessage {
+            role: "assistant".into(),
+            content: "¡Hola! Soy Sari, tu asistente de IA integrada en Parrot. Puedo resumir páginas, analizar todos los archivos que adjuntes (sin límite), crear guías de estudio y generarte documentos listos en Word, Excel, PowerPoint, PDF o diseños estilo Canva. También podemos hablar por voz. ¿En qué te ayudo hoy?".into(),
+            attachments: vec![],
+            generated_files: vec![],
+        }],
+        sari_attachments: vec![],
+        sari_loading: false,
+        sari_status: String::new(),
+        sari_persona: "femenina".into(),
         pending_cred_prompt: None,
         external_app_prompt: None,
         dismissed_app_hosts: vec![],
@@ -2310,6 +2334,45 @@ fn main() {
                 }
                 UserEvent::UpdateCheckStatus(msg) => {
                     state.lock().unwrap().update_check_status = msg;
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::SariAttachProgress(msg) => {
+                    state.lock().unwrap().sari_status = msg;
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::SariAttachmentsAdded(items) => {
+                    let mut st = state.lock().unwrap();
+                    st.sari_attachments.extend(items);
+                    st.sari_status.clear();
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::SariReplyReady(res) => {
+                    let mut st = state.lock().unwrap();
+                    st.sari_loading = false;
+                    st.sari_status.clear();
+                    match res {
+                        Ok(reply) => {
+                            let spoken = reply.text.clone();
+                            st.sari_messages.push(sari_ai::SariMessage {
+                                role: "assistant".into(),
+                                content: reply.text,
+                                attachments: vec![],
+                                generated_files: reply.generated_files,
+                            });
+                            let spoken_js = serde_json::to_string(&spoken).unwrap_or_else(|_| "\"\"".into());
+                            let _ = shell_wv.evaluate_script(&format!(
+                                "if(window.onSariAssistantReply)window.onSariAssistantReply({spoken_js});"
+                            ));
+                        }
+                        Err(err) => {
+                            st.sari_messages.push(sari_ai::SariMessage {
+                                role: "assistant".into(),
+                                content: err,
+                                attachments: vec![],
+                                generated_files: vec![],
+                            });
+                        }
+                    }
                     let _ = proxy.send_event(UserEvent::SyncUi);
                 }
                 UserEvent::UpdateProgress(prog) => {
@@ -4929,6 +4992,90 @@ fn main() {
                                     let _ = wv.zoom(zoom as f64 / 100.0);
                                     tab_webviews.insert(tab.id, wv);
                                 }
+                            }
+                        }
+                        "sari_set_persona" => {
+                            let p = v["persona"].as_str().unwrap_or("femenina").to_string();
+                            state.lock().unwrap().sari_persona = p;
+                        }
+                        "sari_clear" => {
+                            let mut st = state.lock().unwrap();
+                            st.sari_messages.truncate(1);
+                            st.sari_attachments.clear();
+                            st.sari_status.clear();
+                        }
+                        "sari_pick_files" => {
+                            if let Some(files) = rfd::FileDialog::new()
+                                .set_title("Adjuntar archivos para Sari (sin límite)")
+                                .pick_files()
+                            {
+                                let p = proxy.clone();
+                                std::thread::spawn(move || {
+                                    let total = files.len();
+                                    let mut extracted = Vec::with_capacity(total);
+                                    for (idx, path) in files.iter().enumerate() {
+                                        let _ = p.send_event(UserEvent::SariAttachProgress(format!(
+                                            "Leyendo archivo {} de {}...",
+                                            idx + 1,
+                                            total
+                                        )));
+                                        extracted.push(sari_ai::extract_attachment_info(path));
+                                    }
+                                    let _ = p.send_event(UserEvent::SariAttachmentsAdded(extracted));
+                                });
+                            }
+                        }
+                        "sari_remove_attachment" => {
+                            if let Some(idx) = v["index"].as_u64() {
+                                let mut st = state.lock().unwrap();
+                                if (idx as usize) < st.sari_attachments.len() {
+                                    st.sari_attachments.remove(idx as usize);
+                                }
+                            }
+                        }
+                        "sari_open_file" => {
+                            if let Some(fp) = v["path"].as_str() {
+                                let _ = open::that(fp);
+                            }
+                        }
+                        "sari_send" => {
+                            let prompt = v["text"].as_str().unwrap_or("").trim().to_string();
+                            let include_page = v["include_page"].as_bool().unwrap_or(false);
+                            if !prompt.is_empty() {
+                                let (hist_snap, atts_snap, persona, page_ctx) = {
+                                    let mut st = state.lock().unwrap();
+                                    let att_names: Vec<String> = st.sari_attachments.iter().map(|a| a.name.clone()).collect();
+                                    let atts = std::mem::take(&mut st.sari_attachments);
+                                    let hist = st.sari_messages.clone();
+                                    st.sari_messages.push(sari_ai::SariMessage {
+                                        role: "user".into(),
+                                        content: prompt.clone(),
+                                        attachments: att_names,
+                                        generated_files: vec![],
+                                    });
+                                    st.sari_loading = true;
+                                    st.sari_status = "Sari está analizando y preparando tu respuesta...".into();
+                                    let pctx = if include_page {
+                                        let active = st.tabs.iter().find(|t| t.id == st.active_tab_id);
+                                        active.map(|t| format!("Título: {}\nURL: {}", t.title, t.url)).unwrap_or_default()
+                                    } else {
+                                        String::new()
+                                    };
+                                    (hist, atts, st.sari_persona.clone(), pctx)
+                                };
+                                let p = proxy.clone();
+                                let out_dir = paths.downloads_dir.join("Sari");
+                                std::thread::spawn(move || {
+                                    let res = sari_ai::chat_with_sari(
+                                        &hist_snap,
+                                        &prompt,
+                                        &persona,
+                                        &page_ctx,
+                                        &atts_snap,
+                                        &out_dir,
+                                    );
+                                    let _ = p.send_event(UserEvent::SariReplyReady(res));
+                                });
                             }
                         }
                         "check_updates" => {

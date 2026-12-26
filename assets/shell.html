@@ -2307,6 +2307,21 @@
       <div class="toolbar-sep"></div>
       <button class="profile-avatar-btn" id="btnProfile" title="Perfil y sincronización"
         style="background:#3A6B88;">P</button>
+      <button class="icon-btn sq" id="btnSariToolbar" title="Sari AI · Asistente inteligente" onclick="openOverlay('sari')"
+        style="background:transparent;padding:0;width:34px;height:34px;display:grid;place-items:center;">
+        <svg viewBox="0 0 36 36" width="28" height="28" style="filter:drop-shadow(1.5px 2px 3px rgba(0,0,0,0.55));">
+          <defs>
+            <linearGradient id="sariPurp" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#A855F7" />
+              <stop offset="55%" stop-color="#7C3AED" />
+              <stop offset="100%" stop-color="#5B21B6" />
+            </linearGradient>
+          </defs>
+          <circle cx="18" cy="18" r="16" fill="url(#sariPurp)" />
+          <path d="M10.5 11.5h15L18 26.5z" fill="#EDE9FE" opacity="0.92" />
+          <text x="18" y="22.8" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="16.5" font-weight="900" fill="#0B0B0D">S</text>
+        </svg>
+      </button>
       <button class="icon-btn" id="btnMenu" title="Menú"><svg viewBox="0 0 24 24" fill="currentColor">
           <circle cx="12" cy="5.5" r="1.7" />
           <circle cx="12" cy="12" r="1.7" />
@@ -4826,9 +4841,222 @@
       return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
+    // ==================== SARI AI VOICE & CALL ENGINE ====================
+    let sariCallActive = false;
+    let sariListening = false;
+    let sariRec = null;
+
+    function sariPickBestNeuralVoice(persona) {
+      try {
+        const voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+        const es = voices.filter(v => (v.lang || '').toLowerCase().startsWith('es'));
+        const femaleHints = ['dalia', 'elvira', 'salome', 'elena', 'sabina', 'helena', 'paloma', 'laura', 'paulina', 'sofia', 'camila'];
+        const maleHints = ['jorge', 'alvaro', 'tomas', 'alonso', 'pablo', 'raul', 'diego', 'emilio', 'sebastian'];
+        const want = persona === 'masculina' ? maleHints : femaleHints;
+        const natural = es.filter(v => /natural|online|neural/i.test(v.name));
+        const pool = natural.length ? natural : es;
+        const matched = pool.find(v => want.some(h => v.name.toLowerCase().includes(h)));
+        return matched || pool[0] || voices[0] || null;
+      } catch (_) { return null; }
+    }
+
+    function sariSpeakText(text, onDone) {
+      try {
+        if (!window.speechSynthesis) { if (onDone) onDone(); return; }
+        window.speechSynthesis.cancel();
+        const clean = String(text || '').replace(/```[\s\S]*?```/g, '').replace(/[*#_`]/g, '').trim();
+        if (!clean) { if (onDone) onDone(); return; }
+        const u = new SpeechSynthesisUtterance(clean.slice(0, 1400));
+        const persona = (S && S.sari_persona) || 'femenina';
+        const v = sariPickBestNeuralVoice(persona);
+        if (v) u.voice = v;
+        u.lang = (v && v.lang) || 'es-MX';
+        u.rate = 1.02;
+        u.pitch = persona === 'masculina' ? 0.94 : (persona === 'neutral' ? 1.0 : 1.04);
+        u.onend = () => { if (onDone) onDone(); };
+        u.onerror = () => { if (onDone) onDone(); };
+        window.speechSynthesis.speak(u);
+      } catch (_) { if (onDone) onDone(); }
+    }
+
+    window.onSariAssistantReply = function(replyText) {
+      if (sariCallActive) {
+        const sub = document.getElementById('sariCallSub');
+        if (sub) sub.textContent = replyText.slice(0, 220) + (replyText.length > 220 ? '…' : '');
+        sariSpeakText(replyText, () => {
+          if (sariCallActive) sariStartMic(true);
+        });
+      }
+    };
+
+    function sariStartMic(autoSend) {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        alert('El dictado por voz no está disponible en este entorno.');
+        return;
+      }
+      try { if (sariRec) sariRec.stop(); } catch (_) {}
+      const rec = new SR();
+      rec.lang = 'es-MX';
+      rec.interimResults = true;
+      rec.continuous = false;
+      sariRec = rec;
+      sariListening = true;
+      const micBtn = document.getElementById('sariMicBtn');
+      if (micBtn) micBtn.style.background = '#DC2626';
+      const callSub = document.getElementById('sariCallSub');
+      if (callSub && sariCallActive) callSub.textContent = 'Escuchándote... habla con naturalidad';
+      let finalTx = '';
+      rec.onresult = (ev) => {
+        let tx = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          tx += ev.results[i][0].transcript;
+          if (ev.results[i].isFinal) finalTx += ev.results[i][0].transcript + ' ';
+        }
+        const inp = document.getElementById('sariInput');
+        if (inp && !sariCallActive) inp.value = (finalTx || tx).trim();
+        if (callSub && sariCallActive) callSub.textContent = (finalTx || tx).trim();
+      };
+      rec.onend = () => {
+        sariListening = false;
+        if (micBtn) micBtn.style.background = '';
+        const clean = finalTx.trim();
+        if (autoSend && clean) {
+          sendIpc('sari_send', { text: clean, include_page: false });
+          if (callSub && sariCallActive) callSub.textContent = 'Sari está pensando...';
+        } else if (sariCallActive) {
+          setTimeout(() => { if (sariCallActive && !window.speechSynthesis.speaking) sariStartMic(true); }, 600);
+        }
+      };
+      rec.onerror = () => {
+        sariListening = false;
+        if (micBtn) micBtn.style.background = '';
+      };
+      rec.start();
+    }
+
+    function sariToggleCall() {
+      sariCallActive = !sariCallActive;
+      if (sariCallActive) {
+        if (window.speechSynthesis) window.speechSynthesis.cancel();
+        renderOverlay();
+        sariSpeakText('Hola, soy Sari. Te escucho, dime en qué puedo ayudarte.', () => {
+          if (sariCallActive) sariStartMic(true);
+        });
+      } else {
+        try { if (sariRec) sariRec.stop(); } catch (_) {}
+        try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+        renderOverlay();
+      }
+    }
+
+    function sariSendPrompt(customText, includePage) {
+      const inp = document.getElementById('sariInput');
+      const txt = (customText !== undefined ? customText : (inp ? inp.value : '')).trim();
+      if (!txt) return;
+      if (inp && customText === undefined) inp.value = '';
+      sendIpc('sari_send', { text: txt, include_page: !!includePage });
+    }
+
     function renderOverlay() {
       if (!S) return;
       const r = document.getElementById('overlayRoot');
+      if (currentOverlay === 'sari') {
+        const msgs = S.sari_messages || [];
+        const atts = S.sari_attachments || [];
+        const persona = S.sari_persona || 'femenina';
+        const sariLogoSvg = `<svg viewBox="0 0 36 36" width="28" height="28" style="filter:drop-shadow(1.5px 2px 3px rgba(0,0,0,0.45));"><defs><linearGradient id="sariOvG" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#A855F7"/><stop offset="55%" stop-color="#7C3AED"/><stop offset="100%" stop-color="#5B21B6"/></linearGradient></defs><circle cx="18" cy="18" r="16" fill="url(#sariOvG)"/><path d="M10.5 11.5h15L18 26.5z" fill="#EDE9FE" opacity="0.92"/><text x="18" y="22.8" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-size="16.5" font-weight="900" fill="#0B0B0D">S</text></svg>`;
+        if (sariCallActive) {
+          r.innerHTML = `
+          <div style="display:flex;flex-direction:column;height:100%;max-width:720px;margin:0 auto;align-items:center;justify-content:center;gap:22px;padding:24px;text-align:center;">
+            <div style="width:136px;height:136px;border-radius:50%;background:#7C3AED;display:grid;place-items:center;box-shadow:0 0 0 18px rgba(124,58,237,0.18),0 18px 42px rgba(124,58,237,0.45);">
+              ${sariLogoSvg.replace('width="28" height="28"', 'width="74" height="74"')}
+            </div>
+            <div>
+              <h2 style="margin:0;font-size:22px;">Llamada de voz con Sari</h2>
+              <div style="font-size:12.5px;color:var(--text-muted);margin-top:4px;">Voz natural (${escapeHtml(persona)}) · Cambio automático de motor IA</div>
+            </div>
+            <div id="sariCallSub" style="max-width:520px;min-height:48px;padding:12px 16px;border-radius:14px;background:var(--surface);font-size:13.5px;line-height:1.5;">Conectada y escuchando...</div>
+            <div style="display:flex;gap:12px;">
+              <button class="pill-btn soft" onclick="sariStartMic(true)">Hablar ahora</button>
+              <button class="pill-btn danger" onclick="sariToggleCall()">Colgar llamada</button>
+            </div>
+          </div>`;
+          return;
+        }
+        r.innerHTML = `
+        <div style="display:flex;flex-direction:column;height:100%;max-width:920px;margin:0 auto;gap:10px;">
+          <div class="sub-header" style="margin-bottom:0;flex-wrap:wrap;gap:8px;">
+            <button class="icon-btn sq" onclick="openOverlay('none')">←</button>
+            <div style="display:flex;align-items:center;gap:10px;flex:1;">
+              ${sariLogoSvg}
+              <div>
+                <div style="font-size:16px;font-weight:700;">Sari AI</div>
+                <div style="font-size:11.5px;color:var(--text-muted);">Gratuita · Multiproveedor automático · Archivos sin límite</div>
+              </div>
+            </div>
+            <select class="field" style="width:auto;padding:6px 10px;font-size:12px;" onchange="sendIpc('sari_set_persona',{persona:this.value})">
+              <option value="femenina" ${persona === 'femenina' ? 'selected' : ''}>Voz Femenina</option>
+              <option value="masculina" ${persona === 'masculina' ? 'selected' : ''}>Voz Masculina</option>
+              <option value="neutral" ${persona === 'neutral' ? 'selected' : ''}>Voz Neutral</option>
+            </select>
+            <button class="pill-btn" style="background:#7C3AED;color:#fff;" onclick="sariToggleCall()">Llamada de voz</button>
+            <button class="pill-btn muted" onclick="sendIpc('sari_clear')">Limpiar</button>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            <button class="seg-chip" onclick="sariSendPrompt('Resume detalladamente la página que tengo abierta ahora mismo.', true)">Resumir página</button>
+            <button class="seg-chip" onclick="sariSendPrompt('Crea un documento profesional en Word (.docx) con estructura completa sobre: ')">Crear Word</button>
+            <button class="seg-chip" onclick="sariSendPrompt('Genera un archivo de Excel (.xlsx) bien organizado con tabla de datos sobre: ')">Crear Excel</button>
+            <button class="seg-chip" onclick="sariSendPrompt('Crea una presentación de PowerPoint (.pptx) de 6 diapositivas sobre: ')">Crear PowerPoint</button>
+            <button class="seg-chip" onclick="sariSendPrompt('Genera una guía de estudio completa y descargable en PDF sobre: ')">Guía de estudio PDF</button>
+            <button class="seg-chip" onclick="sariSendPrompt('Diseña una plantilla visual decorada estilo Canva sobre: ')">Diseño Canva</button>
+          </div>
+
+          <div id="sariChatScroll" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:6px 2px;">
+            ${msgs.map(m => `
+              <div style="align-self:${m.role === 'user' ? 'flex-end' : 'flex-start'};max-width:84%;padding:12px 15px;border-radius:16px;background:${m.role === 'user' ? '#7C3AED' : 'var(--surface)'};color:${m.role === 'user' ? '#FFFFFF' : 'var(--text)'};font-size:13.5px;line-height:1.55;white-space:pre-wrap;">
+                ${m.attachments && m.attachments.length ? `<div style="font-size:11px;opacity:.85;margin-bottom:6px;">Adjuntos (${m.attachments.length}): ${escapeHtml(m.attachments.slice(0, 6).join(', '))}${m.attachments.length > 6 ? '…' : ''}</div>` : ''}
+                <div>${escapeHtml(m.content)}</div>
+                ${m.generated_files && m.generated_files.length ? `<div style="display:flex;flex-direction:column;gap:6px;margin-top:10px;">
+                  ${m.generated_files.map(f => `
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:12px;background:var(--surface-muted);color:var(--text);">
+                      <div>
+                        <div style="font-size:12.5px;font-weight:700;">${escapeHtml(f.title)}</div>
+                        <div style="font-size:11px;color:var(--text-muted);">${escapeHtml(f.kind.toUpperCase())} · ${escapeHtml(f.file_name)}</div>
+                      </div>
+                      <button class="pill-btn" style="background:#7C3AED;color:#fff;padding:6px 12px;font-size:12px;" onclick='sendIpc("sari_open_file",${JSON.stringify({ path: f.path })})'>Abrir archivo</button>
+                    </div>
+                  `).join('')}
+                </div>` : ''}
+                ${m.role === 'assistant' ? `<div style="margin-top:6px;display:flex;gap:6px;"><button class="pill-btn soft" style="padding:3px 9px;font-size:11px;" onclick='sariSpeakText(${JSON.stringify(m.content)})'>Escuchar</button></div>` : ''}
+              </div>
+            `).join('')}
+            ${S.sari_loading || S.sari_status ? `<div style="align-self:flex-start;padding:10px 14px;border-radius:14px;background:var(--surface);color:var(--text-muted);font-size:12.5px;">${escapeHtml(S.sari_status || 'Sari está escribiendo...')}</div>` : ''}
+          </div>
+
+          ${atts.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px;border-radius:12px;background:var(--surface);">
+            <span style="font-size:11.5px;font-weight:700;color:#A855F7;align-self:center;">${atts.length} archivo(s) listos:</span>
+            ${atts.slice(0, 12).map((a, idx) => `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:99px;background:var(--surface-muted);font-size:11.5px;">${escapeHtml(a.name)}<button style="border:none;background:none;color:var(--text-muted);cursor:pointer;font-weight:700;" onclick="sendIpc('sari_remove_attachment',{index:${idx}})">×</button></span>`).join('')}
+            ${atts.length > 12 ? `<span style="font-size:11.5px;color:var(--text-muted);align-self:center;">+${atts.length - 12} más</span>` : ''}
+          </div>` : ''}
+
+          <div style="display:flex;gap:8px;align-items:center;padding:8px;border-radius:16px;background:var(--surface);">
+            <button class="icon-btn sq" title="Adjuntar archivos (sin límite)" onclick="sendIpc('sari_pick_files')" style="width:38px;height:38px;font-size:18px;font-weight:700;">+</button>
+            <input id="sariInput" class="field" placeholder="Escribe a Sari, pide Word/Excel/PPTX/PDF/Canva o dicta por voz..." style="flex:1;background:transparent;padding:8px 6px;" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sariSendPrompt();}" />
+            <button id="sariMicBtn" class="icon-btn sq" title="Dictar instrucción por voz" onclick="sariStartMic(false)" style="width:38px;height:38px;">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg>
+            </button>
+            <button class="pill-btn" style="background:#7C3AED;color:#fff;padding:9px 16px;" onclick="sariSendPrompt()">Enviar</button>
+          </div>
+        </div>`;
+        setTimeout(() => {
+          const sc = document.getElementById('sariChatScroll');
+          if (sc) sc.scrollTop = sc.scrollHeight;
+        }, 30);
+        return;
+      }
+
       if (currentOverlay === 'tabs') {
         r.innerHTML = `
         <div class="sub-header">
