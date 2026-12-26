@@ -2064,12 +2064,7 @@ fn main() {
         update_check_status: String::new(),
         update_progress: None,
         detected_browsers: browser_import::scan_installed_browsers(),
-        sari_messages: vec![sari_ai::SariMessage {
-            role: "assistant".into(),
-            content: "¡Hola! Soy Sari, tu asistente de IA integrada en Parrot. Puedo resumir páginas, analizar todos los archivos que adjuntes (sin límite), crear guías de estudio y generarte documentos listos en Word, Excel, PowerPoint, PDF o diseños estilo Canva. También podemos hablar por voz. ¿En qué te ayudo hoy?".into(),
-            attachments: vec![],
-            generated_files: vec![],
-        }],
+        sari_messages: Vec::new(),
         sari_attachments: vec![],
         sari_loading: false,
         sari_status: String::new(),
@@ -2138,7 +2133,8 @@ fn main() {
 
     let logo_b64 = base64_encode(include_bytes!("../assets/parrot_logo.png"));
     let addock_b64 = base64_encode(include_bytes!("../assets/addocks_ext/icons/icon-128.png"));
-    let shell_html = shell_html::build_shell_html(&logo_b64, &addock_b64);
+    let sari_b64 = base64_encode(include_bytes!("../assets/sari_logo.png"));
+    let shell_html = shell_html::build_shell_html(&logo_b64, &addock_b64, &sari_b64);
 
     let (shell_rect, tab_rect, dock_rect) = {
         let st = state.lock().unwrap();
@@ -5038,9 +5034,18 @@ fn main() {
                                 let _ = open::that(fp);
                             }
                         }
+                        "sari_load_history" => {
+                            if let Ok(msgs) = serde_json::from_value::<Vec<sari_ai::SariMessage>>(v["messages"].clone()) {
+                                let mut st = state.lock().unwrap();
+                                st.sari_messages = msgs;
+                                st.sari_loading = false;
+                                st.sari_status.clear();
+                            }
+                        }
                         "sari_send" => {
                             let prompt = v["text"].as_str().unwrap_or("").trim().to_string();
                             let include_page = v["include_page"].as_bool().unwrap_or(false);
+                            let voice_mode = v["voice_mode"].as_bool().unwrap_or(false);
                             if !prompt.is_empty() {
                                 let (hist_snap, atts_snap, persona, page_ctx) = {
                                     let mut st = state.lock().unwrap();
@@ -5054,7 +5059,7 @@ fn main() {
                                         generated_files: vec![],
                                     });
                                     st.sari_loading = true;
-                                    st.sari_status = "Sari está analizando y preparando tu respuesta...".into();
+                                    st.sari_status = "Sari está pensando...".into();
                                     let pctx = if include_page {
                                         let active = st.tabs.iter().find(|t| t.id == st.active_tab_id);
                                         active.map(|t| format!("Título: {}\nURL: {}", t.title, t.url)).unwrap_or_default()
@@ -5073,6 +5078,7 @@ fn main() {
                                         &page_ctx,
                                         &atts_snap,
                                         &out_dir,
+                                        voice_mode,
                                     );
                                     let _ = p.send_event(UserEvent::SariReplyReady(res));
                                 });
@@ -5791,7 +5797,7 @@ fn setup_persistent_webview2_profile(paths: &AppPaths) {
     if std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_err() {
         std::env::set_var(
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--renderer-process-limit=3 --disable-background-networking --disable-component-update --disable-default-apps --disable-sync --disk-cache-size=25165824 --media-cache-size=16777216",
+            "--renderer-process-limit=2 --disable-background-networking --disable-component-update --disable-default-apps --disable-sync --disk-cache-size=20971520 --media-cache-size=12582912",
         );
     }
 }

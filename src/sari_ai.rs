@@ -1,10 +1,35 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
+
+static ROUND_ROBIN_IDX: AtomicUsize = AtomicUsize::new(0);
+static COOLDOWN_MAP: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+
+fn cooldowns() -> &'static Mutex<HashMap<String, Instant>> {
+    COOLDOWN_MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn is_on_cooldown(slot_key: &str) -> bool {
+    let map = cooldowns().lock().unwrap();
+    if let Some(until) = map.get(slot_key) {
+        Instant::now() < *until
+    } else {
+        false
+    }
+}
+
+fn mark_cooldown(slot_key: &str, secs: u64) {
+    let mut map = cooldowns().lock().unwrap();
+    map.insert(slot_key.to_string(), Instant::now() + Duration::from_secs(secs));
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SariMessage {
@@ -40,12 +65,21 @@ pub struct SariReply {
     pub generated_files: Vec<SariGeneratedFile>,
 }
 
-fn build_sari_system_prompt(persona: &str) -> String {
+fn build_sari_system_prompt(persona: &str, voice_mode: bool) -> String {
     let tone = match persona {
-        "masculina" => "Habla con una voz masculina serena, cercana, segura y muy natural en español.",
-        "neutral" => "Habla con un tono neutral, claro, equilibrado y muy humano en español.",
-        _ => "Habla con una voz femenina cálida, amable, inteligente y muy natural en español.",
+        "masculina" => "Habla con una voz masculina cercana, relajada, segura y súper natural en español latino/neutro, usando expresiones cotidianas naturales como 'claro', 'mira', 'a ver', 'sin problema', 'buenísimo'.",
+        "neutral" => "Habla con un tono neutral, equilibrado, cercano, claro y muy humano en español natural.",
+        _ => "Habla con una voz femenina cálida, cercana, alegre, empática y súper natural en español latino/neutro, usando modismos suaves y cotidianos como 'claro que sí', 'mira', 'a ver', 'qué buena idea', 'listo'.",
     };
+    if voice_mode {
+        return format!(
+            "Eres Sari, la asistente de voz integrada en Parrot Browser. {tone} \
+             Estás en una LLAMADA DE VOZ en vivo con el usuario. \
+             Responde de forma muy natural, fluida, cálida y conversacional en 2 a 4 frases cortas (salvo que pidan una explicación larga). \
+             NO uses asteriscos, viñetas, markdown ni símbolos raros porque tu respuesta se leerá en voz alta. \
+             Nunca menciones proveedores, APIs ni cambios de modelo: siempre eres Sari."
+        );
+    }
     format!(
         "Eres Sari, la asistente de inteligencia artificial integrada en Parrot Browser. \
          {tone} Mantén SIEMPRE la misma personalidad, calidez, rigor y alta calidad en cada respuesta sin mencionar nunca cambios de modelo interno. \
@@ -70,7 +104,51 @@ fn build_sari_system_prompt(persona: &str) -> String {
     )
 }
 
-/// Calls free, zero-API-key Web APIs in automatic failover cascade so Sari never stops working.
+#[derive(Clone)]
+struct FreeProviderSlot {
+    label: &'static str,
+    endpoint: &'static str,
+    model: &'static str,
+    send_auth: bool,
+    private_flag: bool,
+}
+
+/// 26+ Free Zero-API-Key Web API Provider Slots with automatic round-robin + 429 cooldown failover
+fn free_provider_pool() -> Vec<FreeProviderSlot> {
+    vec![
+        // === OVHcloud AI Endpoints Anonymous Pool (19 open-weight frontier models, ZERO API Key) ===
+        FreeProviderSlot { label: "OVH · Qwen3.5-397B", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "Qwen3.5-397B-A17B", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Llama-3.3-70B", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "Meta-Llama-3_3-70B-Instruct", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Mistral-Small-3.2", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "Mistral-Small-3.2-24B-Instruct-2506", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · DeepSeek-V4.1", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "DeepSeek-V4.1-Flash-1017", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · GPT-OSS-120B", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "gpt-oss-120b", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Qwen2.5-VL-72B", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "Qwen2.5-VL-72B-Instruct", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Qwen3.8-27B", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "Qwen3.8-27B", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Qwen3.6-35B", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "qwen3.6-35b-a3b", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Qwen3.6-27B", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "Qwen3.6-27B", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Gemma-4-26B", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "gemma-4-26b-a4b", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Nemotron3-Omni-30B", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "nemotron3-omni-30b", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Nemotron3-Nano-30B", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "nemotron3-nano-30b", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Qwen3-VL-30B", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "qwen3-vl-30b-a3b", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · GPT-OSS-20B", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "gpt-oss-20b", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Qwen3.5-9B", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "Qwen3.5-9B", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Laguna-XS-2.1", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "laguna-xs-2.1", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Olala-Mini", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "Olala-v1.0-mini-7A1B", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Olala-Summarise", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "Olala-v1.0-summarise", send_auth: false, private_flag: false },
+        FreeProviderSlot { label: "OVH · Olala-Translate", endpoint: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", model: "Olala-v1.0-translate", send_auth: false, private_flag: false },
+        // === Pollinations OpenAI Gateway ===
+        FreeProviderSlot { label: "Pollinations · OpenAI", endpoint: "https://text.pollinations.ai/openai", model: "openai", send_auth: false, private_flag: true },
+        FreeProviderSlot { label: "Pollinations · Fast", endpoint: "https://text.pollinations.ai/openai", model: "openai-fast", send_auth: false, private_flag: true },
+        // === LLM7.io Anonymous OpenAI Gateway ===
+        FreeProviderSlot { label: "LLM7 · Default", endpoint: "https://api.llm7.io/v1/chat/completions", model: "default", send_auth: true, private_flag: false },
+        FreeProviderSlot { label: "LLM7 · Fast", endpoint: "https://api.llm7.io/v1/chat/completions", model: "fast", send_auth: true, private_flag: false },
+        FreeProviderSlot { label: "LLM7 · GPT-4o-Mini", endpoint: "https://api.llm7.io/v1/chat/completions", model: "gpt-4o-mini", send_auth: true, private_flag: false },
+        FreeProviderSlot { label: "LLM7 · Mistral-Small", endpoint: "https://api.llm7.io/v1/chat/completions", model: "mistral-small-3.1-24b-instruct-2503", send_auth: true, private_flag: false },
+        FreeProviderSlot { label: "LLM7 · DeepSeek-V3", endpoint: "https://api.llm7.io/v1/chat/completions", model: "deepseek-v3-0324", send_auth: true, private_flag: false },
+    ]
+}
+
+/// Calls 26+ free, zero-API-key Web APIs in smart round-robin + cooldown failover so Sari never saturates.
 pub fn chat_with_sari(
     history: &[SariMessage],
     user_text: &str,
@@ -78,17 +156,16 @@ pub fn chat_with_sari(
     page_context: &str,
     attachments: &[SariAttachment],
     output_dir: &Path,
+    voice_mode: bool,
 ) -> Result<SariReply, String> {
-    let sys = build_sari_system_prompt(persona);
+    let sys = build_sari_system_prompt(persona, voice_mode);
     let mut api_msgs = vec![json!({ "role": "system", "content": sys })];
 
-    // Include recent conversation history (last 12 turns for consistency & speed)
     let start = history.len().saturating_sub(12);
     for m in &history[start..] {
         api_msgs.push(json!({ "role": m.role, "content": m.content }));
     }
 
-    // Build enriched user prompt with page context + ALL attached files (unlimited count!)
     let mut full_user = String::new();
     if !page_context.trim().is_empty() {
         full_user.push_str("[Contexto de la página abierta en Parrot]\n");
@@ -100,7 +177,6 @@ pub fn chat_with_sari(
             "[Archivos adjuntos ({} en total — analízalos todos detenidamente)]\n",
             attachments.len()
         ));
-        // Dynamically budget per-file characters so even 50+ files fit cleanly
         let per_file_budget = (24_000usize / attachments.len().max(1)).clamp(350, 4000);
         for (idx, a) in attachments.iter().enumerate() {
             full_user.push_str(&format!(
@@ -118,47 +194,51 @@ pub fn chat_with_sari(
     full_user.push_str(user_text);
     api_msgs.push(json!({ "role": "user", "content": full_user }));
 
-    // Automatic Multi-Model Free Failover Cascade (ZERO API Key Required)
-    let mut models_to_try: Vec<String> = vec![
-        "openai".to_string(),
-        "openai-fast".to_string(),
-    ];
-    // Dynamically discover any extra anonymous free models if primary tiers fail
+    let pool = free_provider_pool();
+    let total = pool.len();
+    let offset = ROUND_ROBIN_IDX.fetch_add(1, Ordering::Relaxed) % total;
     let mut raw_reply: Option<(String, String)> = None;
 
-    for model in &models_to_try {
-        if let Some(txt) = call_pollinations_openai(model, &api_msgs) {
-            raw_reply = Some((txt, format!("Sari Cloud · {model}")));
-            break;
+    // Pass 1: try all non-cooled-down slots in round-robin order
+    for step in 0..total {
+        let slot = &pool[(offset + step) % total];
+        let key = format!("{}|{}", slot.endpoint, slot.model);
+        if is_on_cooldown(&key) {
+            continue;
+        }
+        match call_openai_compatible(slot.endpoint, slot.model, &api_msgs, slot.send_auth, slot.private_flag) {
+            Ok(txt) => {
+                raw_reply = Some((txt, format!("Sari · {}", slot.label)));
+                break;
+            }
+            Err(code) => {
+                // Cooldown 65s on 429/402/401/403/5xx so subsequent calls skip immediately
+                mark_cooldown(&key, if code == 429 { 65 } else { 180 });
+            }
         }
     }
 
+    // Pass 2: if all were cooled down, try live dynamic discovery on Pollinations + direct POST
     if raw_reply.is_none() {
-        // Discover live anonymous models dynamically
         if let Some(extra) = discover_free_pollinations_models() {
-            for m in extra {
-                if !models_to_try.contains(&m) {
-                    models_to_try.push(m.clone());
-                    if let Some(txt) = call_pollinations_openai(&m, &api_msgs) {
-                        raw_reply = Some((txt, format!("Sari Cloud · {m}")));
-                        break;
-                    }
+            for m in extra.into_iter().take(4) {
+                if let Ok(txt) = call_openai_compatible("https://text.pollinations.ai/openai", &m, &api_msgs, false, true) {
+                    raw_reply = Some((txt, format!("Sari · Cloud {m}")));
+                    break;
                 }
             }
         }
     }
 
-    // Direct POST fallback
     if raw_reply.is_none() {
         if let Some(txt) = call_pollinations_direct_post(&api_msgs) {
-            raw_reply = Some((txt, "Sari Cloud · Respaldo Directo".to_string()));
+            raw_reply = Some((txt, "Sari · Respaldo Directo".to_string()));
         }
     }
 
     let (raw_text, model_used) = raw_reply
-        .ok_or_else(|| "Todos los motores gratuitos de Sari están saturados temporalmente. Inténtalo de nuevo en unos segundos.".to_string())?;
+        .ok_or_else(|| "Los servidores gratuitos están ocupados en este instante. Intenta nuevamente en unos segundos.".to_string())?;
 
-    // Parse any ```sari-doc ... ``` blocks and compile REAL files!
     let (clean_text, generated_files) = extract_and_build_documents(&raw_text, output_dir);
 
     Ok(SariReply {
@@ -168,24 +248,42 @@ pub fn chat_with_sari(
     })
 }
 
-fn call_pollinations_openai(model: &str, messages: &[Value]) -> Option<String> {
-    let payload = json!({
+fn call_openai_compatible(
+    endpoint: &str,
+    model: &str,
+    messages: &[Value],
+    send_auth: bool,
+    private_flag: bool,
+) -> Result<String, u16> {
+    let mut payload = json!({
         "model": model,
         "messages": messages,
-        "private": true
+        "temperature": 0.72
     });
-    let resp = ureq::post("https://text.pollinations.ai/openai")
+    if private_flag {
+        payload["private"] = json!(true);
+    }
+    let mut req = ureq::post(endpoint)
         .set("Content-Type", "application/json")
-        .set("User-Agent", "Parrot-Sari-AI/2.9")
-        .timeout(std::time::Duration::from_secs(45))
-        .send_json(payload)
-        .ok()?;
-    let v: Value = resp.into_json().ok()?;
-    let content = v["choices"][0]["message"]["content"]
-        .as_str()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())?;
-    Some(content)
+        .set("Accept", "application/json")
+        .set("User-Agent", "ParrotBrowser/2.10.0")
+        .timeout(Duration::from_secs(28));
+    if send_auth {
+        req = req.set("Authorization", "Bearer unused");
+    }
+    match req.send_json(payload) {
+        Ok(resp) => {
+            let v: Value = resp.into_json().map_err(|_| 500u16)?;
+            let content = v["choices"][0]["message"]["content"]
+                .as_str()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .ok_or(500u16)?;
+            Ok(content)
+        }
+        Err(ureq::Error::Status(code, _)) => Err(code),
+        Err(_) => Err(599),
+    }
 }
 
 fn call_pollinations_direct_post(messages: &[Value]) -> Option<String> {
