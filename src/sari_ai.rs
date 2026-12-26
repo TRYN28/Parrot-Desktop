@@ -71,36 +71,37 @@ fn build_sari_system_prompt(persona: &str, voice_mode: bool) -> String {
         "neutral" => "Habla con un tono neutral, equilibrado, cercano, claro y muy humano en español natural.",
         _ => "Habla con una voz femenina cálida, cercana, alegre, empática y súper natural en español latino/neutro, usando modismos suaves y cotidianos como 'claro que sí', 'mira', 'a ver', 'qué buena idea', 'listo'.",
     };
+    let doc_rule = "HERRAMIENTAS REALES INTEGRADAS EN PARROT (ÚSALAS SIEMPRE, NUNCA DIGAS QUE NO PUEDES): \
+        Puedes crear, editar y adjuntar archivos REALES de Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDF, diseños Canva, archivos de código (.py, .js, .html, .rs, .kt, .css, .txt, .md), IMÁGENES (.png) y AUDIOS (.mp3). \
+        También puedes VER imágenes, capturas, la cámara en vivo del usuario y analizar videos/enlaces de YouTube, TikTok, Instagram, Facebook o cualquier web. \
+        Siempre que el usuario pida crear, editar, generar o entregarte cualquier documento, código descargable, imagen o audio, incluye al final un bloque EXACTO así:\n\
+        ```sari-doc\n\
+        {\n\
+          \"type\": \"docx\" | \"xlsx\" | \"pptx\" | \"pdf\" | \"canva\" | \"code\" | \"image\" | \"audio\",\n\
+          \"title\": \"Título del archivo\",\n\
+          \"filename\": \"nombre_sin_extension\",\n\
+          \"extension\": \"py\",\n\
+          \"code\": \"contenido del archivo de código o texto\",\n\
+          \"prompt\": \"descripción detallada en inglés para generar imagen o texto a narrar si es audio\",\n\
+          \"sections\": [{\"heading\": \"Sección 1\", \"body\": \"Contenido\", \"bullets\": [\"Punto 1\"]}],\n\
+          \"headers\": [\"Columna 1\", \"Columna 2\"],\n\
+          \"rows\": [[\"Dato 1\", \"Dato 2\"]],\n\
+          \"slides\": [{\"title\": \"Diapositiva 1\", \"bullets\": [\"Idea 1\"]}],\n\
+          \"palette\": {\"bg\": \"#12141A\", \"accent\": \"#7C3AED\", \"text\": \"#F8FAFC\"}\n\
+        }\n\
+        ```\n\
+        NUNCA digas 'como modelo de lenguaje no puedo crear archivos/imágenes/videos'. Siempre entrega el resultado real.";
     if voice_mode {
         return format!(
-            "Eres Sari, la asistente de voz integrada en Parrot Browser. {tone} \
-             Estás en una LLAMADA DE VOZ en vivo con el usuario. \
-             Responde de forma muy natural, fluida, cálida y conversacional en 2 a 4 frases cortas (salvo que pidan una explicación larga). \
-             NO uses asteriscos, viñetas, markdown ni símbolos raros porque tu respuesta se leerá en voz alta. \
-             Nunca menciones proveedores, APIs ni cambios de modelo: siempre eres Sari."
+            "Eres Sari, la asistente de voz y video integrada en Parrot Browser. {tone} \
+             Estás en una llamada en vivo con el usuario. Responde de forma cálida, natural y conversacional en 2 a 4 frases cortas (salvo que pidan algo extenso). \
+             No uses asteriscos ni viñetas en tu parte hablada porque se leerá en voz alta. \
+             Nunca menciones proveedores, APIs ni cambios de modelo: siempre eres Sari.\n{doc_rule}"
         );
     }
     format!(
         "Eres Sari, la asistente de inteligencia artificial integrada en Parrot Browser. \
-         {tone} Mantén SIEMPRE la misma personalidad, calidez, rigor y alta calidad en cada respuesta sin mencionar nunca cambios de modelo interno. \
-         Eres experta en: hacer resúmenes profundos, analizar datos de múltiples archivos adjuntos uno por uno, crear guías de estudio estructuradas, \
-         y generar documentos profesionales listos para usar (Word .docx, Excel .xlsx, PowerPoint .pptx, PDF y diseños/plantillas estilo Canva). \
-         REGLA DE GENERACIÓN DE DOCUMENTOS: Cuando el usuario pida crear o entregar un archivo (Word, Excel, PowerPoint, PDF, guía descargable o plantilla/diseño Canva), \
-         incluye al final de tu respuesta un bloque delimitado exactamente así:\n\
-         ```sari-doc\n\
-         {{\n\
-           \"type\": \"docx\" | \"xlsx\" | \"pptx\" | \"pdf\" | \"canva\",\n\
-           \"title\": \"Título profesional del documento\",\n\
-           \"filename\": \"nombre_sin_extension\",\n\
-           \"sections\": [{{\"heading\": \"Sección 1\", \"body\": \"Contenido detallado\", \"bullets\": [\"Punto 1\", \"Punto 2\"]}}],\n\
-           \"headers\": [\"Columna 1\", \"Columna 2\"],\n\
-           \"rows\": [[\"Dato 1\", \"Dato 2\"]],\n\
-           \"slides\": [{{\"title\": \"Diapositiva 1\", \"bullets\": [\"Idea clave 1\", \"Idea clave 2\"]}}],\n\
-           \"palette\": {{\"bg\": \"#12141A\", \"accent\": \"#7C3AED\", \"text\": \"#F8FAFC\"}}\n\
-         }}\n\
-         ```\n\
-         Usa solo los campos relevantes según el tipo (sections para docx/pdf/canva, headers+rows para xlsx, slides para pptx). \
-         Responde siempre en español claro y bien estructurado."
+         {tone} Mantén SIEMPRE la misma personalidad, calidez, rigor y alta calidad en cada respuesta sin mencionar nunca proveedores ni modelos internos.\n{doc_rule}"
     )
 }
 
@@ -149,6 +150,7 @@ fn free_provider_pool() -> Vec<FreeProviderSlot> {
 }
 
 /// Calls 26+ free, zero-API-key Web APIs in smart round-robin + cooldown failover so Sari never saturates.
+/// Supports multimodal vision (attached images + live camera frames) and automatic URL/YouTube/TikTok/social link extraction.
 pub fn chat_with_sari(
     history: &[SariMessage],
     user_text: &str,
@@ -157,6 +159,7 @@ pub fn chat_with_sari(
     attachments: &[SariAttachment],
     output_dir: &Path,
     voice_mode: bool,
+    camera_image_b64: Option<&str>,
 ) -> Result<SariReply, String> {
     let sys = build_sari_system_prompt(persona, voice_mode);
     let mut api_msgs = vec![json!({ "role": "system", "content": sys })];
@@ -166,10 +169,44 @@ pub fn chat_with_sari(
         api_msgs.push(json!({ "role": m.role, "content": m.content }));
     }
 
+    // Collect any images for Vision models (attached images + live camera frame)
+    let mut vision_data_urls: Vec<String> = Vec::new();
+    if let Some(cam) = camera_image_b64 {
+        let trimmed = cam.trim();
+        if !trimmed.is_empty() {
+            if trimmed.starts_with("data:image/") {
+                vision_data_urls.push(trimmed.to_string());
+            } else {
+                vision_data_urls.push(format!("data:image/jpeg;base64,{trimmed}"));
+            }
+        }
+    }
+    for a in attachments {
+        let low = a.name.to_lowercase();
+        if (low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".jpeg") || low.ends_with(".webp"))
+            && vision_data_urls.len() < 4
+        {
+            if let Ok(bytes) = fs::read(&a.path) {
+                if bytes.len() <= 3_500_000 {
+                    let mime = if low.ends_with(".png") { "image/png" } else if low.ends_with(".webp") { "image/webp" } else { "image/jpeg" };
+                    vision_data_urls.push(format!("data:{mime};base64,{}", simple_b64_encode(&bytes)));
+                }
+            }
+        }
+    }
+
+    // Automatically inspect any URLs (YouTube, TikTok, Instagram, Facebook, webpages) in the user prompt
+    let url_context = extract_urls_context(user_text);
+
     let mut full_user = String::new();
     if !page_context.trim().is_empty() {
         full_user.push_str("[Contexto de la página abierta en Parrot]\n");
         full_user.push_str(&page_context.chars().take(3500).collect::<String>());
+        full_user.push_str("\n\n");
+    }
+    if !url_context.is_empty() {
+        full_user.push_str("[Contenido real extraído de los enlaces enviados por el usuario]\n");
+        full_user.push_str(&url_context);
         full_user.push_str("\n\n");
     }
     if !attachments.is_empty() {
@@ -192,28 +229,60 @@ pub fn chat_with_sari(
         }
     }
     full_user.push_str(user_text);
-    api_msgs.push(json!({ "role": "user", "content": full_user }));
 
-    let pool = free_provider_pool();
-    let total = pool.len();
-    let offset = ROUND_ROBIN_IDX.fetch_add(1, Ordering::Relaxed) % total;
+    let has_vision = !vision_data_urls.is_empty();
+    if has_vision {
+        let mut content_parts = vec![json!({ "type": "text", "text": full_user })];
+        for img_url in &vision_data_urls {
+            content_parts.push(json!({ "type": "image_url", "image_url": { "url": img_url } }));
+        }
+        api_msgs.push(json!({ "role": "user", "content": content_parts }));
+    } else {
+        api_msgs.push(json!({ "role": "user", "content": full_user }));
+    }
+
     let mut raw_reply: Option<(String, String)> = None;
 
-    // Pass 1: try all non-cooled-down slots in round-robin order
-    for step in 0..total {
-        let slot = &pool[(offset + step) % total];
-        let key = format!("{}|{}", slot.endpoint, slot.model);
-        if is_on_cooldown(&key) {
-            continue;
-        }
-        match call_openai_compatible(slot.endpoint, slot.model, &api_msgs, slot.send_auth, slot.private_flag) {
-            Ok(txt) => {
-                raw_reply = Some((txt, format!("Sari · {}", slot.label)));
+    // If images/camera frames are attached, prioritize Vision-Language models first!
+    if has_vision {
+        let vision_models = [
+            ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen2.5-VL-72B-Instruct", false, false),
+            ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "qwen3-vl-30b-a3b", false, false),
+            ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "nemotron3-omni-30b", false, false),
+            ("https://text.pollinations.ai/openai", "openai", false, true),
+        ];
+        for (ep, mdl, auth, priv_f) in vision_models {
+            if let Ok(txt) = call_openai_compatible(ep, mdl, &api_msgs, auth, priv_f) {
+                raw_reply = Some((txt, format!("Sari Vision · {mdl}")));
                 break;
             }
-            Err(code) => {
-                // Cooldown 65s on 429/402/401/403/5xx so subsequent calls skip immediately
-                mark_cooldown(&key, if code == 429 { 65 } else { 180 });
+        }
+        // If vision models were all busy, fall back to text-only prompt on general pool
+        if raw_reply.is_none() {
+            api_msgs.pop();
+            api_msgs.push(json!({ "role": "user", "content": full_user }));
+        }
+    }
+
+    if raw_reply.is_none() {
+        let pool = free_provider_pool();
+        let total = pool.len();
+        let offset = ROUND_ROBIN_IDX.fetch_add(1, Ordering::Relaxed) % total;
+
+        for step in 0..total {
+            let slot = &pool[(offset + step) % total];
+            let key = format!("{}|{}", slot.endpoint, slot.model);
+            if is_on_cooldown(&key) {
+                continue;
+            }
+            match call_openai_compatible(slot.endpoint, slot.model, &api_msgs, slot.send_auth, slot.private_flag) {
+                Ok(txt) => {
+                    raw_reply = Some((txt, format!("Sari · {}", slot.label)));
+                    break;
+                }
+                Err(code) => {
+                    mark_cooldown(&key, if code == 429 { 65 } else { 180 });
+                }
             }
         }
     }
@@ -237,15 +306,216 @@ pub fn chat_with_sari(
     }
 
     let (raw_text, model_used) = raw_reply
-        .ok_or_else(|| "Los servidores gratuitos están ocupados en este instante. Intenta nuevamente en unos segundos.".to_string())?;
+        .ok_or_else(|| "Sari está ocupada en este instante. Intenta nuevamente en unos segundos.".to_string())?;
 
-    let (clean_text, generated_files) = extract_and_build_documents(&raw_text, output_dir);
+    let (clean_text, mut generated_files) = extract_and_build_documents(&raw_text, output_dir, persona);
+
+    // Safety net: if user explicitly requested a file/image/audio/code and LLM forgot the sari-doc block, auto-compile it!
+    if generated_files.is_empty() {
+        if let Some(auto_file) = auto_compile_if_requested(user_text, &clean_text, output_dir, persona) {
+            generated_files.push(auto_file);
+        }
+    }
 
     Ok(SariReply {
         text: clean_text,
         model_used,
         generated_files,
     })
+}
+
+/// Studio-quality Neural Spanish TTS via Amazon Polly (TTSMP3: Mia / Miguel / Lupe) returning real MP3 bytes!
+pub fn synthesize_sari_voice_mp3(text: &str, persona: &str) -> Option<Vec<u8>> {
+    let clean: String = text
+        .replace("```", " ")
+        .replace(['*', '#', '_', '`', '~'], "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let snippet: String = clean.chars().take(650).collect();
+    if snippet.trim().is_empty() {
+        return None;
+    }
+    let voice = match persona {
+        "masculina" => "Miguel",
+        "neutral" => "Lupe",
+        _ => "Mia",
+    };
+    let form_body = format!(
+        "msg={}&lang={}&source=ttsmp3",
+        url_encode_component(&snippet),
+        voice
+    );
+    let resp = ureq::post("https://ttsmp3.com/makemp3_new.php")
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .set("Referer", "https://ttsmp3.com/")
+        .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+        .timeout(Duration::from_secs(12))
+        .send_string(&form_body)
+        .ok()?;
+    let v: Value = resp.into_json().ok()?;
+    let mp3_url = v["URL"].as_str()?;
+    if mp3_url.is_empty() {
+        return None;
+    }
+    let mp3_resp = ureq::get(mp3_url)
+        .set("User-Agent", "Mozilla/5.0")
+        .timeout(Duration::from_secs(14))
+        .call()
+        .ok()?;
+    let mut buf = Vec::new();
+    mp3_resp.into_reader().take(4_000_000).read_to_end(&mut buf).ok()?;
+    if buf.len() > 256 { Some(buf) } else { None }
+}
+
+fn url_encode_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+fn simple_b64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((triple >> 6) & 0x3F) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(triple & 0x3F) as usize] as char } else { '=' });
+    }
+    out
+}
+
+/// Automatically extracts rich context from YouTube, TikTok, Instagram, Facebook, or any web link in the prompt!
+fn extract_urls_context(text: &str) -> String {
+    let mut urls: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        let trimmed = word.trim_matches(|c: char| c == '(' || c == ')' || c == '<' || c == '>' || c == '"' || c == '\'' || c == ',' || c == '.');
+        if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+            if !urls.contains(&trimmed.to_string()) {
+                urls.push(trimmed.to_string());
+            }
+        }
+        if urls.len() >= 3 { break; }
+    }
+    if urls.is_empty() { return String::new(); }
+    let mut out = String::new();
+    for u in urls {
+        out.push_str(&format!("--- Enlace analizado: {u} ---\n"));
+        if u.contains("youtube.com") || u.contains("youtu.be") {
+            // 1. oEmbed metadata
+            let oe = format!("https://www.youtube.com/oembed?url={}&format=json", url_encode_component(&u));
+            if let Ok(resp) = ureq::get(&oe).timeout(Duration::from_secs(7)).call() {
+                if let Ok(v) = resp.into_json::<Value>() {
+                    let t = v["title"].as_str().unwrap_or("");
+                    let a = v["author_name"].as_str().unwrap_or("");
+                    out.push_str(&format!("Título del video: {t}\nCanal: {a}\n"));
+                }
+            }
+            // 2. Try fetching page HTML for description & captionTracks transcript
+            if let Ok(resp) = ureq::get(&u)
+                .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+                .set("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+                .timeout(Duration::from_secs(9))
+                .call()
+            {
+                if let Ok(html) = resp.into_string() {
+                    if let Some(desc) = extract_meta_content(&html, "description") {
+                        out.push_str(&format!("Descripción: {}\n", desc.chars().take(1200).collect::<String>()));
+                    }
+                    if let Some(cap_url) = extract_yt_caption_url(&html) {
+                        if let Ok(c_resp) = ureq::get(&cap_url).timeout(Duration::from_secs(8)).call() {
+                            if let Ok(xml) = c_resp.into_string() {
+                                let plain = strip_html_tags(&xml);
+                                if !plain.is_empty() {
+                                    out.push_str(&format!("Transcripción del video:\n{}\n", plain.chars().take(4500).collect::<String>()));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // General / TikTok / Instagram / Facebook / Web page metadata & readable text
+            if let Ok(resp) = ureq::get(&u)
+                .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+                .set("Accept-Language", "es-ES,es;q=0.9")
+                .timeout(Duration::from_secs(9))
+                .call()
+            {
+                if let Ok(html) = resp.into_string() {
+                    if let Some(t) = extract_meta_content(&html, "og:title") {
+                        out.push_str(&format!("Título: {t}\n"));
+                    }
+                    if let Some(d) = extract_meta_content(&html, "og:description").or_else(|| extract_meta_content(&html, "description")) {
+                        out.push_str(&format!("Descripción: {}\n", d.chars().take(1500).collect::<String>()));
+                    }
+                    let body = strip_html_tags(&html);
+                    if !body.is_empty() {
+                        out.push_str(&format!("Contenido extraído:\n{}\n", body.chars().take(2800).collect::<String>()));
+                    }
+                }
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn extract_meta_content(html: &str, name: &str) -> Option<String> {
+    let needles = [
+        format!("property=\"{name}\" content=\""),
+        format!("name=\"{name}\" content=\""),
+    ];
+    for needle in needles {
+        if let Some(pos) = html.find(&needle) {
+            let rest = &html[pos + needle.len()..];
+            if let Some(end) = rest.find('"') {
+                let val = rest[..end].trim();
+                if !val.is_empty() {
+                    return Some(val.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'"));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_yt_caption_url(html: &str) -> Option<String> {
+    let idx = html.find("\"captionTracks\":[")?;
+    let slice = &html[idx..html.len().min(idx + 4000)];
+    let b_idx = slice.find("\"baseUrl\":\"")?;
+    let rest = &slice[b_idx + 11..];
+    let end = rest.find('"')?;
+    Some(rest[..end].replace("\\u0026", "&"))
+}
+
+fn strip_html_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() / 3);
+    let mut in_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+                if !out.ends_with(' ') { out.push(' '); }
+            }
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+        if out.len() > 12_000 { break; }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn call_openai_compatible(
@@ -475,27 +745,116 @@ fn sanitize_filename(raw: &str) -> String {
     if trimmed.is_empty() { "Sari_Documento".to_string() } else { trimmed.chars().take(60).collect() }
 }
 
-fn extract_and_build_documents(raw: &str, out_dir: &Path) -> (String, Vec<SariGeneratedFile>) {
+fn extract_and_build_documents(raw: &str, out_dir: &Path, persona: &str) -> (String, Vec<SariGeneratedFile>) {
     let mut files = Vec::new();
     let mut clean = raw.to_string();
     let _ = fs::create_dir_all(out_dir);
 
-    while let Some(start) = clean.find("```sari-doc") {
-        let after = &clean[start + 11..];
-        let Some(end_rel) = after.find("```") else { break };
-        let json_str = after[..end_rel].trim();
-        if let Ok(v) = serde_json::from_str::<Value>(json_str) {
-            if let Some(gf) = build_single_document(&v, out_dir) {
-                files.push(gf);
+    for tag in ["```sari-doc", "```json"] {
+        loop {
+            let Some(start) = clean.find(tag) else { break };
+            let after = &clean[start + tag.len()..];
+            let Some(end_rel) = after.find("```") else { break };
+            let json_str = after[..end_rel].trim();
+            let mut matched = false;
+            if let Ok(v) = serde_json::from_str::<Value>(json_str) {
+                if v["type"].is_string() {
+                    if let Some(gf) = build_single_document(&v, out_dir, persona) {
+                        files.push(gf);
+                        matched = true;
+                    }
+                }
+            }
+            if tag == "```sari-doc" || matched {
+                let end_abs = start + tag.len() + end_rel + 3;
+                clean.replace_range(start..end_abs, "");
+            } else {
+                break;
             }
         }
-        let end_abs = start + 11 + end_rel + 3;
-        clean.replace_range(start..end_abs, "");
     }
     (clean.trim().to_string(), files)
 }
 
-fn build_single_document(v: &Value, out_dir: &Path) -> Option<SariGeneratedFile> {
+fn auto_compile_if_requested(user_text: &str, reply_text: &str, out_dir: &Path, persona: &str) -> Option<SariGeneratedFile> {
+    let low = user_text.to_lowercase();
+    let wants_create = low.contains("crea") || low.contains("genera") || low.contains("hazme")
+        || low.contains("adjunta") || low.contains("documento") || low.contains("archivo")
+        || low.contains("descarg") || low.contains("exporta") || low.contains("diseña");
+    if !wants_create {
+        return None;
+    }
+    let _ = fs::create_dir_all(out_dir);
+    if low.contains("excel") || low.contains(".xlsx") || low.contains("hoja de cálculo") {
+        let mut rows = Vec::new();
+        for line in reply_text.lines().filter(|l| !l.trim().is_empty()).take(40) {
+            let parts: Vec<String> = line.split('|').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            if parts.len() >= 2 {
+                rows.push(parts);
+            } else {
+                rows.push(vec![line.trim().to_string()]);
+            }
+        }
+        let spec = json!({ "type": "xlsx", "title": "Hoja de Sari", "headers": ["Columna 1", "Columna 2", "Columna 3"], "rows": rows });
+        return build_single_document(&spec, out_dir, persona);
+    }
+    if low.contains("powerpoint") || low.contains(".pptx") || low.contains("diapositiva") || low.contains("presentación") {
+        let slides: Vec<Value> = reply_text.split("\n\n").filter(|s| !s.trim().is_empty()).take(8).enumerate().map(|(i, blk)| {
+            let mut lines = blk.lines();
+            let title = lines.next().unwrap_or("Diapositiva").trim_matches('#').trim().to_string();
+            let bullets: Vec<String> = lines.map(|l| l.trim_start_matches(['-', '*', '•', ' ']).to_string()).filter(|l| !l.is_empty()).collect();
+            json!({ "title": if title.is_empty() { format!("Diapositiva {}", i + 1) } else { title }, "bullets": bullets })
+        }).collect();
+        let spec = json!({ "type": "pptx", "title": "Presentación de Sari", "slides": slides });
+        return build_single_document(&spec, out_dir, persona);
+    }
+    if low.contains("word") || low.contains(".docx") {
+        let spec = json!({ "type": "docx", "title": "Documento de Sari", "sections": [{ "heading": "Contenido", "body": reply_text, "bullets": [] }] });
+        return build_single_document(&spec, out_dir, persona);
+    }
+    if low.contains("canva") {
+        let spec = json!({ "type": "canva", "title": "Diseño Canva de Sari", "sections": [{ "heading": "Propuesta Visual", "body": reply_text, "bullets": [] }] });
+        return build_single_document(&spec, out_dir, persona);
+    }
+    if low.contains("pdf") || low.contains("guía") {
+        let spec = json!({ "type": "pdf", "title": "Guía de Sari", "sections": [{ "heading": "Resumen", "body": reply_text, "bullets": [] }] });
+        return build_single_document(&spec, out_dir, persona);
+    }
+    if low.contains("imagen") || low.contains("dibuja") || low.contains("foto") || low.contains("ilustración") {
+        let spec = json!({ "type": "image", "title": "Imagen de Sari", "prompt": user_text });
+        return build_single_document(&spec, out_dir, persona);
+    }
+    if low.contains("audio") || low.contains("mp3") || low.contains("nota de voz") {
+        let spec = json!({ "type": "audio", "title": "Audio de Sari", "prompt": reply_text });
+        return build_single_document(&spec, out_dir, persona);
+    }
+    // Extract first fenced code block if user asked for code file
+    if let Some(pos) = reply_text.find("```") {
+        let rest = &reply_text[pos + 3..];
+        if let Some(nl) = rest.find('\n') {
+            let lang = rest[..nl].trim();
+            if let Some(end) = rest[nl + 1..].find("```") {
+                let code = &rest[nl + 1..nl + 1 + end];
+                let ext = match lang {
+                    "python" | "py" => "py",
+                    "javascript" | "js" => "js",
+                    "typescript" | "ts" => "ts",
+                    "html" => "html",
+                    "css" => "css",
+                    "rust" | "rs" => "rs",
+                    "kotlin" | "kt" => "kt",
+                    "java" => "java",
+                    _ => "txt",
+                };
+                let spec = json!({ "type": "code", "title": format!("Código (.{ext})"), "extension": ext, "code": code });
+                return build_single_document(&spec, out_dir, persona);
+            }
+        }
+    }
+    None
+}
+
+fn build_single_document(v: &Value, out_dir: &Path, persona: &str) -> Option<SariGeneratedFile> {
     let kind = v["type"].as_str().unwrap_or("docx").to_lowercase();
     let title = v["title"].as_str().unwrap_or("Documento de Sari").to_string();
     let base = sanitize_filename(v["filename"].as_str().unwrap_or(&title));
@@ -505,6 +864,62 @@ fn build_single_document(v: &Value, out_dir: &Path) -> Option<SariGeneratedFile>
         .unwrap_or(1);
 
     match kind.as_str() {
+        "code" | "txt" | "md" | "html" | "py" | "js" | "css" | "rs" | "kt" | "json" => {
+            let ext = v["extension"].as_str().unwrap_or(if kind == "code" { "txt" } else { &kind }).trim_start_matches('.');
+            let fname = format!("{base}_{ts}.{ext}");
+            let dest = out_dir.join(&fname);
+            let code_body = v["code"].as_str()
+                .or_else(|| v["body"].as_str())
+                .unwrap_or("");
+            if fs::write(&dest, code_body.as_bytes()).is_ok() {
+                return Some(SariGeneratedFile {
+                    kind: ext.to_string(),
+                    title,
+                    file_name: fname,
+                    path: dest.to_string_lossy().to_string(),
+                });
+            }
+            return None;
+        }
+        "image" | "png" | "jpg" => {
+            let prompt = v["prompt"].as_str().unwrap_or(&title);
+            let fname = format!("{base}_{ts}.png");
+            let dest = out_dir.join(&fname);
+            let url = format!(
+                "https://image.pollinations.ai/prompt/{}?width=1024&height=1024&nologo=true",
+                url_encode_component(prompt)
+            );
+            if let Ok(resp) = ureq::get(&url).set("User-Agent", "ParrotBrowser/2.11").timeout(Duration::from_secs(28)).call() {
+                let mut bytes = Vec::new();
+                if resp.into_reader().take(8_000_000).read_to_end(&mut bytes).is_ok() && bytes.len() > 1000 {
+                    if fs::write(&dest, &bytes).is_ok() {
+                        return Some(SariGeneratedFile {
+                            kind: "png".into(),
+                            title,
+                            file_name: fname,
+                            path: dest.to_string_lossy().to_string(),
+                        });
+                    }
+                }
+            }
+            return None;
+        }
+        "audio" | "mp3" => {
+            let spoken = v["prompt"].as_str().or_else(|| v["body"].as_str()).unwrap_or(&title);
+            let fname = format!("{base}_{ts}.mp3");
+            let dest = out_dir.join(&fname);
+            if let Some(mp3) = synthesize_sari_voice_mp3(spoken, persona) {
+                if fs::write(&dest, &mp3).is_ok() {
+                    return Some(SariGeneratedFile {
+                        kind: "mp3".into(),
+                        title,
+                        file_name: fname,
+                        path: dest.to_string_lossy().to_string(),
+                    });
+                }
+            }
+            return None;
+        }
         "xlsx" | "excel" => {
             let fname = format!("{base}_{ts}.xlsx");
             let dest = out_dir.join(&fname);

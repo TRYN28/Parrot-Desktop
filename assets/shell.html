@@ -4833,6 +4833,11 @@
 
     // ==================== SARI AI VOICE & CALL ENGINE ====================
     let sariCallActive = false;
+    let sariCameraActive = false;
+    let sariCameraStream = null;
+    let sariAudioEl = null;
+    let sariPendingTtsCallback = null;
+    let sariPendingTtsFallbackText = '';
     let sariListening = false;
     let sariDictating = false;
     let sariRec = null;
@@ -4909,7 +4914,7 @@
       } catch (_) { return null; }
     }
 
-    function sariSpeakText(text, onDone) {
+    function sariSpeakFallback(text, onDone) {
       try {
         if (!window.speechSynthesis) { if (onDone) onDone(); return; }
         window.speechSynthesis.cancel();
@@ -4926,6 +4931,77 @@
         u.onerror = () => { if (onDone) onDone(); };
         window.speechSynthesis.speak(u);
       } catch (_) { if (onDone) onDone(); }
+    }
+
+    function sariStopAllAudio() {
+      try { if (sariAudioEl) { sariAudioEl.pause(); sariAudioEl.src = ''; sariAudioEl = null; } } catch (_) {}
+      try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+    }
+
+    function sariSpeakText(text, onDone) {
+      sariStopAllAudio();
+      const clean = String(text || '').replace(/```[\s\S]*?```/g, '').replace(/[*#_`~]/g, '').trim();
+      if (!clean) { if (onDone) onDone(); return; }
+      sariPendingTtsCallback = onDone || null;
+      sariPendingTtsFallbackText = clean;
+      const persona = (S && S.sari_persona) || 'femenina';
+      sendIpc('sari_tts', { text: clean.slice(0, 650), persona });
+    }
+
+    window.onSariTtsAudio = function(b64) {
+      const cb = sariPendingTtsCallback;
+      const fb = sariPendingTtsFallbackText;
+      sariPendingTtsCallback = null;
+      if (b64) {
+        try {
+          const aud = new Audio('data:audio/mpeg;base64,' + b64);
+          sariAudioEl = aud;
+          aud.onended = () => { sariAudioEl = null; if (cb) cb(); };
+          aud.onerror = () => { sariAudioEl = null; sariSpeakFallback(fb, cb); };
+          aud.play().catch(() => { sariAudioEl = null; sariSpeakFallback(fb, cb); });
+          return;
+        } catch (_) {}
+      }
+      sariSpeakFallback(fb, cb);
+    };
+
+    async function sariToggleCamera() {
+      if (sariCameraActive) {
+        sariStopCamera();
+        renderOverlay();
+        return;
+      }
+      try {
+        sariCameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false });
+        sariCameraActive = true;
+        renderOverlay();
+        setTimeout(() => {
+          const v = document.getElementById('sariCamVideo');
+          if (v && sariCameraStream) { v.srcObject = sariCameraStream; v.play().catch(() => {}); }
+        }, 60);
+      } catch (_) {
+        const sub = document.getElementById('sariCallSub');
+        if (sub) sub.textContent = 'Permite acceso a la cámara para activar videollamada con Sari.';
+      }
+    }
+
+    function sariStopCamera() {
+      sariCameraActive = false;
+      try { if (sariCameraStream) sariCameraStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+      sariCameraStream = null;
+    }
+
+    function sariCaptureCameraFrame() {
+      if (!sariCameraActive) return '';
+      try {
+        const v = document.getElementById('sariCamVideo');
+        if (!v || !v.videoWidth) return '';
+        const c = document.createElement('canvas');
+        c.width = 512;
+        c.height = Math.max(288, Math.round(512 * v.videoHeight / v.videoWidth));
+        c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+        return c.toDataURL('image/jpeg', 0.78);
+      } catch (_) { return ''; }
     }
 
     window.onSariAssistantReply = function(replyText) {
@@ -5018,7 +5094,8 @@
         sariListening = false;
         const clean = finalTx.trim();
         if (autoSend && clean) {
-          sendIpc('sari_send', { text: clean, include_page: sariIncludePage, voice_mode: true });
+          const camFrame = sariCaptureCameraFrame();
+          sendIpc('sari_send', { text: clean, include_page: sariIncludePage, voice_mode: true, camera_image: camFrame });
           if (callSub && sariCallActive) callSub.textContent = 'Sari está respondiendo...';
         } else if (sariCallActive) {
           setTimeout(() => { if (sariCallActive && !window.speechSynthesis.speaking) sariStartMic(true); }, 550);
@@ -5059,7 +5136,8 @@
         });
       } else {
         try { if (sariRec) sariRec.stop(); } catch (_) {}
-        try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+        sariStopAllAudio();
+        sariStopCamera();
         sariStopAudioVisualizer();
         renderOverlay();
       }
@@ -5101,18 +5179,30 @@
                 <option value="neutral" ${persona === 'neutral' ? 'selected' : ''}>Voz Neutral</option>
               </select>
             </div>
-            <div style="display:flex;flex-direction:column;align-items:center;gap:24px;">
-              <div id="sariVoiceOrb" style="width:168px;height:168px;border-radius:50%;background:radial-gradient(circle at 35% 30%, #E9D5FF 0%, #A855F7 42%, #581C87 100%);display:grid;place-items:center;transition:transform 90ms ease-out, box-shadow 120ms ease-out;box-shadow:0 0 46px rgba(168,85,247,0.45);">
-                ${sariImg(86)}
-              </div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:20px;">
+              ${sariCameraActive ? `
+                <div style="position:relative;width:320px;max-width:84vw;aspect-ratio:4/3;border-radius:22px;overflow:hidden;box-shadow:0 12px 38px rgba(124,58,237,0.35);background:#000;">
+                  <video id="sariCamVideo" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;"></video>
+                  <div style="position:absolute;top:10px;left:10px;padding:4px 10px;border-radius:99px;background:rgba(124,58,237,0.85);color:#fff;font-size:11px;font-weight:700;">Cámara en vivo · Sari te ve</div>
+                </div>
+              ` : `
+                <div id="sariVoiceOrb" style="width:168px;height:168px;border-radius:50%;background:radial-gradient(circle at 35% 30%, #E9D5FF 0%, #A855F7 42%, #581C87 100%);display:grid;place-items:center;transition:transform 90ms ease-out, box-shadow 120ms ease-out;box-shadow:0 0 46px rgba(168,85,247,0.45);">
+                  ${sariImg(86)}
+                </div>
+              `}
               <div id="sariCallSub" style="max-width:520px;min-height:42px;font-size:16px;line-height:1.5;color:${txtMain};font-weight:500;">Escuchándote... habla con naturalidad</div>
             </div>
-            <div style="display:flex;align-items:center;gap:16px;">
-              <button onclick="sariStartMic(true)" title="Escuchar ahora" style="width:56px;height:56px;border-radius:50%;border:none;background:${bgPill};color:${txtMain};cursor:pointer;display:grid;place-items:center;">
+            <div style="display:flex;align-items:center;gap:14px;">
+              <button onclick="sariToggleCamera()" title="Activar/Desactivar cámara en vivo" style="width:54px;height:54px;border-radius:50%;border:none;background:${sariCameraActive ? '#7C3AED' : bgPill};color:${sariCameraActive ? '#fff' : txtMain};cursor:pointer;display:grid;place-items:center;">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+              </button>
+              <button onclick="sariStartMic(true)" title="Escuchar ahora" style="width:54px;height:54px;border-radius:50%;border:none;background:${bgPill};color:${txtMain};cursor:pointer;display:grid;place-items:center;">
                 <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg>
               </button>
-              <button onclick="if(window.speechSynthesis)window.speechSynthesis.cancel()" title="Silenciar voz" style="width:56px;height:56px;border-radius:50%;border:none;background:${bgPill};color:${txtMain};cursor:pointer;font-size:13px;font-weight:700;">Mute</button>
-              <button onclick="sariToggleCall()" title="Terminar llamada" style="width:60px;height:60px;border-radius:50%;border:none;background:#EF4444;color:#fff;cursor:pointer;font-size:20px;font-weight:700;">✕</button>
+              <button onclick="sariStopAllAudio()" title="Silenciar voz" style="width:54px;height:54px;border-radius:50%;border:none;background:${bgPill};color:${txtMain};cursor:pointer;display:grid;place-items:center;">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+              </button>
+              <button onclick="sariToggleCall()" title="Terminar llamada" style="width:58px;height:58px;border-radius:50%;border:none;background:#EF4444;color:#fff;cursor:pointer;font-size:20px;font-weight:700;">✕</button>
             </div>
           </div>`;
           return;
@@ -5185,7 +5275,6 @@
                 ${!sariSidebarOpen ? `<button onclick="sariSidebarOpen=true;renderOverlay()" style="border:none;background:transparent;color:${txtSub};cursor:pointer;font-size:16px;padding:4px 6px;">☰</button>` : ''}
                 ${sariImg(26)}
                 <span style="font-size:15.5px;font-weight:700;">Sari</span>
-                <span style="font-size:11px;padding:2px 8px;border-radius:99px;background:rgba(124,58,237,0.18);color:#C084FC;font-weight:600;">26+ Motores Gratis</span>
               </div>
               <div style="display:flex;align-items:center;gap:8px;">
                 <button onclick="sariNewChat()" style="border:none;background:${bgPill};color:${txtMain};border-radius:99px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">+ Nuevo</button>

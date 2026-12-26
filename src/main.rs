@@ -64,6 +64,7 @@ enum UserEvent {
     UpdateCheckStatus(String),
     UpdateProgress(Option<(u32, String)>),
     SariReplyReady(Result<sari_ai::SariReply, String>),
+    SariTtsReady(Option<String>),
     SariAttachProgress(String),
     SariAttachmentsAdded(Vec<sari_ai::SariAttachment>),
     ToggleFullscreen,
@@ -2370,6 +2371,15 @@ fn main() {
                         }
                     }
                     let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::SariTtsReady(b64_opt) => {
+                    let arg = match b64_opt {
+                        Some(b) => serde_json::to_string(&b).unwrap_or_else(|_| "null".into()),
+                        None => "null".into(),
+                    };
+                    let _ = shell_wv.evaluate_script(&format!(
+                        "if(window.onSariTtsAudio)window.onSariTtsAudio({arg});"
+                    ));
                 }
                 UserEvent::UpdateProgress(prog) => {
                     state.lock().unwrap().update_progress = prog;
@@ -5042,10 +5052,21 @@ fn main() {
                                 st.sari_status.clear();
                             }
                         }
+                        "sari_tts" => {
+                            let txt = v["text"].as_str().unwrap_or("").to_string();
+                            let persona = v["persona"].as_str().unwrap_or("femenina").to_string();
+                            let p = proxy.clone();
+                            std::thread::spawn(move || {
+                                let b64 = sari_ai::synthesize_sari_voice_mp3(&txt, &persona)
+                                    .map(|bytes| base64_encode(&bytes));
+                                let _ = p.send_event(UserEvent::SariTtsReady(b64));
+                            });
+                        }
                         "sari_send" => {
                             let prompt = v["text"].as_str().unwrap_or("").trim().to_string();
                             let include_page = v["include_page"].as_bool().unwrap_or(false);
                             let voice_mode = v["voice_mode"].as_bool().unwrap_or(false);
+                            let camera_img = v["camera_image"].as_str().map(|s| s.to_string()).filter(|s| !s.is_empty());
                             if !prompt.is_empty() {
                                 let (hist_snap, atts_snap, persona, page_ctx) = {
                                     let mut st = state.lock().unwrap();
@@ -5079,6 +5100,7 @@ fn main() {
                                         &atts_snap,
                                         &out_dir,
                                         voice_mode,
+                                        camera_img.as_deref(),
                                     );
                                     let _ = p.send_event(UserEvent::SariReplyReady(res));
                                 });
