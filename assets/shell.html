@@ -788,6 +788,34 @@
       margin-right: auto;
     }
 
+    .overlay-root.sari-full {
+      padding: 0 !important;
+      overflow: hidden !important;
+    }
+
+    .overlay-root.sari-full>* {
+      max-width: none !important;
+      width: 100% !important;
+      height: 100% !important;
+      margin: 0 !important;
+      animation: none !important;
+    }
+
+    .sari-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .sari-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .sari-scroll::-webkit-scrollbar-thumb {
+      background: rgba(155, 155, 165, 0.25);
+      border-radius: 99px;
+    }
+    .sari-scroll::-webkit-scrollbar-thumb:hover {
+      background: rgba(155, 155, 165, 0.45);
+    }
+
     .overlay-root.open {
       display: block;
     }
@@ -5193,18 +5221,24 @@
       if (!S) return;
       const r = document.getElementById('overlayRoot');
       r.style.padding = '';
+      if (currentOverlay !== 'sari') {
+        r.classList.remove('sari-full');
+      }
       if (currentOverlay === 'sari') {
+        r.classList.add('sari-full');
         const msgs = S.sari_messages || [];
         if (msgs.length) sariSyncCurrentThread(msgs);
         const atts = S.sari_attachments || [];
         const persona = S.sari_persona || 'femenina';
         const threads = sariLoadThreads();
         const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
-        const bgMain = isDark ? '#212121' : '#FFFFFF';
-        const bgSide = isDark ? '#171717' : '#F9F9F9';
-        const bgPill = isDark ? '#2F2F2F' : '#F4F4F4';
+        const bgMain = isDark ? '#000000' : '#FFFFFF';
+        const bgSide = isDark ? '#0D0D0D' : '#F9F9F9';
+        const bgPill = isDark ? '#212121' : '#F4F4F4';
+        const bgHover = isDark ? '#1A1A1A' : '#ECECEC';
         const txtMain = isDark ? '#ECECEC' : '#0D0D0D';
-        const txtSub = isDark ? '#9B9B9B' : '#6B7280';
+        const txtSub = isDark ? '#8E8E93' : '#6B7280';
+        const borderSub = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
         const sariImg = (sz) => `<img src="data:image/png;base64,__SARI_LOGO_B64__" style="width:${sz}px;height:${sz}px;border-radius:50%;flex-shrink:0;filter:drop-shadow(0 2px 6px rgba(124,58,237,0.35));"/>`;
 
         if (sariCallActive) {
@@ -5282,7 +5316,8 @@
             </div>
           </div>`;
 
-        r.style.padding = '0';
+        const activeProfile = (S.profiles || []).find(p => p.id === S.active_profile_id) || { name: 'Usuario Parrot' };
+        const profileInitial = (activeProfile.name || 'U').slice(0, 2).toUpperCase();
         r.innerHTML = `
         <style>
           @keyframes sariMsgIn { from { opacity:0; transform:translateY(10px) scale(0.985); } to { opacity:1; transform:translateY(0) scale(1); } }
@@ -5290,6 +5325,8 @@
           @keyframes sariShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
           .sari-msg { animation: sariMsgIn 280ms cubic-bezier(.22,1,.36,1) both; user-select:text; -webkit-user-select:text; }
           .sari-avatar-anim { animation: sariSpeakPulse 1.5s ease-in-out infinite; border-radius:50%; }
+          .sari-side-btn { display:flex; align-items:center; gap:10px; width:100%; border:none; background:transparent; color:${txtMain}; padding:9px 11px; border-radius:10px; font-size:13.5px; cursor:pointer; text-align:left; transition:background 150ms ease; }
+          .sari-side-btn:hover { background:${bgHover}; }
           .sari-shimmer {
             background: linear-gradient(90deg, ${txtSub} 0%, ${txtSub} 35%, #FFFFFF 50%, ${txtSub} 65%, ${txtSub} 100%);
             background-size: 220% 100%;
@@ -5302,65 +5339,90 @@
         </style>
         <div style="display:flex;height:100%;width:100%;background:${bgMain};color:${txtMain};overflow:hidden;">
           ${sariSidebarOpen ? `
-          <aside style="width:254px;flex-shrink:0;background:${bgSide};display:flex;flex-direction:column;padding:10px;gap:6px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 4px;">
-              <button onclick="sariSidebarOpen=false;renderOverlay()" title="Ocultar barra lateral" style="border:none;background:transparent;color:${txtSub};cursor:pointer;padding:6px;border-radius:8px;font-size:15px;">☰</button>
-              <button onclick="sariNewChat()" title="Nuevo chat" style="border:none;background:transparent;color:${txtMain};cursor:pointer;padding:6px 10px;border-radius:8px;font-size:12.5px;font-weight:600;">✎ Nuevo chat</button>
+          <aside style="width:260px;flex-shrink:0;background:${bgSide};border-right:1px solid ${borderSub};display:flex;flex-direction:column;padding:12px 10px;gap:4px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 8px 10px 8px;">
+              <div style="display:flex;align-items:center;gap:8px;">
+                ${sariImg(24)}
+                <span style="font-size:16.5px;font-weight:700;letter-spacing:-0.2px;">Sari</span>
+              </div>
+              <button onclick="sariSidebarOpen=false;renderOverlay()" title="Ocultar barra lateral" style="border:none;background:transparent;color:${txtSub};cursor:pointer;padding:6px;border-radius:8px;display:grid;place-items:center;">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+              </button>
             </div>
-            <div style="font-size:11px;font-weight:700;color:${txtSub};padding:8px 8px 2px;">Historial de chats</div>
-            <div style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:2px;">
+
+            <button class="sari-side-btn" style="background:${bgHover};font-weight:500;" onclick="sariNewChat()">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              <span>Chat nuevo</span>
+            </button>
+            <button class="sari-side-btn" onclick="sariNewChat();setTimeout(()=>{const i=document.getElementById('sariInput');if(i){i.value='Genera una imagen de: ';i.focus();}},40)">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+              <span>Imágenes</span>
+            </button>
+            <button class="sari-side-btn" onclick="sariNewChat();setTimeout(()=>{const i=document.getElementById('sariInput');if(i){i.value='Crea un documento Word (.docx) sobre: ';i.focus();}},40)">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg>
+              <span>Documentos</span>
+            </button>
+            <button class="sari-side-btn" onclick="sariToggleCall()">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>
+              <span>Llamada de voz</span>
+            </button>
+
+            <div style="font-size:11.5px;font-weight:600;color:${txtSub};padding:14px 10px 4px;">Recientes</div>
+            <div class="sari-scroll" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:2px;">
               ${threads.length ? threads.map(t => `
-                <div onclick="sariSelectThread('${t.id}')" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 10px;border-radius:10px;cursor:pointer;background:${t.id === sariCurrentThreadId ? bgPill : 'transparent'};font-size:12.5px;color:${txtMain};">
+                <div onclick="sariSelectThread('${t.id}')" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 10px;border-radius:10px;cursor:pointer;background:${t.id === sariCurrentThreadId ? bgHover : 'transparent'};font-size:13px;color:${txtMain};">
                   <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${escapeHtml(t.title)}</span>
                   <button onclick="sariDeleteThread('${t.id}', event)" title="Eliminar" style="border:none;background:transparent;color:${txtSub};cursor:pointer;font-size:12px;">✕</button>
                 </div>
-              `).join('') : `<div style="padding:10px 8px;font-size:12px;color:${txtSub};">Tus conversaciones aparecerán aquí.</div>`}
+              `).join('') : `<div style="padding:8px 10px;font-size:12.5px;color:${txtSub};">Sin chats recientes</div>`}
             </div>
-            <div style="padding-top:8px;display:flex;flex-direction:column;gap:6px;">
-              <select class="field" style="width:100%;padding:7px 10px;font-size:12px;border-radius:10px;background:${bgPill};color:${txtMain};border:none;" onchange="sendIpc('sari_set_persona',{persona:this.value})">
+
+            <div style="border-top:1px solid ${borderSub};padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+              <select class="field" style="width:100%;padding:7px 10px;font-size:12px;border-radius:10px;background:${bgHover};color:${txtMain};border:none;" onchange="sendIpc('sari_set_persona',{persona:this.value})">
                 <option value="femenina" ${persona === 'femenina' ? 'selected' : ''}>Voz: Femenina natural</option>
                 <option value="masculina" ${persona === 'masculina' ? 'selected' : ''}>Voz: Masculina natural</option>
                 <option value="neutral" ${persona === 'neutral' ? 'selected' : ''}>Voz: Neutral natural</option>
               </select>
+              <div style="display:flex;align-items:center;gap:9px;padding:4px 6px;">
+                <div style="width:28px;height:28px;border-radius:50%;background:#3A6B88;color:#fff;display:grid;place-items:center;font-size:11px;font-weight:700;">${escapeHtml(profileInitial)}</div>
+                <div style="flex:1;min-width:0;">
+                  <div style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(activeProfile.name || 'Usuario')}</div>
+                  <div style="font-size:11px;color:${txtSub};">Parrot AI</div>
+                </div>
+              </div>
             </div>
           </aside>` : ''}
 
-          <main style="flex:1;display:flex;flex-direction:column;height:100%;min-width:0;">
-            <header style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;">
+          <main style="flex:1;display:flex;flex-direction:column;height:100%;min-width:0;background:${bgMain};">
+            <header style="display:flex;align-items:center;justify-content:space-between;padding:12px 20px;">
               <div style="display:flex;align-items:center;gap:10px;">
-                ${!sariSidebarOpen ? `<button onclick="sariSidebarOpen=true;renderOverlay()" style="border:none;background:transparent;color:${txtSub};cursor:pointer;font-size:16px;padding:4px 6px;">☰</button>` : ''}
-                ${sariImg(26)}
-                <span style="font-size:15.5px;font-weight:700;">Sari</span>
+                ${!sariSidebarOpen ? `<button onclick="sariSidebarOpen=true;renderOverlay()" title="Mostrar barra lateral" style="border:none;background:transparent;color:${txtSub};cursor:pointer;padding:6px;border-radius:8px;display:grid;place-items:center;"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>` : ''}
+                ${!sariSidebarOpen ? `${sariImg(24)}<span style="font-size:15.5px;font-weight:700;">Sari</span>` : ''}
               </div>
               <div style="display:flex;align-items:center;gap:8px;">
-                <button onclick="sariNewChat()" style="border:none;background:${bgPill};color:${txtMain};border-radius:99px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">+ Nuevo</button>
-                <button onclick="openOverlay('none')" style="border:none;background:${bgPill};color:${txtMain};border-radius:99px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">Volver al navegador</button>
+                <button onclick="openOverlay('none')" style="border:none;background:${bgHover};color:${txtMain};border-radius:99px;padding:7px 14px;font-size:12.5px;font-weight:600;cursor:pointer;">Volver al navegador</button>
               </div>
             </header>
 
             ${msgs.length === 0 ? `
-              <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;gap:22px;">
-                ${sariImg(58)}
-                <h1 style="margin:0;font-size:28px;font-weight:600;letter-spacing:-0.3px;">¿En qué te puedo ayudar?</h1>
+              <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;gap:26px;">
+                <h1 style="margin:0;font-size:30px;font-weight:500;letter-spacing:-0.4px;">Listo cuando quieras.</h1>
                 ${composerHtml}
                 <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:740px;">
-                  <button class="seg-chip" style="background:${bgPill};color:${txtMain};" onclick="sariSendPrompt('Resume detalladamente la página que tengo abierta ahora mismo.', true)">Resumir página</button>
-                  <button class="seg-chip" style="background:${bgPill};color:${txtMain};" onclick="document.getElementById('sariInput').value='Crea un documento Word (.docx) profesional sobre: ';document.getElementById('sariInput').focus()">Crear Word</button>
-                  <button class="seg-chip" style="background:${bgPill};color:${txtMain};" onclick="document.getElementById('sariInput').value='Crea una hoja Excel (.xlsx) organizada con datos sobre: ';document.getElementById('sariInput').focus()">Crear Excel</button>
-                  <button class="seg-chip" style="background:${bgPill};color:${txtMain};" onclick="document.getElementById('sariInput').value='Crea una presentación PowerPoint (.pptx) de 6 diapositivas sobre: ';document.getElementById('sariInput').focus()">PowerPoint</button>
-                  <button class="seg-chip" style="background:${bgPill};color:${txtMain};" onclick="document.getElementById('sariInput').value='Genera una guía de estudio lista para PDF sobre: ';document.getElementById('sariInput').focus()">Guía PDF</button>
-                  <button class="seg-chip" style="background:${bgPill};color:${txtMain};" onclick="document.getElementById('sariInput').value='Diseña una plantilla visual decorada estilo Canva sobre: ';document.getElementById('sariInput').focus()">Diseño Canva</button>
+                  <button class="seg-chip" style="background:${bgHover};color:${txtMain};" onclick="sariSendPrompt('Resume detalladamente la página que tengo abierta ahora mismo.', true)">Resumir página</button>
+                  <button class="seg-chip" style="background:${bgHover};color:${txtMain};" onclick="document.getElementById('sariInput').value='Crea un documento Word (.docx) profesional sobre: ';document.getElementById('sariInput').focus()">Crear Word</button>
+                  <button class="seg-chip" style="background:${bgHover};color:${txtMain};" onclick="document.getElementById('sariInput').value='Crea una hoja Excel (.xlsx) organizada con datos sobre: ';document.getElementById('sariInput').focus()">Crear Excel</button>
+                  <button class="seg-chip" style="background:${bgHover};color:${txtMain};" onclick="document.getElementById('sariInput').value='Crea una presentación PowerPoint (.pptx) de 6 diapositivas sobre: ';document.getElementById('sariInput').focus()">PowerPoint</button>
+                  <button class="seg-chip" style="background:${bgHover};color:${txtMain};" onclick="document.getElementById('sariInput').value='Genera una guía de estudio lista para PDF sobre: ';document.getElementById('sariInput').focus()">Guía PDF</button>
+                  <button class="seg-chip" style="background:${bgHover};color:${txtMain};" onclick="document.getElementById('sariInput').value='Diseña una plantilla visual decorada estilo Canva sobre: ';document.getElementById('sariInput').focus()">Diseño Canva</button>
                 </div>
               </div>
             ` : `
-              <div id="sariChatScroll" style="flex:1;overflow-y:auto;padding:12px 20px 24px;">
-                <div style="max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:18px;">
+              <div id="sariChatScroll" class="sari-scroll" style="flex:1;overflow-y:auto;padding:12px 28px 24px;">
+                <div style="max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:20px;">
                   ${msgs.map(m => m.role === 'user' ? `
-                    <div class="sari-msg" style="align-self:flex-end;max-width:78%;display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
-                      <div style="background:${bgPill};color:${txtMain};padding:11px 16px;border-radius:22px;font-size:14.5px;line-height:1.55;white-space:pre-wrap;user-select:text;">
-                        ${m.attachments && m.attachments.length ? `<div style="font-size:11.5px;color:#C084FC;margin-bottom:5px;">📎 ${m.attachments.length} archivo(s): ${escapeHtml(m.attachments.slice(0, 5).join(', '))}</div>` : ''}
-                        ${escapeHtml(m.content)}
-                      </div>
+                    <div class="sari-msg" style="align-self:flex-end;max-width:76%;display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+                      <div style="background:${bgPill};color:${txtMain};padding:11px 16px;border-radius:22px;font-size:14.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;user-select:text;">${m.attachments && m.attachments.length ? `<div style="font-size:11.5px;color:#C084FC;margin-bottom:5px;">📎 ${m.attachments.length} archivo(s): ${escapeHtml(m.attachments.slice(0, 5).join(', '))}</div>` : ''}${escapeHtml(m.content)}</div>
                       <button onclick='navigator.clipboard&&navigator.clipboard.writeText(${JSON.stringify(m.content)})' style="border:none;background:transparent;color:${txtSub};cursor:pointer;font-size:11px;padding:0 6px;">Copiar</button>
                     </div>
                   ` : `
