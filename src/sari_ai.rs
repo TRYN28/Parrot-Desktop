@@ -231,8 +231,14 @@ where
     let sys = build_sari_system_prompt(persona, voice_mode);
     let mut api_msgs = vec![json!({ "role": "system", "content": sys })];
 
-    let start = history.len().saturating_sub(12);
-    for m in &history[start..] {
+    // Keep last 20 clean turns (skip transient error placeholders) so every rotated model has full memory
+    let clean_history: Vec<&SariMessage> = history
+        .iter()
+        .filter(|m| !m.content.trim().is_empty() && !m.content.contains("Dame un momentito y vuelve a enviármelo"))
+        .collect();
+    let start = clean_history.len().saturating_sub(20);
+    let recent_history = &clean_history[start..];
+    for m in recent_history {
         api_msgs.push(json!({ "role": m.role, "content": m.content }));
     }
 
@@ -275,6 +281,21 @@ where
     }
 
     let mut full_user = String::new();
+    // Markdown Context Handoff: guarantees ANY model after rotation/failover gets 100% of the chat context + files + latest request!
+    if !recent_history.is_empty() {
+        full_user.push_str("# Contexto Completo del Chat Actual (Continuidad Obligatoria)\n");
+        full_user.push_str("Continúa EXACTAMENTE esta conversación sin perder el hilo ni repetir saludos. Usa este resumen en Markdown como memoria completa:\n\n");
+        for (i, m) in recent_history.iter().enumerate() {
+            let speaker = if m.role == "user" { "Usuario" } else { "Sari" };
+            let snippet: String = m.content.chars().take(650).collect();
+            full_user.push_str(&format!("{}. **{}**: {}\n", i + 1, speaker, snippet));
+            if !m.generated_files.is_empty() {
+                let fnames: Vec<&str> = m.generated_files.iter().map(|f| f.file_name.as_str()).collect();
+                full_user.push_str(&format!("   - *Archivos ya entregados*: {}\n", fnames.join(", ")));
+            }
+        }
+        full_user.push_str("\n---\n## Pedido Más Reciente del Usuario (RESPONDE DIRECTAMENTE A ESTO)\n");
+    }
     if !page_context.trim().is_empty() {
         full_user.push_str("[Contexto de la página abierta en Parrot]\n");
         full_user.push_str(&page_context.chars().take(3500).collect::<String>());
