@@ -137,7 +137,25 @@ fn default_profiles() -> Vec<UserProfile> {
         avatar_color: "#3A6B88".to_string(),
         sync_enabled: false,
         last_synced: 0,
+        source_browser: String::new(),
+        sub_profiles: Vec::new(),
+        active_sub_profile_id: "all".to_string(),
     }]
+}
+
+fn default_sub_all() -> String { "all".to_string() }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowserSubProfile {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+    #[serde(default)]
+    pub bookmarks: Vec<BookmarkItem>,
+    #[serde(default)]
+    pub credentials: Vec<SavedCredential>,
+    #[serde(default)]
+    pub cookies_json: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -149,6 +167,12 @@ pub struct UserProfile {
     pub avatar_color: String,
     pub sync_enabled: bool,
     pub last_synced: u64,
+    #[serde(default)]
+    pub source_browser: String,
+    #[serde(default)]
+    pub sub_profiles: Vec<BrowserSubProfile>,
+    #[serde(default = "default_sub_all")]
+    pub active_sub_profile_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

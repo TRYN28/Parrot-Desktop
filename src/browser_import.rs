@@ -1,4 +1,4 @@
-use crate::models::{BookmarkItem, PersistedState, UserProfile};
+use crate::models::{BookmarkItem, BrowserSubProfile, PersistedState, SavedCredential, UserProfile};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -266,6 +266,9 @@ pub fn import_browser_profile_data(
             avatar_color: "#2563EB".to_string(),
             sync_enabled: !email.is_empty(),
             last_synced: 0,
+            source_browser: browser.to_string(),
+            sub_profiles: Vec::new(),
+            active_sub_profile_id: "all".to_string(),
         });
         imported_prof = true;
     }
@@ -284,11 +287,273 @@ pub fn import_browser_profile_data(
         }
     }
 
+    if imported_bm > 0 {
+        persisted.show_bookmarks_bar = true;
+    }
     format!(
         "Importado desde {browser}: {} marcadores{}",
         imported_bm,
         if imported_prof { " y perfil añadido" } else { " (perfil ya existente)" }
     )
+}
+
+/// Imports ALL detected profiles of a given browser into ONE single unified Parrot profile,
+/// storing each original profile as a switchable `BrowserSubProfile` (A, B, C... or "all").
+pub fn import_entire_browser(
+    browser: &str,
+    detected: &[DetectedBrowserProfile],
+    persisted: &mut PersistedState,
+) -> String {
+    let matching: Vec<&DetectedBrowserProfile> = detected
+        .iter()
+        .filter(|d| d.browser.eq_ignore_ascii_case(browser))
+        .collect();
+    if matching.is_empty() {
+        return format!("No se encontraron perfiles de {browser}.");
+    }
+
+    let mut sub_profiles: Vec<BrowserSubProfile> = Vec::new();
+    let mut total_bm = 0usize;
+    let mut primary_email = String::new();
+
+    for (idx, d) in matching.iter().enumerate() {
+        let mut sub_bms = Vec::new();
+        let mut cnt = 0usize;
+        let bm_file = Path::new(&d.profile_dir).join("Bookmarks");
+        if bm_file.exists() {
+            if let Ok(raw) = fs::read_to_string(&bm_file) {
+                if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                    if let Some(roots) = v["roots"].as_object() {
+                        for (_rk, rv) in roots {
+                            collect_chromium_bookmarks(rv, "", &mut sub_bms, &mut cnt);
+                        }
+                    }
+                }
+            }
+        }
+        total_bm += cnt;
+        if primary_email.is_empty() && !d.email.is_empty() {
+            primary_email = d.email.clone();
+        }
+        sub_profiles.push(BrowserSubProfile {
+            id: format!("sub-{}", idx + 1),
+            name: if d.profile_name.trim().is_empty() {
+                format!("Perfil {}", idx + 1)
+            } else {
+                d.profile_name.clone()
+            },
+            email: d.email.clone(),
+            bookmarks: sub_bms,
+            credentials: Vec::new(),
+            cookies_json: String::new(),
+        });
+    }
+
+    let prof_id = format!("browser-{}", browser.to_lowercase().replace(' ', "_"));
+    let provider = if browser.contains("Edge") {
+        "microsoft"
+    } else if browser.contains("Chrome") {
+        "google"
+    } else if browser.contains("Firefox") {
+        "firefox"
+    } else if browser.contains("Opera") {
+        "opera"
+    } else {
+        "imported"
+    };
+
+    if let Some(existing) = persisted.profiles.iter_mut().find(|p| p.id == prof_id || p.source_browser.eq_ignore_ascii_case(browser)) {
+        // Preserve already-imported credentials/cookies per sub-profile if matching by name/email
+        for sp in &mut sub_profiles {
+            if let Some(old) = existing.sub_profiles.iter().find(|o| o.name.eq_ignore_ascii_case(&sp.name) || (!sp.email.is_empty() && o.email.eq_ignore_ascii_case(&sp.email))) {
+                sp.credentials = old.credentials.clone();
+                sp.cookies_json = old.cookies_json.clone();
+            }
+        }
+        existing.sub_profiles = sub_profiles;
+        existing.active_sub_profile_id = "all".to_string();
+        if existing.email.is_empty() {
+            existing.email = primary_email;
+        }
+        persisted.active_profile_id = existing.id.clone();
+    } else {
+        persisted.profiles.push(UserProfile {
+            id: prof_id.clone(),
+            name: browser.to_string(),
+            email: primary_email,
+            provider: provider.to_string(),
+            avatar_color: "#2563EB".to_string(),
+            sync_enabled: true,
+            last_synced: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+            source_browser: browser.to_string(),
+            sub_profiles,
+            active_sub_profile_id: "all".to_string(),
+        });
+        persisted.active_profile_id = prof_id;
+    }
+
+    let _ = apply_active_profile_view(persisted);
+    if total_bm > 0 {
+        persisted.show_bookmarks_bar = true;
+    }
+    format!(
+        "Perfil único '{browser}' creado con {} sub-perfil(es) y {total_bm} marcadores activos.",
+        matching.len()
+    )
+}
+
+/// Applies the active profile + active sub-profile ("all" or specific sub-profile A/B/C)
+/// to `persisted.bookmarks` and `persisted.credentials`, returning any stored cookies to inject.
+pub fn apply_active_profile_view(persisted: &mut PersistedState) -> Vec<PortableCookie> {
+    let active_prof = persisted
+        .profiles
+        .iter()
+        .find(|p| p.id == persisted.active_profile_id)
+        .cloned();
+    let Some(prof) = active_prof else {
+        return Vec::new();
+    };
+    if prof.sub_profiles.is_empty() {
+        return Vec::new();
+    }
+    let sub_id = if prof.active_sub_profile_id.is_empty() {
+        "all"
+    } else {
+        prof.active_sub_profile_id.as_str()
+    };
+
+    let selected: Vec<&BrowserSubProfile> = if sub_id == "all" {
+        prof.sub_profiles.iter().collect()
+    } else {
+        prof.sub_profiles
+            .iter()
+            .filter(|s| s.id == sub_id)
+            .collect()
+    };
+
+    let mut merged_bms: Vec<BookmarkItem> = Vec::new();
+    let mut merged_creds: Vec<SavedCredential> = Vec::new();
+    let mut merged_cookies: Vec<PortableCookie> = Vec::new();
+
+    for sp in selected {
+        for bm in &sp.bookmarks {
+            if !merged_bms.iter().any(|x| x.url.eq_ignore_ascii_case(&bm.url)) {
+                merged_bms.push(bm.clone());
+            }
+        }
+        for cr in &sp.credentials {
+            if !merged_creds.iter().any(|x| x.site.eq_ignore_ascii_case(&cr.site) && x.username.eq_ignore_ascii_case(&cr.username)) {
+                merged_creds.push(cr.clone());
+            }
+        }
+        if !sp.cookies_json.trim().is_empty() {
+            if let Ok(ck) = serde_json::from_str::<Vec<PortableCookie>>(&sp.cookies_json) {
+                merged_cookies.extend(ck);
+            }
+        }
+    }
+
+    if !merged_bms.is_empty() {
+        persisted.bookmarks = merged_bms;
+        persisted.show_bookmarks_bar = true;
+    }
+    for cr in merged_creds {
+        if !persisted.credentials.iter().any(|x| x.site.eq_ignore_ascii_case(&cr.site) && x.username.eq_ignore_ascii_case(&cr.username)) {
+            persisted.credentials.push(cr);
+        }
+    }
+    merged_cookies
+}
+
+/// Parses official password CSV exports from Edge, Chrome, Brave, Opera, Opera GX, and Firefox.
+pub fn parse_passwords_csv(path: &Path) -> Result<Vec<SavedCredential>, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("No se pudo leer el archivo CSV: {e}"))?;
+    let mut lines = raw.lines();
+    let header_line = lines.next().ok_or("El archivo CSV está vacío.")?;
+    let headers: Vec<String> = split_csv_line(header_line)
+        .into_iter()
+        .map(|h| h.trim().trim_start_matches('\u{feff}').to_lowercase())
+        .collect();
+
+    let url_idx = headers.iter().position(|h| h == "url" || h == "origin" || h == "site");
+    let user_idx = headers.iter().position(|h| h == "username" || h == "user" || h == "email" || h == "login");
+    let pass_idx = headers.iter().position(|h| h == "password" || h == "pass");
+    let name_idx = headers.iter().position(|h| h == "name" || h == "title" || h == "note");
+
+    let (ui, pi) = match (user_idx, pass_idx) {
+        (Some(u), Some(p)) => (u, p),
+        _ => return Err("El CSV no tiene columnas 'username' y 'password' (usa la exportación oficial de Edge/Chrome/Firefox/Opera).".into()),
+    };
+
+    let mut out = Vec::new();
+    let base_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(1);
+
+    for (i, line) in lines.enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let cols = split_csv_line(line);
+        let username = cols.get(ui).cloned().unwrap_or_default().trim().to_string();
+        let password = cols.get(pi).cloned().unwrap_or_default();
+        if username.is_empty() || password.is_empty() {
+            continue;
+        }
+        let raw_url = url_idx.and_then(|idx| cols.get(idx)).cloned().unwrap_or_default();
+        let site = raw_url
+            .split("://")
+            .nth(1)
+            .unwrap_or(&raw_url)
+            .split('/')
+            .next()
+            .unwrap_or(&raw_url)
+            .trim()
+            .to_lowercase();
+        let note = name_idx.and_then(|idx| cols.get(idx)).cloned().unwrap_or_default();
+        if site.is_empty() {
+            continue;
+        }
+        out.push(SavedCredential {
+            id: format!("csv-{base_ts}-{i}"),
+            site,
+            username,
+            password,
+            note,
+        });
+    }
+    if out.is_empty() {
+        return Err("No se encontraron contraseñas válidas en el archivo CSV.".into());
+    }
+    Ok(out)
+}
+
+fn split_csv_line(line: &str) -> Vec<String> {
+    let mut res = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            if in_quotes && chars.peek() == Some(&'"') {
+                cur.push('"');
+                chars.next();
+            } else {
+                in_quotes = !in_quotes;
+            }
+        } else if c == ',' && !in_quotes {
+            res.push(cur);
+            cur = String::new();
+        } else {
+            cur.push(c);
+        }
+    }
+    res.push(cur);
+    res
 }
 
 fn collect_chromium_bookmarks(

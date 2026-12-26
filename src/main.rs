@@ -2141,27 +2141,27 @@ fn main() {
 
     let shell_hwnd = unsafe { GetWindow(window.hwnd() as _, GW_CHILD) };
 
-    let proxy_dock = proxy.clone();
-    let dock_wv = WebViewBuilder::new()
-        .with_html(build_dock_html())
-        .with_transparent(true)
-        .with_bounds(dock_rect)
-        .with_visible(false)
-        .with_ipc_handler(move |req| {
-            let _ = proxy_dock.send_event(UserEvent::ShellIpc(req.body().to_string()));
-        })
-        .build_as_child(&window)
-        .expect("No se pudo inicializar dock multimedia");
-    let dock_hwnd = unsafe { GetWindow(window.hwnd() as _, GW_CHILD) };
-
+    // RAM Optimization: no redundant dock_wv instance (~70MB saved), lazy-load background tabs,
+    // and skip creating a content WebView for internal parrot:// tabs until needed.
     let mut tab_webviews: HashMap<String, WebView> = HashMap::new();
     {
-        let st = state.lock().unwrap();
-        for t in &st.tabs {
-            let ua = ua_string(&st.persisted.ua_profile, &t.url, false);
+        let mut st = state.lock().unwrap();
+        let active_id = st.active_tab_id.clone();
+        let ua_prof = st.persisted.ua_profile.clone();
+        let text_zoom = st.persisted.text_zoom;
+        for t in &mut st.tabs {
+            let is_internal = t.url == "parrot://newtab" || t.url == "parrot://settings" || t.url == "parrot://downloads";
+            if t.id != active_id {
+                t.is_sleeping = true;
+                continue;
+            }
+            if is_internal {
+                continue;
+            }
+            let ua = ua_string(&ua_prof, &t.url, false);
             if let Some(wv) = create_tab_webview(&window, t, ua, &paths, proxy.clone(), tab_rect) {
-                let _ = wv.zoom(st.persisted.text_zoom as f64 / 100.0);
-                let _ = wv.set_visible(t.id == st.active_tab_id);
+                let _ = wv.zoom(text_zoom as f64 / 100.0);
+                let _ = wv.set_visible(true);
                 tab_webviews.insert(t.id.clone(), wv);
             }
         }
@@ -2180,8 +2180,6 @@ fn main() {
     let _ = proxy.send_event(UserEvent::SyncUi);
 
     let mut last_shell_key = String::new();
-    let mut last_dock_key = String::new();
-    let mut last_dock_vis: Option<bool> = None;
     let mut last_tab_keys: HashMap<String, (bool, String)> = HashMap::new();
 
     event_loop.run(move |event, _, control_flow| {
@@ -2201,9 +2199,8 @@ fn main() {
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
                 let mut st = state.lock().unwrap();
                 st.is_maximized = window.is_maximized();
-                let (sr, tr, dr) = layout_bounds(&window, &st);
+                let (sr, tr, _dr) = layout_bounds(&window, &st);
                 let _ = shell_wv.set_bounds(sr);
-                let _ = dock_wv.set_bounds(dr);
                 for wv in tab_webviews.values() {
                     let _ = wv.set_bounds(tr);
                 }
@@ -2211,16 +2208,11 @@ fn main() {
             Event::UserEvent(ue) => match ue {
                 UserEvent::SyncUi => {
                     let mut st = state.lock().unwrap();
-                    let (sr, tr, dr) = layout_bounds(&window, &st);
+                    let (sr, tr, _dr) = layout_bounds(&window, &st);
                     let sr_k = format!("{:?}", sr);
                     if sr_k != last_shell_key {
                         last_shell_key = sr_k;
                         let _ = shell_wv.set_bounds(sr);
-                    }
-                    let dr_k = format!("{:?}", dr);
-                    if dr_k != last_dock_key {
-                        last_dock_key = dr_k;
-                        let _ = dock_wv.set_bounds(dr);
                     }
                     let active_url = st
                         .tabs
@@ -2282,11 +2274,6 @@ fn main() {
                                 SetWindowPos(shell_hwnd, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                             }
                         }
-                    }
-                    // Legacy clipped dock_wv stays hidden; unclipped draggable/pinnable buttons live inside active tab DOM
-                    if last_dock_vis != Some(false) {
-                        last_dock_vis = Some(false);
-                        let _ = dock_wv.set_visible(false);
                     }
                     let show_dock = st.persisted.show_media_dock && is_media_site(&active_url) && !full_shell;
                     if let Some(active_wv) = tab_webviews.get(&st.active_tab_id) {
@@ -2734,6 +2721,9 @@ fn main() {
                                     avatar_color: color.to_string(),
                                     sync_enabled: true,
                                     last_synced: ts,
+                                    source_browser: String::new(),
+                                    sub_profiles: Vec::new(),
+                                    active_sub_profile_id: "all".to_string(),
                                 });
                                 st.persisted.active_profile_id = pid;
                                 save_persisted(&paths.state_file, &st.persisted);
@@ -3869,6 +3859,9 @@ fn main() {
                                 avatar_color: color,
                                 sync_enabled: false,
                                 last_synced: ts,
+                                source_browser: String::new(),
+                                sub_profiles: Vec::new(),
+                                active_sub_profile_id: "all".to_string(),
                             });
                             st.persisted.active_profile_id = id;
                             save_persisted(&paths.state_file, &st.persisted);
@@ -3876,12 +3869,47 @@ fn main() {
                         }
                         "switch_profile" => {
                             if let Some(pid) = v["id"].as_str() {
-                                let mut st = state.lock().unwrap();
-                                if let Some(p) = st.persisted.profiles.iter().find(|p| p.id == pid).cloned() {
-                                    st.persisted.active_profile_id = p.id;
-                                    save_persisted(&paths.state_file, &st.persisted);
-                                    st.status_message = Some(format!("Perfil activo: {}", p.name));
+                                let (cookies_to_inject, tid) = {
+                                    let mut st = state.lock().unwrap();
+                                    let mut cks = Vec::new();
+                                    if let Some(p) = st.persisted.profiles.iter().find(|p| p.id == pid).cloned() {
+                                        st.persisted.active_profile_id = p.id;
+                                        cks = browser_import::apply_active_profile_view(&mut st.persisted);
+                                        save_persisted(&paths.state_file, &st.persisted);
+                                        st.status_message = Some(format!("Perfil activo: {}", p.name));
+                                    }
+                                    (cks, st.active_tab_id.clone())
+                                };
+                                if !cookies_to_inject.is_empty() {
+                                    let wv_ref = tab_webviews.get(&tid).unwrap_or(&shell_wv);
+                                    let _ = browser_import::inject_cookies_into_webview(wv_ref, &cookies_to_inject);
                                 }
+                            }
+                        }
+                        "switch_sub_profile" => {
+                            let pid = v["profile_id"].as_str().unwrap_or("");
+                            let sid = v["sub_id"].as_str().unwrap_or("all");
+                            let (cookies_to_inject, tid) = {
+                                let mut st = state.lock().unwrap();
+                                let mut cks = Vec::new();
+                                if let Some(p) = st.persisted.profiles.iter_mut().find(|p| p.id == pid) {
+                                    p.active_sub_profile_id = sid.to_string();
+                                    let sub_label = if sid == "all" {
+                                        "Todos los sub-perfiles".to_string()
+                                    } else {
+                                        p.sub_profiles.iter().find(|s| s.id == sid).map(|s| s.name.clone()).unwrap_or_else(|| sid.to_string())
+                                    };
+                                    let pname = p.name.clone();
+                                    st.persisted.active_profile_id = pid.to_string();
+                                    cks = browser_import::apply_active_profile_view(&mut st.persisted);
+                                    save_persisted(&paths.state_file, &st.persisted);
+                                    st.status_message = Some(format!("{pname} · Modo activo: {sub_label}"));
+                                }
+                                (cks, st.active_tab_id.clone())
+                            };
+                            if !cookies_to_inject.is_empty() {
+                                let wv_ref = tab_webviews.get(&tid).unwrap_or(&shell_wv);
+                                let _ = browser_import::inject_cookies_into_webview(wv_ref, &cookies_to_inject);
                             }
                         }
                         "toggle_profile_sync" => {
@@ -4422,6 +4450,60 @@ fn main() {
                             let mut st = state.lock().unwrap();
                             st.detected_browsers = found;
                             st.status_message = Some(format!("Se detectaron {count} perfiles de navegadores instalados."));
+                        }
+                        "import_browser_all" => {
+                            let browser = v["browser"].as_str().unwrap_or("").trim().to_string();
+                            if !browser.is_empty() {
+                                let mut st = state.lock().unwrap();
+                                let detected = st.detected_browsers.clone();
+                                let msg = browser_import::import_entire_browser(&browser, &detected, &mut st.persisted);
+                                save_persisted(&paths.state_file, &st.persisted);
+                                st.status_message = Some(msg);
+                            }
+                        }
+                        "import_passwords_csv" => {
+                            if let Some(src) = rfd::FileDialog::new()
+                                .set_title("Importar contraseñas CSV (Edge, Chrome, Firefox, Opera, Opera GX)")
+                                .add_filter("Contraseñas CSV", &["csv"])
+                                .pick_file()
+                            {
+                                match browser_import::parse_passwords_csv(&src) {
+                                    Ok(creds) => {
+                                        let mut st = state.lock().unwrap();
+                                        let mut added = 0usize;
+                                        for c in &creds {
+                                            if !st.persisted.credentials.iter().any(|x| x.site.eq_ignore_ascii_case(&c.site) && x.username.eq_ignore_ascii_case(&c.username)) {
+                                                st.persisted.credentials.push(c.clone());
+                                                added += 1;
+                                            }
+                                        }
+                                        // Also save into active browser profile's active sub-profile if any
+                                        let apid = st.persisted.active_profile_id.clone();
+                                        if let Some(prof) = st.persisted.profiles.iter_mut().find(|p| p.id == apid) {
+                                            let sid = prof.active_sub_profile_id.clone();
+                                            let target = if sid == "all" {
+                                                prof.sub_profiles.first_mut()
+                                            } else {
+                                                prof.sub_profiles.iter_mut().find(|s| s.id == sid)
+                                            };
+                                            if let Some(sp) = target {
+                                                for c in &creds {
+                                                    if !sp.credentials.iter().any(|x| x.site.eq_ignore_ascii_case(&c.site) && x.username.eq_ignore_ascii_case(&c.username)) {
+                                                        sp.credentials.push(c.clone());
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        save_persisted(&paths.state_file, &st.persisted);
+                                        st.status_message = Some(format!(
+                                            "Se importaron {added} contraseñas y sugerencias de autocompletado."
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        let _ = proxy.send_event(UserEvent::Toast(e));
+                                    }
+                                }
+                            }
                         }
                         "import_browser_profile" => {
                             let browser = v["browser"].as_str().unwrap_or("Navegador").to_string();
@@ -5558,6 +5640,13 @@ fn setup_persistent_webview2_profile(paths: &AppPaths) {
     }
 
     std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &wv2_dir);
+    // Lean WebView2 flags to significantly reduce background RAM usage
+    if std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_err() {
+        std::env::set_var(
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "--renderer-process-limit=3 --disable-background-networking --disable-component-update --disable-default-apps --disable-sync --disk-cache-size=25165824 --media-cache-size=16777216",
+        );
+    }
 }
 
 fn ensure_bg_media_server(data_dir: PathBuf) -> u16 {
