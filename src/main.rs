@@ -2350,12 +2350,17 @@ fn main() {
                     match res {
                         Ok(reply) => {
                             let spoken = reply.text.clone();
+                            let pending_actions = reply.actions.clone();
                             st.sari_messages.push(sari_ai::SariMessage {
                                 role: "assistant".into(),
                                 content: reply.text,
                                 attachments: vec![],
                                 generated_files: reply.generated_files,
                             });
+                            drop(st);
+                            for act in pending_actions {
+                                execute_sari_desktop_action(act, &proxy);
+                            }
                             let spoken_js = serde_json::to_string(&spoken).unwrap_or_else(|_| "\"\"".into());
                             let _ = shell_wv.evaluate_script(&format!(
                                 "if(window.onSariAssistantReply)window.onSariAssistantReply({spoken_js});"
@@ -5052,6 +5057,20 @@ fn main() {
                                 st.sari_status.clear();
                             }
                         }
+                        "sari_paste_image" => {
+                            let name = v["name"].as_str().unwrap_or("imagen_pegada.png").to_string();
+                            let b64 = v["data_b64"].as_str().unwrap_or("");
+                            if let Some(bytes) = decode_simple_b64(b64) {
+                                let dir = paths.downloads_dir.join("Sari");
+                                let _ = fs::create_dir_all(&dir);
+                                let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(1);
+                                let dest = dir.join(format!("pegado_{ts}_{name}"));
+                                if fs::write(&dest, &bytes).is_ok() {
+                                    let att = sari_ai::extract_attachment_info(&dest);
+                                    state.lock().unwrap().sari_attachments.push(att);
+                                }
+                            }
+                        }
                         "sari_tts" => {
                             let txt = v["text"].as_str().unwrap_or("").to_string();
                             let persona = v["persona"].as_str().unwrap_or("femenina").to_string();
@@ -5773,6 +5792,84 @@ fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) {
 /// (%LOCALAPPDATA%\parrot\ParrotBrowser\data\WebView2Profile) so Google logins, cookies, and sessions
 /// are NEVER lost on updates. On first run, automatically migrates any existing legacy session from
 /// `Parrot.exe.WebView2` or `parrot_desktop.exe.WebView2`!
+fn decode_simple_b64(input: &str) -> Option<Vec<u8>> {
+    let clean = input.split(',').last().unwrap_or(input).trim();
+    let mut out = Vec::with_capacity(clean.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in clean.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\r' | b'\n' | b' ' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+fn execute_sari_desktop_action(act: sari_ai::SariAction, proxy: &EventLoopProxy<UserEvent>) {
+    let p = proxy.clone();
+    std::thread::spawn(move || {
+        if act.delay_minutes > 0 {
+            std::thread::sleep(std::time::Duration::from_secs(act.delay_minutes.min(1440) * 60));
+        }
+        let app_low = act.app.to_lowercase();
+        let target_url = match act.action.as_str() {
+            "open_url" => act.url.clone(),
+            "send_message" | "schedule_message" => {
+                let enc_msg = sari_ai::url_encode_component(&act.message);
+                let digits: String = act.target.chars().filter(|c| c.is_ascii_digit()).collect();
+                if app_low.contains("whatsapp") {
+                    if !digits.is_empty() { format!("https://wa.me/{digits}?text={enc_msg}") } else { format!("https://web.whatsapp.com/send?text={enc_msg}") }
+                } else if app_low.contains("telegram") {
+                    format!("https://t.me/share/url?url=&text={enc_msg}")
+                } else if app_low.contains("instagram") {
+                    "https://www.instagram.com/direct/inbox/".to_string()
+                } else if app_low.contains("messenger") || app_low.contains("facebook") {
+                    "https://www.messenger.com/".to_string()
+                } else {
+                    format!("mailto:?body={enc_msg}")
+                }
+            }
+            "open_app" => {
+                let direct = match app_low.as_str() {
+                    a if a.contains("whatsapp") => Some("whatsapp:"),
+                    a if a.contains("telegram") => Some("tg:"),
+                    a if a.contains("spotify") => Some("spotify:"),
+                    a if a.contains("calc") => Some("calc.exe"),
+                    a if a.contains("bloc") || a.contains("notepad") => Some("notepad.exe"),
+                    a if a.contains("paint") => Some("mspaint.exe"),
+                    a if a.contains("archivo") || a.contains("explorador") => Some("explorer.exe"),
+                    _ => None,
+                };
+                if let Some(cmd) = direct {
+                    let _ = open::that(cmd);
+                    return;
+                }
+                if app_low.contains("instagram") { "https://www.instagram.com".to_string() }
+                else if app_low.contains("facebook") { "https://www.facebook.com".to_string() }
+                else if app_low.contains("youtube") { "https://www.youtube.com".to_string() }
+                else if app_low.contains("tiktok") { "https://www.tiktok.com".to_string() }
+                else { act.url.clone() }
+            }
+            _ => String::new(),
+        };
+        if !target_url.is_empty() {
+            let _ = p.send_event(UserEvent::ExternalOpenUrl(target_url));
+        }
+    });
+}
+
 fn setup_persistent_webview2_profile(paths: &AppPaths) {
     let data_root = paths
         .state_file

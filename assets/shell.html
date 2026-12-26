@@ -4726,14 +4726,24 @@
         </div>`;
       }
       if (sec === 'about' || sec === 'all') {
-        const curVer = escapeHtml(S.app_version || '2.5.1');
+        const curVer = escapeHtml(S.app_version || '2.12.0');
         const updSub = S.update_progress
           ? ('Descargando actualización · ' + escapeHtml(S.update_progress.detail || (S.update_progress.pct + '%')))
           : S.available_update
             ? ('Nueva versión disponible en GitHub: v' + escapeHtml(S.available_update.version))
             : (S.update_check_status ? escapeHtml(S.update_check_status) : ('Parrot Browser está actualizado (v' + curVer + ')'));
+        // Zero-flicker in-place progress update when the About pane is already rendered!
+        if (sec === 'about' && S.update_progress) {
+          const exBar = document.getElementById('csUpdBar');
+          const exSub = document.getElementById('csUpdSub');
+          if (exBar && exSub) {
+            exSub.textContent = 'Descargando actualización · ' + (S.update_progress.detail || (S.update_progress.pct + '%'));
+            exBar.style.width = Math.min(100, Math.max(2, S.update_progress.pct || 0)) + '%';
+            return;
+          }
+        }
         html += `<div class="cs-pane"><div class="cs-pane-title">Información de Parrot</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v${curVer}</div><div class="cs-row-sub">${updSub}</div>${S.update_progress ? `<div style="margin-top:6px;height:5px;border-radius:99px;background:rgba(128,128,128,0.22);overflow:hidden;max-width:300px;"><div style="height:100%;width:${Math.min(100, Math.max(2, S.update_progress.pct || 0))}%;background:#16A34A;transition:width .2s ease;"></div></div>` : ''}</div>${S.available_update && !S.update_progress ? `<button class="pill-btn" onclick="sendIpc('download_update')">Descargar e instalar v${escapeHtml(S.available_update.version)}</button>` : ''}</div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.defaultBr}</div><div class="cs-row-main"><div class="cs-row-title">Parrot Browser Desktop v${curVer}</div><div id="csUpdSub" class="cs-row-sub">${updSub}</div>${S.update_progress ? `<div style="margin-top:6px;height:5px;border-radius:99px;background:rgba(128,128,128,0.22);overflow:hidden;max-width:300px;"><div id="csUpdBar" style="height:100%;width:${Math.min(100, Math.max(2, S.update_progress.pct || 0))}%;background:#16A34A;transition:width .25s ease;"></div></div>` : ''}</div>${S.available_update && !S.update_progress ? `<button class="pill-btn" onclick="sendIpc('download_update')">Descargar e instalar v${escapeHtml(S.available_update.version)}</button>` : ''}</div>
           <button class="cs-row clickable" onclick="sendIpc('check_updates')"><div class="cs-row-ico">${ico.about}</div><div class="cs-row-main"><div class="cs-row-title">Buscar actualizaciones</div><div class="cs-row-sub">Consultar GitHub Releases para comprobar nuevas versiones</div></div>${ico.chevron}</button>
         </div></div>`;
       }
@@ -4854,11 +4864,17 @@
     function sariSaveThreads(list) {
       try { localStorage.setItem('parrot_sari_threads_v1', JSON.stringify(list.slice(0, 60))); } catch (_) {}
     }
+    function sariShortTitle(raw) {
+      const clean = String(raw || '').replace(/https?:\/\/\S+/g, '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim();
+      const words = clean.split(/\s+/).filter(Boolean).slice(0, 5);
+      const t = words.join(' ');
+      return t ? (t.length > 28 ? t.slice(0, 28) + '…' : t) : 'Nuevo chat';
+    }
     function sariSyncCurrentThread(msgs) {
       if (!msgs || !msgs.length) return;
       const threads = sariLoadThreads();
       const firstUser = msgs.find(m => m.role === 'user');
-      const title = firstUser ? firstUser.content.slice(0, 38) : 'Conversación con Sari';
+      const title = firstUser ? sariShortTitle(firstUser.content) : 'Nuevo chat';
       if (!sariCurrentThreadId) sariCurrentThreadId = 'sari_' + Date.now();
       const idx = threads.findIndex(t => t.id === sariCurrentThreadId);
       const entry = { id: sariCurrentThreadId, title, updatedAt: Date.now(), messages: msgs };
@@ -4887,6 +4903,25 @@
       renderOverlay();
     }
 
+    function sariHandlePaste(ev) {
+      const items = (ev.clipboardData && ev.clipboardData.items) || [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it.kind === 'file') {
+          const f = it.getAsFile();
+          if (f) {
+            ev.preventDefault();
+            const rd = new FileReader();
+            rd.onload = () => {
+              sendIpc('sari_paste_image', { name: f.name || 'archivo_pegado.png', data_b64: String(rd.result || '') });
+            };
+            rd.readAsDataURL(f);
+            return;
+          }
+        }
+      }
+    }
+
     function sariFormatMd(raw) {
       let s = escapeHtml(raw || '');
       s = s.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) =>
@@ -4894,8 +4929,11 @@
       );
       s = s.replace(/`([^`]+)`/g, '<code style="padding:1px 5px;border-radius:5px;background:rgba(124,58,237,0.16);font-family:Consolas,monospace;font-size:12.5px;">$1</code>');
       s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s.,!?;:)]|$)/g, '$1<em>$2</em>');
       s = s.replace(/^### (.+)$/gm, '<div style="font-size:15px;font-weight:700;margin:10px 0 4px;">$1</div>');
       s = s.replace(/^## (.+)$/gm, '<div style="font-size:16.5px;font-weight:700;margin:12px 0 6px;">$1</div>');
+      s = s.replace(/^# (.+)$/gm, '<div style="font-size:18px;font-weight:700;margin:12px 0 6px;">$1</div>');
+      s = s.replace(/^\s*[-*•]\s+(.+)$/gm, '<div style="padding-left:14px;margin:2px 0;">• $1</div>');
       s = s.replace(/\n/g, '<br>');
       return s;
     }
@@ -5154,6 +5192,7 @@
     function renderOverlay() {
       if (!S) return;
       const r = document.getElementById('overlayRoot');
+      r.style.padding = '';
       if (currentOverlay === 'sari') {
         const msgs = S.sari_messages || [];
         if (msgs.length) sariSyncCurrentThread(msgs);
@@ -5223,7 +5262,7 @@
                   <button onclick="sariStopDictation(false)" style="border:none;background:#7C3AED;color:#fff;cursor:pointer;border-radius:99px;padding:5px 12px;font-size:12px;font-weight:700;">✓ Listo</button>
                 </div>
               ` : `
-                <textarea id="sariInput" rows="1" placeholder="Pregunta lo que quieras a Sari..." style="width:100%;resize:none;border:none;outline:none;background:transparent;color:${txtMain};font-family:inherit;font-size:14.5px;line-height:1.45;max-height:160px;overflow-y:auto;" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sariSendPrompt();}" oninput="this.style.height='auto';this.style.height=Math.min(160,this.scrollHeight)+'px'"></textarea>
+                <textarea id="sariInput" rows="1" placeholder="Pregunta lo que quieras a Sari..." style="width:100%;resize:none;border:none;outline:none;background:transparent;color:${txtMain};font-family:inherit;font-size:14.5px;line-height:1.45;max-height:160px;overflow-y:auto;" onpaste="sariHandlePaste(event)" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sariSendPrompt();}" oninput="this.style.height='auto';this.style.height=Math.min(160,this.scrollHeight)+'px'"></textarea>
               `}
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
                 <div style="display:flex;align-items:center;gap:6px;">
@@ -5243,8 +5282,15 @@
             </div>
           </div>`;
 
+        r.style.padding = '0';
         r.innerHTML = `
-        <div style="display:flex;height:100%;width:100%;background:${bgMain};color:${txtMain};overflow:hidden;border-radius:12px;">
+        <style>
+          @keyframes sariMsgIn { from { opacity:0; transform:translateY(10px) scale(0.985); } to { opacity:1; transform:translateY(0) scale(1); } }
+          @keyframes sariSpeakPulse { 0%,100% { box-shadow:0 0 0 0 rgba(168,85,247,0.55); transform:scale(1); } 50% { box-shadow:0 0 0 8px rgba(168,85,247,0); transform:scale(1.06); } }
+          .sari-msg { animation: sariMsgIn 280ms cubic-bezier(.22,1,.36,1) both; user-select:text; -webkit-user-select:text; }
+          .sari-avatar-anim { animation: sariSpeakPulse 1.5s ease-in-out infinite; border-radius:50%; }
+        </style>
+        <div style="display:flex;height:100%;width:100%;background:${bgMain};color:${txtMain};overflow:hidden;">
           ${sariSidebarOpen ? `
           <aside style="width:254px;flex-shrink:0;background:${bgSide};display:flex;flex-direction:column;padding:10px;gap:6px;">
             <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 4px;">
@@ -5300,14 +5346,17 @@
               <div id="sariChatScroll" style="flex:1;overflow-y:auto;padding:12px 20px 24px;">
                 <div style="max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:18px;">
                   ${msgs.map(m => m.role === 'user' ? `
-                    <div style="align-self:flex-end;max-width:78%;background:${bgPill};color:${txtMain};padding:11px 16px;border-radius:22px;font-size:14.5px;line-height:1.55;white-space:pre-wrap;">
-                      ${m.attachments && m.attachments.length ? `<div style="font-size:11.5px;color:#C084FC;margin-bottom:5px;">📎 ${m.attachments.length} archivo(s): ${escapeHtml(m.attachments.slice(0, 5).join(', '))}</div>` : ''}
-                      ${escapeHtml(m.content)}
+                    <div class="sari-msg" style="align-self:flex-end;max-width:78%;display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+                      <div style="background:${bgPill};color:${txtMain};padding:11px 16px;border-radius:22px;font-size:14.5px;line-height:1.55;white-space:pre-wrap;user-select:text;">
+                        ${m.attachments && m.attachments.length ? `<div style="font-size:11.5px;color:#C084FC;margin-bottom:5px;">📎 ${m.attachments.length} archivo(s): ${escapeHtml(m.attachments.slice(0, 5).join(', '))}</div>` : ''}
+                        ${escapeHtml(m.content)}
+                      </div>
+                      <button onclick='navigator.clipboard&&navigator.clipboard.writeText(${JSON.stringify(m.content)})' style="border:none;background:transparent;color:${txtSub};cursor:pointer;font-size:11px;padding:0 6px;">Copiar</button>
                     </div>
                   ` : `
-                    <div style="display:flex;align-items:flex-start;gap:12px;">
-                      ${sariImg(28)}
-                      <div style="flex:1;min-width:0;font-size:14.5px;line-height:1.65;color:${txtMain};">
+                    <div class="sari-msg" style="display:flex;align-items:flex-start;gap:12px;">
+                      <div class="${sariAudioEl ? 'sari-avatar-anim' : ''}">${sariImg(28)}</div>
+                      <div style="flex:1;min-width:0;font-size:14.5px;line-height:1.65;color:${txtMain};user-select:text;">
                         <div>${sariFormatMd(m.content)}</div>
                         ${m.generated_files && m.generated_files.length ? `<div style="display:flex;flex-direction:column;gap:8px;margin-top:12px;">
                           ${m.generated_files.map(f => `
@@ -5327,7 +5376,7 @@
                       </div>
                     </div>
                   `).join('')}
-                  ${S.sari_loading ? `<div style="display:flex;align-items:center;gap:10px;">${sariImg(24)}<span style="font-size:13.5px;color:${txtSub};">${escapeHtml(S.sari_status || 'Sari está pensando...')}</span></div>` : ''}
+                  ${S.sari_loading ? `<div class="sari-msg" style="display:flex;align-items:center;gap:10px;"><div class="sari-avatar-anim">${sariImg(24)}</div><span style="font-size:13.5px;color:${txtSub};">${escapeHtml(S.sari_status || 'Sari está pensando...')}</span></div>` : ''}
                 </div>
               </div>
               <div style="padding:8px 16px 14px;">${composerHtml}</div>

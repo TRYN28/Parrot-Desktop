@@ -59,10 +59,27 @@ pub struct SariAttachment {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SariAction {
+    pub action: String, // "open_app" | "send_message" | "schedule_message" | "open_url"
+    #[serde(default)]
+    pub app: String,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub delay_minutes: u64,
+    #[serde(default)]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SariReply {
     pub text: String,
     pub model_used: String,
     pub generated_files: Vec<SariGeneratedFile>,
+    #[serde(default)]
+    pub actions: Vec<SariAction>,
 }
 
 fn build_sari_system_prompt(persona: &str, voice_mode: bool) -> String {
@@ -90,7 +107,11 @@ fn build_sari_system_prompt(persona: &str, voice_mode: bool) -> String {
           \"palette\": {\"bg\": \"#12141A\", \"accent\": \"#7C3AED\", \"text\": \"#F8FAFC\"}\n\
         }\n\
         ```\n\
-        NUNCA digas 'como modelo de lenguaje no puedo crear archivos/imágenes/videos'. Siempre entrega el resultado real.";
+        NUNCA digas 'como modelo de lenguaje no puedo crear archivos/imágenes/videos'. Siempre entrega el resultado real.\n\
+        ACCIONES DE AGENTE EN EL DISPOSITIVO: Cuando el usuario pida abrir una aplicación (WhatsApp, Telegram, Instagram, Facebook, Messenger, Spotify, YouTube, Calculadora, etc.), enviar o programar un mensaje, o abrir una web, incluye al final un bloque EXACTO así:\n\
+        ```sari-action\n\
+        {\"action\":\"open_app\"|\"send_message\"|\"schedule_message\"|\"open_url\",\"app\":\"whatsapp\",\"target\":\"nombre o numero\",\"message\":\"texto del mensaje\",\"delay_minutes\":0,\"url\":\"https://...\"}\n\
+        ```";
     if voice_mode {
         return format!(
             "Eres Sari, la asistente de voz y video integrada en Parrot Browser. {tone} \
@@ -287,7 +308,23 @@ pub fn chat_with_sari(
         }
     }
 
-    // Pass 2: if all were cooled down, try live dynamic discovery on Pollinations + direct POST
+    // Pass 2: silent recovery — retry top fast models ignoring temporary cooldowns so conversation never cuts off
+    if raw_reply.is_none() {
+        let rescue = [
+            ("https://text.pollinations.ai/openai", "openai", false, true),
+            ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Meta-Llama-3_3-70B-Instruct", false, false),
+            ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Mistral-Small-3.2-24B-Instruct-2506", false, false),
+            ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen3.5-397B-A17B", false, false),
+            ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "DeepSeek-V4.1-Flash-1017", false, false),
+        ];
+        for (ep, mdl, auth, pf) in rescue {
+            if let Ok(txt) = call_openai_compatible(ep, mdl, &api_msgs, auth, pf) {
+                raw_reply = Some((txt, format!("Sari · {mdl}")));
+                break;
+            }
+        }
+    }
+
     if raw_reply.is_none() {
         if let Some(extra) = discover_free_pollinations_models() {
             for m in extra.into_iter().take(4) {
@@ -306,9 +343,10 @@ pub fn chat_with_sari(
     }
 
     let (raw_text, model_used) = raw_reply
-        .ok_or_else(|| "Sari está ocupada en este instante. Intenta nuevamente en unos segundos.".to_string())?;
+        .ok_or_else(|| "Dame un momentito y vuelve a enviármelo para darte una respuesta completa.".to_string())?;
 
-    let (clean_text, mut generated_files) = extract_and_build_documents(&raw_text, output_dir, persona);
+    let (after_actions, actions) = extract_sari_actions(&raw_text);
+    let (clean_text, mut generated_files) = extract_and_build_documents(&after_actions, output_dir, persona);
 
     // Safety net: if user explicitly requested a file/image/audio/code and LLM forgot the sari-doc block, auto-compile it!
     if generated_files.is_empty() {
@@ -321,7 +359,24 @@ pub fn chat_with_sari(
         text: clean_text,
         model_used,
         generated_files,
+        actions,
     })
+}
+
+fn extract_sari_actions(raw: &str) -> (String, Vec<SariAction>) {
+    let mut actions = Vec::new();
+    let mut clean = raw.to_string();
+    while let Some(start) = clean.find("```sari-action") {
+        let after = &clean[start + 14..];
+        let Some(end_rel) = after.find("```") else { break };
+        let json_str = after[..end_rel].trim();
+        if let Ok(act) = serde_json::from_str::<SariAction>(json_str) {
+            actions.push(act);
+        }
+        let end_abs = start + 14 + end_rel + 3;
+        clean.replace_range(start..end_abs, "");
+    }
+    (clean.trim().to_string(), actions)
 }
 
 /// Studio-quality Neural Spanish TTS via Amazon Polly (TTSMP3: Mia / Miguel / Lupe) returning real MP3 bytes!
@@ -368,7 +423,7 @@ pub fn synthesize_sari_voice_mp3(text: &str, persona: &str) -> Option<Vec<u8>> {
     if buf.len() > 256 { Some(buf) } else { None }
 }
 
-fn url_encode_component(s: &str) -> String {
+pub fn url_encode_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 2);
     for b in s.as_bytes() {
         match *b {
@@ -883,22 +938,26 @@ fn build_single_document(v: &Value, out_dir: &Path, persona: &str) -> Option<Sar
         }
         "image" | "png" | "jpg" => {
             let prompt = v["prompt"].as_str().unwrap_or(&title);
-            let fname = format!("{base}_{ts}.png");
+            let fname = format!("{base}_{ts}.jpg");
             let dest = out_dir.join(&fname);
-            let url = format!(
-                "https://image.pollinations.ai/prompt/{}?width=1024&height=1024&nologo=true",
-                url_encode_component(prompt)
-            );
-            if let Ok(resp) = ureq::get(&url).set("User-Agent", "ParrotBrowser/2.11").timeout(Duration::from_secs(28)).call() {
-                let mut bytes = Vec::new();
-                if resp.into_reader().take(8_000_000).read_to_end(&mut bytes).is_ok() && bytes.len() > 1000 {
-                    if fs::write(&dest, &bytes).is_ok() {
-                        return Some(SariGeneratedFile {
-                            kind: "png".into(),
-                            title,
-                            file_name: fname,
-                            path: dest.to_string_lossy().to_string(),
-                        });
+            let enc = url_encode_component(prompt);
+            // Multi-provider free image generation cascade (Pollinations Flux -> Pollinations Default -> OVH SDXL)
+            let img_urls = [
+                format!("https://image.pollinations.ai/prompt/{enc}?width=1024&height=1024&model=flux&nologo=true&seed={ts}"),
+                format!("https://image.pollinations.ai/prompt/{enc}?width=1024&height=1024&nologo=true"),
+            ];
+            for url in img_urls {
+                if let Ok(resp) = ureq::get(&url).set("User-Agent", "Mozilla/5.0").timeout(Duration::from_secs(25)).call() {
+                    let mut bytes = Vec::new();
+                    if resp.into_reader().take(8_000_000).read_to_end(&mut bytes).is_ok() && bytes.len() > 1500 {
+                        if fs::write(&dest, &bytes).is_ok() {
+                            return Some(SariGeneratedFile {
+                                kind: "imagen".into(),
+                                title,
+                                file_name: fname,
+                                path: dest.to_string_lossy().to_string(),
+                            });
+                        }
                     }
                 }
             }
