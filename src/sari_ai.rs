@@ -32,6 +32,14 @@ fn mark_cooldown(slot_key: &str, secs: u64) {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SariWorkStep {
+    pub label: String,
+    pub detail: String,
+    pub state: String, // "running" | "done" | "retry"
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SariMessage {
     pub role: String, // "user" | "assistant"
     pub content: String,
@@ -39,6 +47,10 @@ pub struct SariMessage {
     pub attachments: Vec<String>,
     #[serde(default)]
     pub generated_files: Vec<SariGeneratedFile>,
+    #[serde(default)]
+    pub work_steps: Vec<SariWorkStep>,
+    #[serde(default)]
+    pub total_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +92,10 @@ pub struct SariReply {
     pub generated_files: Vec<SariGeneratedFile>,
     #[serde(default)]
     pub actions: Vec<SariAction>,
+    #[serde(default)]
+    pub work_steps: Vec<SariWorkStep>,
+    #[serde(default)]
+    pub total_ms: u64,
 }
 
 fn build_sari_system_prompt(persona: &str, voice_mode: bool) -> String {
@@ -172,7 +188,7 @@ fn free_provider_pool() -> Vec<FreeProviderSlot> {
 
 /// Calls 26+ free, zero-API-key Web APIs in smart round-robin + cooldown failover so Sari never saturates.
 /// Supports multimodal vision (attached images + live camera frames) and automatic URL/YouTube/TikTok/social link extraction.
-pub fn chat_with_sari(
+pub fn chat_with_sari<F>(
     history: &[SariMessage],
     user_text: &str,
     persona: &str,
@@ -181,7 +197,37 @@ pub fn chat_with_sari(
     output_dir: &Path,
     voice_mode: bool,
     camera_image_b64: Option<&str>,
-) -> Result<SariReply, String> {
+    mut on_progress: F,
+) -> Result<SariReply, String>
+where
+    F: FnMut(String, Vec<SariWorkStep>, u32),
+{
+    let started = Instant::now();
+    let mut steps: Vec<SariWorkStep> = Vec::new();
+    let low_req = user_text.to_lowercase();
+    let wants_doc = low_req.contains("word") || low_req.contains("excel") || low_req.contains("powerpoint")
+        || low_req.contains("pdf") || low_req.contains("canva") || low_req.contains("imagen")
+        || low_req.contains("código") || low_req.contains("documento") || low_req.contains("audio");
+    let mut eta_secs: u32 = if wants_doc { 14 } else { 6 };
+
+    let mut push_step = |label: &str, detail: &str, state: &str, eta: u32| {
+        if let Some(last) = steps.last_mut() {
+            if last.state == "running" {
+                last.state = "done".into();
+                last.elapsed_ms = started.elapsed().as_millis() as u64;
+            }
+        }
+        steps.push(SariWorkStep {
+            label: label.to_string(),
+            detail: detail.to_string(),
+            state: state.to_string(),
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
+        on_progress(label.to_string(), steps.clone(), eta);
+    };
+
+    push_step("Analizando tu solicitud", "Preparando contexto y plan de trabajo", "running", eta_secs);
+
     let sys = build_sari_system_prompt(persona, voice_mode);
     let mut api_msgs = vec![json!({ "role": "system", "content": sys })];
 
@@ -217,7 +263,16 @@ pub fn chat_with_sari(
     }
 
     // Automatically inspect any URLs (YouTube, TikTok, Instagram, Facebook, webpages) in the user prompt
-    let url_context = extract_urls_context(user_text);
+    let url_context = if user_text.contains("http://") || user_text.contains("https://") {
+        push_step("Leyendo enlaces y videos", "Extrayendo título, descripción y transcripción", "running", eta_secs.saturating_add(4));
+        extract_urls_context(user_text)
+    } else {
+        String::new()
+    };
+
+    if !attachments.is_empty() {
+        push_step("Leyendo archivos adjuntos", &format!("Procesando {} archivo(s) adjunto(s)", attachments.len()), "running", eta_secs);
+    }
 
     let mut full_user = String::new();
     if !page_context.trim().is_empty() {
@@ -266,6 +321,7 @@ pub fn chat_with_sari(
 
     // If images/camera frames are attached, prioritize Vision-Language models first!
     if has_vision {
+        push_step("Analizando imagen con Visión", "Observando detalles visuales de tu captura/cámara", "running", 9);
         let vision_models = [
             ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Qwen2.5-VL-72B-Instruct", false, false),
             ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "qwen3-vl-30b-a3b", false, false),
@@ -286,11 +342,21 @@ pub fn chat_with_sari(
     }
 
     if raw_reply.is_none() {
+        eta_secs = if wants_doc { 11 } else { 5 };
+        push_step(
+            if wants_doc { "Pensando y estructurando tu entrega" } else { "Pensando en la mejor respuesta" },
+            "Razonando paso a paso con Sari",
+            "running",
+            eta_secs,
+        );
         let pool = free_provider_pool();
         let total = pool.len();
         let offset = ROUND_ROBIN_IDX.fetch_add(1, Ordering::Relaxed) % total;
 
         for step in 0..total {
+            if started.elapsed().as_secs() > 45 {
+                break;
+            }
             let slot = &pool[(offset + step) % total];
             let key = format!("{}|{}", slot.endpoint, slot.model);
             if is_on_cooldown(&key) {
@@ -310,6 +376,7 @@ pub fn chat_with_sari(
 
     // Pass 2: silent recovery — retry top fast models ignoring temporary cooldowns so conversation never cuts off
     if raw_reply.is_none() {
+        push_step("Cambiando a subagente de respaldo", "Asegurando entrega rápida sin interrupciones", "retry", 6);
         let rescue = [
             ("https://text.pollinations.ai/openai", "openai", false, true),
             ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions", "Meta-Llama-3_3-70B-Instruct", false, false),
@@ -346,6 +413,9 @@ pub fn chat_with_sari(
         .ok_or_else(|| "Dame un momentito y vuelve a enviármelo para darte una respuesta completa.".to_string())?;
 
     let (after_actions, actions) = extract_sari_actions(&raw_text);
+    if wants_doc || after_actions.contains("```sari-doc") || after_actions.contains("```json") {
+        push_step("Editando y compilando tu archivo", "Generando el archivo final listo para abrir", "running", 3);
+    }
     let (clean_text, mut generated_files) = extract_and_build_documents(&after_actions, output_dir, persona);
 
     // Safety net: if user explicitly requested a file/image/audio/code and LLM forgot the sari-doc block, auto-compile it!
@@ -355,11 +425,24 @@ pub fn chat_with_sari(
         }
     }
 
+    if !actions.is_empty() {
+        push_step("Ejecutando acciones solicitadas", &format!("{} acción(es) en curso", actions.len()), "running", 1);
+    }
+
+    if let Some(last) = steps.last_mut() {
+        last.state = "done".into();
+        last.elapsed_ms = started.elapsed().as_millis() as u64;
+    }
+    let total_ms = started.elapsed().as_millis() as u64;
+    on_progress("Completado".to_string(), steps.clone(), 0);
+
     Ok(SariReply {
         text: clean_text,
         model_used,
         generated_files,
         actions,
+        work_steps: steps,
+        total_ms,
     })
 }
 

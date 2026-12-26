@@ -64,6 +64,7 @@ enum UserEvent {
     UpdateCheckStatus(String),
     UpdateProgress(Option<(u32, String)>),
     SariReplyReady(Result<sari_ai::SariReply, String>),
+    SariWorkProgress(String, Vec<sari_ai::SariWorkStep>, u32),
     SariTtsReady(Option<String>),
     SariAttachProgress(String),
     SariAttachmentsAdded(Vec<sari_ai::SariAttachment>),
@@ -132,6 +133,9 @@ struct RuntimeState {
     sari_attachments: Vec<sari_ai::SariAttachment>,
     sari_loading: bool,
     sari_status: String,
+    sari_live_steps: Vec<sari_ai::SariWorkStep>,
+    sari_eta_secs: u32,
+    sari_work_started_ms: u64,
     sari_persona: String,
     pending_cred_prompt: Option<PendingCredentialPrompt>,
     external_app_prompt: Option<ExternalAppPrompt>,
@@ -1827,6 +1831,9 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "sari_attachments": state.sari_attachments.iter().map(|a| json!({ "name": a.name, "size_bytes": a.size_bytes, "mime": a.mime })).collect::<Vec<_>>(),
         "sari_loading": state.sari_loading,
         "sari_status": state.sari_status,
+        "sari_live_steps": state.sari_live_steps,
+        "sari_eta_secs": state.sari_eta_secs,
+        "sari_work_started_ms": state.sari_work_started_ms,
         "sari_persona": state.sari_persona,
         "is_fullscreen": state.is_fullscreen,
         "pending_cred_prompt": state.pending_cred_prompt,
@@ -2069,6 +2076,9 @@ fn main() {
         sari_attachments: vec![],
         sari_loading: false,
         sari_status: String::new(),
+        sari_live_steps: Vec::new(),
+        sari_eta_secs: 0,
+        sari_work_started_ms: 0,
         sari_persona: "femenina".into(),
         pending_cred_prompt: None,
         external_app_prompt: None,
@@ -2343,10 +2353,21 @@ fn main() {
                     st.sari_status.clear();
                     let _ = proxy.send_event(UserEvent::SyncUi);
                 }
+                UserEvent::SariWorkProgress(label, steps, eta) => {
+                    let mut st = state.lock().unwrap();
+                    st.sari_status = label;
+                    st.sari_live_steps = steps;
+                    st.sari_eta_secs = eta;
+                    drop(st);
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
                 UserEvent::SariReplyReady(res) => {
                     let mut st = state.lock().unwrap();
                     st.sari_loading = false;
                     st.sari_status.clear();
+                    st.sari_live_steps.clear();
+                    st.sari_eta_secs = 0;
+                    st.sari_work_started_ms = 0;
                     match res {
                         Ok(reply) => {
                             let spoken = reply.text.clone();
@@ -2356,6 +2377,8 @@ fn main() {
                                 content: reply.text,
                                 attachments: vec![],
                                 generated_files: reply.generated_files,
+                                work_steps: reply.work_steps,
+                                total_ms: reply.total_ms,
                             });
                             drop(st);
                             for act in pending_actions {
@@ -2372,6 +2395,8 @@ fn main() {
                                 content: err,
                                 attachments: vec![],
                                 generated_files: vec![],
+                                work_steps: vec![],
+                                total_ms: 0,
                             });
                         }
                     }
@@ -5097,9 +5122,14 @@ fn main() {
                                         content: prompt.clone(),
                                         attachments: att_names,
                                         generated_files: vec![],
+                                        work_steps: vec![],
+                                        total_ms: 0,
                                     });
                                     st.sari_loading = true;
-                                    st.sari_status = "Sari está pensando...".into();
+                                    st.sari_status = "Analizando tu solicitud...".into();
+                                    st.sari_live_steps.clear();
+                                    st.sari_eta_secs = 8;
+                                    st.sari_work_started_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
                                     let pctx = if include_page {
                                         let active = st.tabs.iter().find(|t| t.id == st.active_tab_id);
                                         active.map(|t| format!("Título: {}\nURL: {}", t.title, t.url)).unwrap_or_default()
@@ -5109,6 +5139,7 @@ fn main() {
                                     (hist, atts, st.sari_persona.clone(), pctx)
                                 };
                                 let p = proxy.clone();
+                                let p_prog = proxy.clone();
                                 let out_dir = paths.downloads_dir.join("Sari");
                                 std::thread::spawn(move || {
                                     let res = sari_ai::chat_with_sari(
@@ -5120,6 +5151,9 @@ fn main() {
                                         &out_dir,
                                         voice_mode,
                                         camera_img.as_deref(),
+                                        |lbl, steps, eta| {
+                                            let _ = p_prog.send_event(UserEvent::SariWorkProgress(lbl, steps, eta));
+                                        },
                                     );
                                     let _ = p.send_event(UserEvent::SariReplyReady(res));
                                 });

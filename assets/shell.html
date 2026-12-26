@@ -5287,8 +5287,18 @@
         <style>
           @keyframes sariMsgIn { from { opacity:0; transform:translateY(10px) scale(0.985); } to { opacity:1; transform:translateY(0) scale(1); } }
           @keyframes sariSpeakPulse { 0%,100% { box-shadow:0 0 0 0 rgba(168,85,247,0.55); transform:scale(1); } 50% { box-shadow:0 0 0 8px rgba(168,85,247,0); transform:scale(1.06); } }
+          @keyframes sariShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
           .sari-msg { animation: sariMsgIn 280ms cubic-bezier(.22,1,.36,1) both; user-select:text; -webkit-user-select:text; }
           .sari-avatar-anim { animation: sariSpeakPulse 1.5s ease-in-out infinite; border-radius:50%; }
+          .sari-shimmer {
+            background: linear-gradient(90deg, ${txtSub} 0%, ${txtSub} 35%, #FFFFFF 50%, ${txtSub} 65%, ${txtSub} 100%);
+            background-size: 220% 100%;
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+            animation: sariShimmer 2.1s linear infinite;
+            font-weight: 600;
+          }
         </style>
         <div style="display:flex;height:100%;width:100%;background:${bgMain};color:${txtMain};overflow:hidden;">
           ${sariSidebarOpen ? `
@@ -5357,6 +5367,25 @@
                     <div class="sari-msg" style="display:flex;align-items:flex-start;gap:12px;">
                       <div class="${sariAudioEl ? 'sari-avatar-anim' : ''}">${sariImg(28)}</div>
                       <div style="flex:1;min-width:0;font-size:14.5px;line-height:1.65;color:${txtMain};user-select:text;">
+                        ${m.work_steps && m.work_steps.length ? `
+                          <details style="margin-bottom:8px;border-radius:12px;background:${bgPill};padding:6px 12px;">
+                            <summary style="cursor:pointer;font-size:12px;color:${txtSub};font-weight:600;list-style:none;display:flex;align-items:center;gap:6px;">
+                              <span>✦</span>
+                              <span>Sari completó ${m.work_steps.length} paso(s)${m.total_ms ? ' · ' + Math.max(1, Math.round(m.total_ms / 1000)) + 's' : ''}</span>
+                              <span style="margin-left:auto;font-size:10px;">▾</span>
+                            </summary>
+                            <div style="display:flex;flex-direction:column;gap:5px;margin-top:8px;padding-top:6px;border-top:1px solid rgba(128,128,128,0.16);">
+                              ${m.work_steps.map(st => `
+                                <div style="display:flex;align-items:center;gap:8px;font-size:12px;">
+                                  <span style="color:#22C55E;font-weight:700;">✓</span>
+                                  <span style="color:${txtMain};font-weight:600;">${escapeHtml(st.label)}</span>
+                                  <span style="color:${txtSub};font-size:11px;flex:1;">${escapeHtml(st.detail || '')}</span>
+                                  <span style="color:${txtSub};font-size:10.5px;">${Math.max(1, Math.round((st.elapsed_ms || 0) / 1000))}s</span>
+                                </div>
+                              `).join('')}
+                            </div>
+                          </details>
+                        ` : ''}
                         <div>${sariFormatMd(m.content)}</div>
                         ${m.generated_files && m.generated_files.length ? `<div style="display:flex;flex-direction:column;gap:8px;margin-top:12px;">
                           ${m.generated_files.map(f => `
@@ -5376,7 +5405,33 @@
                       </div>
                     </div>
                   `).join('')}
-                  ${S.sari_loading ? `<div class="sari-msg" style="display:flex;align-items:center;gap:10px;"><div class="sari-avatar-anim">${sariImg(24)}</div><span style="font-size:13.5px;color:${txtSub};">${escapeHtml(S.sari_status || 'Sari está pensando...')}</span></div>` : ''}
+                  ${S.sari_loading ? (() => {
+                    const liveSteps = S.sari_live_steps || [];
+                    const elapsedS = S.sari_work_started_ms ? Math.max(1, Math.round((Date.now() - S.sari_work_started_ms) / 1000)) : 1;
+                    const etaTxt = S.sari_eta_secs ? ` · ~${S.sari_eta_secs}s restantes` : '';
+                    return `
+                    <div class="sari-msg" style="display:flex;align-items:flex-start;gap:12px;">
+                      <div class="sari-avatar-anim">${sariImg(26)}</div>
+                      <details open style="flex:1;border-radius:14px;background:${bgPill};padding:9px 14px;">
+                        <summary style="cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;">
+                          <span class="sari-shimmer" style="font-size:13.5px;">${escapeHtml(S.sari_status || 'Trabajando en tu solicitud...')}</span>
+                          <span style="font-size:11px;color:${txtSub};margin-left:auto;">${elapsedS}s${etaTxt} ▾</span>
+                        </summary>
+                        ${liveSteps.length ? `
+                          <div style="display:flex;flex-direction:column;gap:6px;margin-top:9px;padding-top:8px;border-top:1px solid rgba(128,128,128,0.18);">
+                            ${liveSteps.map(st => `
+                              <div style="display:flex;align-items:center;gap:8px;font-size:12px;">
+                                <span style="color:${st.state === 'done' ? '#22C55E' : st.state === 'retry' ? '#F59E0B' : '#A855F7'};font-weight:800;">${st.state === 'done' ? '✓' : st.state === 'retry' ? '↻' : '●'}</span>
+                                <span style="color:${txtMain};font-weight:600;">${escapeHtml(st.label)}</span>
+                                <span style="color:${txtSub};font-size:11px;flex:1;">${escapeHtml(st.detail || '')}</span>
+                                <span style="color:${txtSub};font-size:10.5px;">${Math.max(0, Math.round((st.elapsed_ms || 0) / 1000))}s</span>
+                              </div>
+                            `).join('')}
+                          </div>
+                        ` : ''}
+                      </details>
+                    </div>`;
+                  })() : ''}
                 </div>
               </div>
               <div style="padding:8px 16px 14px;">${composerHtml}</div>
