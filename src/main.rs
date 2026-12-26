@@ -59,6 +59,7 @@ enum UserEvent {
     YtFormats(youtube::YouTubeFormatsResult),
     Toast(String),
     UpdateAvailable(AppUpdateInfo),
+    UpdateCheckStatus(String),
     UpdateProgress(Option<(u32, String)>),
     ToggleFullscreen,
     ToggleBgAudio,
@@ -118,6 +119,7 @@ struct RuntimeState {
     is_media_playing: bool,
     is_default_browser: bool,
     available_update: Option<AppUpdateInfo>,
+    update_check_status: String,
     update_progress: Option<(u32, String)>,
     pending_cred_prompt: Option<PendingCredentialPrompt>,
     external_app_prompt: Option<ExternalAppPrompt>,
@@ -1522,32 +1524,63 @@ fn is_newer_version(remote: &str, current: &str) -> bool {
     false
 }
 
-fn fetch_latest_release_info() -> Option<AppUpdateInfo> {
-    // 1. Primary (same reliable method as Parrot Android): GitHub REST API -> exact .exe asset URL
+fn parse_github_release_json(body: &str) -> Result<Option<AppUpdateInfo>, String> {
+    let v: Value = serde_json::from_str(body).map_err(|e| format!("Respuesta inválida de GitHub: {e}"))?;
+    let tag = v["tag_name"].as_str().unwrap_or("").trim().trim_start_matches('v');
+    if tag.is_empty() {
+        return Err("GitHub no devolvió etiqueta de versión.".into());
+    }
+    if !is_newer_version(tag, env!("CARGO_PKG_VERSION")) {
+        return Ok(None);
+    }
+    let url = v["assets"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|a| a["name"].as_str().unwrap_or("").to_lowercase().ends_with(".exe")))
+        .and_then(|a| a["browser_download_url"].as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("https://github.com/TRYN28/Parrot-Desktop/releases/download/v{tag}/Parrot-Setup-v{tag}.exe"));
+    Ok(Some(AppUpdateInfo {
+        version: tag.to_string(),
+        notes: v["body"].as_str().unwrap_or("").to_string(),
+        download_url: url,
+    }))
+}
+
+fn fetch_latest_release_info() -> Result<Option<AppUpdateInfo>, String> {
+    use std::os::windows::process::CommandExt;
+    // 1. Primary: ureq -> GitHub REST API (exact .exe asset URL, same as Parrot Android)
     if let Ok(resp) = ureq::get("https://api.github.com/repos/TRYN28/Parrot-Desktop/releases/latest")
         .set("Accept", "application/vnd.github+json")
         .set("User-Agent", "Parrot-Desktop-Updater")
         .timeout(std::time::Duration::from_secs(12))
         .call()
     {
-        if let Ok(v) = resp.into_json::<Value>() {
-            let tag = v["tag_name"].as_str().unwrap_or("").trim().trim_start_matches('v');
-            if !tag.is_empty() && is_newer_version(tag, env!("CARGO_PKG_VERSION")) {
-                if let Some(url) = v["assets"]
-                    .as_array()
-                    .and_then(|arr| arr.iter().find(|a| a["name"].as_str().unwrap_or("").to_lowercase().ends_with(".exe")))
-                    .and_then(|a| a["browser_download_url"].as_str())
-                {
-                    return Some(AppUpdateInfo {
-                        version: tag.to_string(),
-                        notes: v["body"].as_str().unwrap_or("").to_string(),
-                        download_url: url.to_string(),
-                    });
-                }
+        if let Ok(body) = resp.into_string() {
+            if let Ok(parsed) = parse_github_release_json(&body) {
+                return Ok(parsed);
             }
         }
     }
-    // 2. Fallback: GitHub web /releases/latest redirect (never API rate-limited)
+    // 2. Reliable Windows native TLS fallback: system curl.exe (built into Windows 10/11)
+    if let Ok(out) = Command::new("curl.exe")
+        .args([
+            "-fsSL",
+            "--max-time", "12",
+            "-H", "Accept: application/vnd.github+json",
+            "-H", "User-Agent: Parrot-Desktop-Updater",
+            "https://api.github.com/repos/TRYN28/Parrot-Desktop/releases/latest",
+        ])
+        .creation_flags(0x08000000)
+        .output()
+    {
+        if out.status.success() {
+            let body = String::from_utf8_lossy(&out.stdout);
+            if let Ok(parsed) = parse_github_release_json(&body) {
+                return Ok(parsed);
+            }
+        }
+    }
+    // 3. Fallback: GitHub web /releases/latest redirect
     if let Ok(resp) = ureq::get("https://github.com/TRYN28/Parrot-Desktop/releases/latest")
         .set("User-Agent", "Parrot-Desktop-Updater")
         .timeout(std::time::Duration::from_secs(12))
@@ -1556,16 +1589,20 @@ fn fetch_latest_release_info() -> Option<AppUpdateInfo> {
         let final_url = resp.get_url().to_string();
         if let Some(tag_part) = final_url.split("/releases/tag/").nth(1) {
             let tag = tag_part.split(['?', '#', '/']).next().unwrap_or("").trim_start_matches('v').to_string();
-            if !tag.is_empty() && is_newer_version(&tag, env!("CARGO_PKG_VERSION")) {
-                return Some(AppUpdateInfo {
-                    version: tag.clone(),
-                    notes: String::new(),
-                    download_url: format!("https://github.com/TRYN28/Parrot-Desktop/releases/download/v{tag}/Parrot-Setup-v{tag}.exe"),
-                });
+            if !tag.is_empty() {
+                if is_newer_version(&tag, env!("CARGO_PKG_VERSION")) {
+                    return Ok(Some(AppUpdateInfo {
+                        version: tag.clone(),
+                        notes: String::new(),
+                        download_url: format!("https://github.com/TRYN28/Parrot-Desktop/releases/download/v{tag}/Parrot-Setup-v{tag}.exe"),
+                    }));
+                } else {
+                    return Ok(None);
+                }
             }
         }
     }
-    None
+    Err("No se pudo conectar con GitHub para comprobar actualizaciones.".into())
 }
 
 fn spawn_auto_update(tag: String, download_url: String, proxy: EventLoopProxy<UserEvent>) {
@@ -1769,7 +1806,9 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "text_zoom": state.persisted.text_zoom,
         "is_default_browser": state.is_default_browser,
         "default_browser_prompt_dismissed": state.persisted.default_browser_prompt_dismissed,
+        "app_version": env!("CARGO_PKG_VERSION"),
         "available_update": state.available_update,
+        "update_check_status": state.update_check_status,
         "update_progress": state.update_progress.as_ref().map(|(pct, detail)| json!({ "pct": pct, "detail": detail })),
         "is_fullscreen": state.is_fullscreen,
         "pending_cred_prompt": state.pending_cred_prompt,
@@ -2005,6 +2044,7 @@ fn main() {
         is_media_playing: false,
         is_default_browser: check_windows_default_browser(),
         available_update: None,
+        update_check_status: String::new(),
         update_progress: None,
         pending_cred_prompt: None,
         external_app_prompt: None,
@@ -2124,11 +2164,11 @@ fn main() {
         sync_shell(&shell_wv, &st, &paths);
     }
 
-    // Background GitHub update check (notifies clearly in top banner like Android, user clicks "Descargar e instalar")
+    // Background GitHub update check (notifies clearly in top banner & Información de Parrot like Android)
     let proxy_upd = proxy.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(1800));
-        if let Some(info) = fetch_latest_release_info() {
+        if let Ok(Some(info)) = fetch_latest_release_info() {
             let _ = proxy_upd.send_event(UserEvent::UpdateAvailable(info));
         }
     });
@@ -2272,7 +2312,13 @@ fn main() {
                     let _ = proxy.send_event(UserEvent::SyncUi);
                 }
                 UserEvent::UpdateAvailable(info) => {
-                    state.lock().unwrap().available_update = Some(info);
+                    let mut st = state.lock().unwrap();
+                    st.update_check_status = format!("Nueva versión disponible: v{}", info.version);
+                    st.available_update = Some(info);
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::UpdateCheckStatus(msg) => {
+                    state.lock().unwrap().update_check_status = msg;
                     let _ = proxy.send_event(UserEvent::SyncUi);
                 }
                 UserEvent::UpdateProgress(prog) => {
@@ -4689,14 +4735,20 @@ fn main() {
                         }
                         "check_updates" => {
                             let proxy_chk = proxy.clone();
+                            let _ = proxy_chk.send_event(UserEvent::UpdateCheckStatus("Buscando actualizaciones en GitHub...".into()));
                             std::thread::spawn(move || {
-                                if let Some(info) = fetch_latest_release_info() {
-                                    let ver = info.version.clone();
-                                    let dl = info.download_url.clone();
-                                    let _ = proxy_chk.send_event(UserEvent::UpdateAvailable(info));
-                                    spawn_auto_update(ver, dl, proxy_chk.clone());
-                                } else {
-                                    let _ = proxy_chk.send_event(UserEvent::Toast("Ya tienes la última versión de Parrot".into()));
+                                match fetch_latest_release_info() {
+                                    Ok(Some(info)) => {
+                                        let _ = proxy_chk.send_event(UserEvent::UpdateAvailable(info));
+                                    }
+                                    Ok(None) => {
+                                        let _ = proxy_chk.send_event(UserEvent::UpdateCheckStatus(
+                                            format!("Parrot está actualizado (v{})", env!("CARGO_PKG_VERSION"))
+                                        ));
+                                    }
+                                    Err(err) => {
+                                        let _ = proxy_chk.send_event(UserEvent::UpdateCheckStatus(err));
+                                    }
                                 }
                             });
                         }
