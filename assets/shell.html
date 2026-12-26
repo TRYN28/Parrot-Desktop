@@ -4553,12 +4553,106 @@
         </div></div>`;
       }
       if (sec === 'passwords' || sec === 'all') {
+        const normPwDomain = (raw) => {
+          let h = String(raw || '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0].split(':')[0];
+          h = h.replace(/^(www\.|m\.|mobile\.|accounts\.|account\.|login\.|signin\.|auth\.|id\.|mail\.)/, '');
+          const parts = h.split('.').filter(Boolean);
+          if (parts.length > 2) {
+            const last2 = parts.slice(-2).join('.');
+            const multiTld = ['co.uk', 'com.mx', 'com.ar', 'com.co', 'com.pe', 'com.br', 'com.es', 'org.uk', 'com.au'];
+            if (multiTld.includes(last2) && parts.length >= 3) return parts.slice(-3).join('.');
+            return last2;
+          }
+          return h || 'otros';
+        };
+        const prettySiteName = (dom) => {
+          const base = dom.split('.')[0] || dom;
+          return base.charAt(0).toUpperCase() + base.slice(1);
+        };
+        const pwQuery = (window.__pwSearchQuery || '').trim().toLowerCase();
+        const selDom = window.__pwSelectedSite || '';
+        const allCreds = S.credentials || [];
+        const groups = {};
+        allCreds.forEach(c => {
+          const dom = normPwDomain(c.site);
+          if (!groups[dom]) groups[dom] = [];
+          groups[dom].push(c);
+        });
+        const sortedDoms = Object.keys(groups).sort((a, b) => a.localeCompare(b));
+        const filteredDoms = pwQuery
+          ? sortedDoms.filter(dom => dom.includes(pwQuery) || groups[dom].some(c =>
+              (c.site || '').toLowerCase().includes(pwQuery) ||
+              (c.username || '').toLowerCase().includes(pwQuery) ||
+              (c.note || '').toLowerCase().includes(pwQuery)
+            ))
+          : sortedDoms;
+
+        let vaultHtml = '';
+        if (selDom && groups[selDom]) {
+          const items = groups[selDom];
+          const fav = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(selDom)}&sz=64`;
+          vaultHtml = `<div class="cs-card" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+            <div class="row-between" style="flex-wrap:wrap;gap:8px;padding-bottom:8px;border-bottom:1px solid var(--surface-high);">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <button class="pill-btn soft" style="padding:6px 11px;font-size:12px;" onclick="window.__pwSelectedSite='';window.__lastCsHtml='';renderChromeSettings()">← Volver</button>
+                <div style="width:32px;height:32px;border-radius:8px;background:var(--surface-muted);display:grid;place-items:center;overflow:hidden;">
+                  <img src="${fav}" style="width:22px;height:22px;object-fit:contain;" onerror="this.style.display='none'" />
+                </div>
+                <div>
+                  <div style="font-size:15px;font-weight:700;">${escapeHtml(prettySiteName(selDom))}</div>
+                  <div style="font-size:11.5px;color:var(--text-muted);">${escapeHtml(selDom)} · ${items.length} ${items.length === 1 ? 'cuenta guardada' : 'cuentas guardadas'}</div>
+                </div>
+              </div>
+            </div>
+            ${items.map(c => `
+              <div class="cs-row" style="padding:10px 12px;border-radius:12px;background:var(--surface-muted);align-items:center;gap:10px;">
+                <div class="cs-row-main">
+                  <div class="cs-row-title" style="font-size:13.5px;">${escapeHtml(c.username)}</div>
+                  <div class="cs-row-sub">${escapeHtml(c.site)} · <span id="pwMask_${c.id}" data-pw="${escapeHtml(c.password)}" style="font-family:monospace;">••••••••</span></div>
+                </div>
+                <div class="seg-row" style="flex-wrap:wrap;">
+                  <button class="pill-btn soft" style="padding:5px 10px;font-size:11.5px;" onclick="var el=document.getElementById('pwMask_${c.id}');if(el)el.textContent=el.textContent==='••••••••'?(el.dataset.pw||''):'••••••••'">Ver</button>
+                  <button class="pill-btn soft" style="padding:5px 10px;font-size:11.5px;" onclick="navigator.clipboard&&navigator.clipboard.writeText(${JSON.stringify(c.username)})">Usuario</button>
+                  <button class="pill-btn soft" style="padding:5px 10px;font-size:11.5px;" onclick="navigator.clipboard&&navigator.clipboard.writeText(${JSON.stringify(c.password)})">Clave</button>
+                  <button class="pill-btn danger" style="padding:5px 10px;font-size:11.5px;" onclick="sendIpc('delete_cred',{id:'${c.id}'})">Borrar</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>`;
+        } else if (filteredDoms.length) {
+          vaultHtml = `<div class="cs-card">${filteredDoms.map(dom => {
+            const list = groups[dom];
+            const fav = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(dom)}&sz=64`;
+            return `<button class="cs-row clickable" onclick='window.__pwSelectedSite=${JSON.stringify(dom)};window.__lastCsHtml="";renderChromeSettings()'>
+              <div class="cs-row-ico" style="background:var(--surface-muted);border-radius:9px;width:34px;height:34px;display:grid;place-items:center;overflow:hidden;">
+                <img src="${fav}" style="width:22px;height:22px;object-fit:contain;" onerror="this.style.display='none'" />
+              </div>
+              <div class="cs-row-main">
+                <div class="cs-row-title">${escapeHtml(prettySiteName(dom))} <span style="font-weight:400;color:var(--text-muted);font-size:12px;">· ${escapeHtml(dom)}</span></div>
+                <div class="cs-row-sub">${list.length} ${list.length === 1 ? 'cuenta' : 'cuentas'} · ${escapeHtml(list.slice(0, 2).map(x => x.username).join(', '))}${list.length > 2 ? '…' : ''}</div>
+              </div>
+              ${ico.chevron}
+            </button>`;
+          }).join('')}</div>`;
+        } else {
+          vaultHtml = `<div class="cs-card"><div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">${allCreds.length ? 'Sin resultados para tu búsqueda' : 'Bóveda vacía'}</div><div class="cs-row-sub">${allCreds.length ? 'Prueba con otro sitio o correo' : 'Importa un CSV de Edge/Chrome/Firefox/Opera o agrega tus cuentas arriba'}</div></div></div></div>`;
+        }
+
         html += `<div class="cs-pane"><div class="cs-pane-title">Autocompletar y contraseñas</div>
         <div class="cs-card">
           <div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">Ofrecer guardar contraseñas</div><div class="cs-row-sub">Pregunta si quieres guardar tus credenciales al iniciar sesión</div></div><label class="sw"><input type="checkbox" ${S.offer_save_passwords ? 'checked' : ''} onchange="sendIpc('set_autofill_prefs',{offer_save_passwords:this.checked})" /><span></span></label></div>
           <div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">Autocompletar correos y contraseñas</div><div class="cs-row-sub">Muestra sugerencias flotantes al tocar campos de usuario o clave</div></div><label class="sw"><input type="checkbox" ${S.autofill_enabled ? 'checked' : ''} onchange="sendIpc('set_autofill_prefs',{autofill_enabled:this.checked})" /><span></span></label></div>
         </div>
+        <div class="cs-card" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+          <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+            <div style="font-size:13.5px;font-weight:700;">Sitios guardados (${sortedDoms.length} sitios · ${allCreds.length} cuentas)</div>
+            <button class="pill-btn soft" style="padding:6px 12px;font-size:12px;" onclick="sendIpc('import_passwords_csv')">Importar contraseñas (.csv)</button>
+          </div>
+          <input class="field" id="pwSearchBox" placeholder="Buscar por sitio web o correo (ej. google, gmail, discord)..." value="${escapeHtml(window.__pwSearchQuery || '')}" oninput="window.__pwSearchQuery=this.value;window.__pwSelectedSite='';window.__lastCsHtml='';renderChromeSettings();setTimeout(()=>{const b=document.getElementById('pwSearchBox');if(b){b.focus();b.selectionStart=b.selectionEnd=b.value.length;}},0);" />
+        </div>
+        ${vaultHtml}
         <div class="cs-card" style="padding:16px;display:flex;flex-direction:column;gap:10px;">
+          <div style="font-size:13px;font-weight:700;">Agregar contraseña manualmente</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
             <input class="field" id="pwSite" placeholder="Sitio (ej. google.com)" />
             <input class="field" id="pwUser" placeholder="Usuario o correo" />
@@ -4568,7 +4662,6 @@
             <button class="pill-btn" onclick="sendIpc('save_cred',{site:document.getElementById('pwSite').value,username:document.getElementById('pwUser').value,password:document.getElementById('pwPass').value})">Guardar credencial</button>
           </div>
         </div>
-        ${S.credentials.length ? `<div class="cs-card">${S.credentials.map(c => `<div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">${escapeHtml(c.site)}</div><div class="cs-row-sub">${escapeHtml(c.username)} · <span id="pwMask_${c.id}" data-pw="${escapeHtml(c.password)}">••••••••</span></div></div><div class="seg-row"><button class="pill-btn soft" onclick="var el=document.getElementById('pwMask_${c.id}');if(el)el.textContent=el.textContent==='••••••••'?(el.dataset.pw||''):'••••••••'">Ver</button><button class="pill-btn danger" onclick="sendIpc('delete_cred',{id:'${c.id}'})">Borrar</button></div></div>`).join('')}</div>` : `<div class="cs-card"><div class="cs-row"><div class="cs-row-ico">${ico.passwords}</div><div class="cs-row-main"><div class="cs-row-title">Bóveda vacía</div><div class="cs-row-sub">Agrega tus cuentas arriba o inicia sesión en cualquier web</div></div></div></div>`}
         </div>`;
       }
       if (sec === 'rewards' || sec === 'all') {
