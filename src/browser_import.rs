@@ -1,4 +1,4 @@
-use crate::models::{BookmarkItem, BrowserSubProfile, PersistedState, SavedCredential, UserProfile};
+use crate::models::{BookmarkItem, BrowserSubProfile, HistoryItem, PersistedState, SavedCredential, UserProfile};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -314,12 +314,14 @@ pub fn import_entire_browser(
 
     let mut sub_profiles: Vec<BrowserSubProfile> = Vec::new();
     let mut total_bm = 0usize;
+    let mut total_hist = 0usize;
     let mut primary_email = String::new();
 
     for (idx, d) in matching.iter().enumerate() {
+        let pdir = Path::new(&d.profile_dir);
         let mut sub_bms = Vec::new();
         let mut cnt = 0usize;
-        let bm_file = Path::new(&d.profile_dir).join("Bookmarks");
+        let bm_file = pdir.join("Bookmarks");
         if bm_file.exists() {
             if let Ok(raw) = fs::read_to_string(&bm_file) {
                 if let Ok(v) = serde_json::from_str::<Value>(&raw) {
@@ -331,6 +333,20 @@ pub fn import_entire_browser(
                 }
             }
         }
+        // Extract preferences (search engine, custom links / pinned sites, startup preference)
+        let (pref_engine, pref_pinned, pref_startup) = extract_chromium_preferences(pdir);
+        for pb in pref_pinned {
+            if !sub_bms.iter().any(|x| x.url.eq_ignore_ascii_case(&pb.url)) {
+                sub_bms.push(pb);
+                cnt += 1;
+            }
+        }
+        if idx == 0 && !pref_startup.is_empty() {
+            persisted.startup_mode = pref_startup;
+        }
+        // Extract unencrypted visited URLs from History / Top Sites / places.sqlite for omnibox suggestions
+        let sub_hist = extract_unencrypted_history_urls(pdir);
+        total_hist += sub_hist.len();
         total_bm += cnt;
         if primary_email.is_empty() && !d.email.is_empty() {
             primary_email = d.email.clone();
@@ -345,6 +361,8 @@ pub fn import_entire_browser(
             email: d.email.clone(),
             bookmarks: sub_bms,
             credentials: Vec::new(),
+            history: sub_hist,
+            search_engine: pref_engine,
             cookies_json: String::new(),
         });
     }
@@ -400,9 +418,113 @@ pub fn import_entire_browser(
         persisted.show_bookmarks_bar = true;
     }
     format!(
-        "Perfil único '{browser}' creado con {} sub-perfil(es) y {total_bm} marcadores activos.",
+        "Perfil único '{browser}' creado con {} sub-perfil(es), {total_bm} marcadores y {total_hist} sitios visitados.",
         matching.len()
     )
+}
+
+fn extract_chromium_preferences(profile_dir: &Path) -> (String, Vec<BookmarkItem>, String) {
+    let mut engine = String::new();
+    let mut pinned = Vec::new();
+    let mut startup = String::new();
+    if let Ok(raw) = fs::read_to_string(profile_dir.join("Preferences")) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if let Some(se_url) = v["default_search_provider_data"]["template_url_data"]["url"].as_str() {
+                let low = se_url.to_lowercase();
+                if low.contains("bing.com") {
+                    engine = "bing".into();
+                } else if low.contains("duckduckgo.com") {
+                    engine = "duckduckgo".into();
+                } else if low.contains("google.com") {
+                    engine = "google".into();
+                } else if low.contains("yahoo.com") {
+                    engine = "yahoo".into();
+                }
+            }
+            if let Some(r) = v["session"]["restore_on_startup"].as_u64() {
+                startup = if r == 1 { "continue".into() } else { "new_tab".into() };
+            }
+            if let Some(links) = v["custom_links"]["list"].as_array() {
+                for l in links {
+                    if let Some(u) = l["url"].as_str() {
+                        if u.starts_with("http://") || u.starts_with("https://") {
+                            let title = l["title"].as_str().unwrap_or(u).to_string();
+                            let host = u.split("://").nth(1).unwrap_or("").split('/').next().unwrap_or("");
+                            pinned.push(BookmarkItem {
+                                title,
+                                url: u.to_string(),
+                                favicon: format!("https://www.google.com/s2/favicons?domain={host}&sz=64"),
+                                folder: String::new(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (engine, pinned, startup)
+}
+
+/// Safely extracts unencrypted visited https:// URLs from browser History / Top Sites / places.sqlite
+/// (standard unencrypted browsing history used for URL bar suggestions).
+fn extract_unencrypted_history_urls(profile_dir: &Path) -> Vec<HistoryItem> {
+    let mut out = Vec::new();
+    let candidates = [
+        profile_dir.join("Top Sites"),
+        profile_dir.join("History"),
+        profile_dir.join("places.sqlite"),
+    ];
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    for src in candidates {
+        if !src.exists() {
+            continue;
+        }
+        let tmp = std::env::temp_dir().join(format!("parrot_hist_scan_{}_{}.tmp", ts, out.len()));
+        if fs::copy(&src, &tmp).is_err() {
+            continue;
+        }
+        if let Ok(bytes) = fs::read(&tmp) {
+            // Limit scan to first 4 MB for fast, low-RAM import
+            let slice = &bytes[..bytes.len().min(4 * 1024 * 1024)];
+            let mut i = 0usize;
+            while i + 8 < slice.len() && out.len() < 160 {
+                if &slice[i..i + 8] == b"https://" {
+                    let mut j = i + 8;
+                    while j < slice.len() && (j - i) < 180 {
+                        let b = slice[j];
+                        if b.is_ascii_graphic() && b != b'"' && b != b'\'' && b != b'<' && b != b'>' && b != b'\\' {
+                            j += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if let Ok(u) = std::str::from_utf8(&slice[i..j]) {
+                        let clean = u.trim_end_matches(['.', ',', ';', ')']);
+                        if clean.len() > 11 && !clean.contains("googleusercontent") && !clean.contains("gstatic") && !clean.contains("favicon") {
+                            if let Some(host) = clean.split("://").nth(1).and_then(|s| s.split('/').next()) {
+                                if host.contains('.') && !out.iter().any(|h: &HistoryItem| h.url.eq_ignore_ascii_case(clean)) {
+                                    out.push(HistoryItem {
+                                        title: host.to_string(),
+                                        url: clean.to_string(),
+                                        timestamp: ts,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    i = j;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        let _ = fs::remove_file(&tmp);
+    }
+    out
 }
 
 /// Applies the active profile + active sub-profile ("all" or specific sub-profile A/B/C)
@@ -436,9 +558,14 @@ pub fn apply_active_profile_view(persisted: &mut PersistedState) -> Vec<Portable
 
     let mut merged_bms: Vec<BookmarkItem> = Vec::new();
     let mut merged_creds: Vec<SavedCredential> = Vec::new();
+    let mut merged_hist: Vec<HistoryItem> = Vec::new();
     let mut merged_cookies: Vec<PortableCookie> = Vec::new();
+    let mut chosen_engine = String::new();
 
     for sp in selected {
+        if chosen_engine.is_empty() && !sp.search_engine.is_empty() {
+            chosen_engine = sp.search_engine.clone();
+        }
         for bm in &sp.bookmarks {
             if !merged_bms.iter().any(|x| x.url.eq_ignore_ascii_case(&bm.url)) {
                 merged_bms.push(bm.clone());
@@ -449,6 +576,11 @@ pub fn apply_active_profile_view(persisted: &mut PersistedState) -> Vec<Portable
                 merged_creds.push(cr.clone());
             }
         }
+        for hi in &sp.history {
+            if !merged_hist.iter().any(|x| x.url.eq_ignore_ascii_case(&hi.url)) {
+                merged_hist.push(hi.clone());
+            }
+        }
         if !sp.cookies_json.trim().is_empty() {
             if let Ok(ck) = serde_json::from_str::<Vec<PortableCookie>>(&sp.cookies_json) {
                 merged_cookies.extend(ck);
@@ -456,9 +588,17 @@ pub fn apply_active_profile_view(persisted: &mut PersistedState) -> Vec<Portable
         }
     }
 
+    if !chosen_engine.is_empty() {
+        persisted.search_engine = chosen_engine;
+    }
     if !merged_bms.is_empty() {
         persisted.bookmarks = merged_bms;
         persisted.show_bookmarks_bar = true;
+    }
+    for hi in merged_hist {
+        if !persisted.history.iter().any(|x| x.url.eq_ignore_ascii_case(&hi.url)) {
+            persisted.history.push(hi);
+        }
     }
     for cr in merged_creds {
         if !persisted.credentials.iter().any(|x| x.site.eq_ignore_ascii_case(&cr.site) && x.username.eq_ignore_ascii_case(&cr.username)) {

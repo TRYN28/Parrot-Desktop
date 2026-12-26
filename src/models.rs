@@ -155,6 +155,10 @@ pub struct BrowserSubProfile {
     #[serde(default)]
     pub credentials: Vec<SavedCredential>,
     #[serde(default)]
+    pub history: Vec<HistoryItem>,
+    #[serde(default)]
+    pub search_engine: String,
+    #[serde(default)]
     pub cookies_json: String,
 }
 
