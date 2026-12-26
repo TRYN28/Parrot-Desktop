@@ -4454,6 +4454,36 @@
           <button class="cs-row clickable" onclick="sendIpc('navigate',{input:'https://login.live.com'})"><div class="cs-row-ico">${ico.profiles}</div><div class="cs-row-main"><div class="cs-row-title">Iniciar sesión con Microsoft</div><div class="cs-row-sub">Conecta tu cuenta para sincronizar perfil y Microsoft Rewards</div></div>${ico.chevron}</button>
         </div>
         <div class="cs-card" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+          <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+            <div>
+              <div style="font-size:14px;font-weight:700;">Importar y exportar sesiones, cookies y perfiles</div>
+              <div style="font-size:12px;color:var(--text-muted);">Compatible con Chrome, Edge, Chromium, Brave, Vivaldi, Firefox, Opera, Opera GX y Opera Mini</div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="pill-btn muted" onclick="sendIpc('scan_browsers')">Re-escanear</button>
+              <button class="pill-btn muted" onclick="sendIpc('import_custom_browser_dir')">Otra carpeta...</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <button class="pill-btn" onclick="sendIpc('import_session_cookies')">Importar cookies / sesión (.json o cookies.txt)</button>
+            <button class="pill-btn soft" onclick="sendIpc('export_session_cookies')">Exportar sesión y cookies de Parrot (.json)</button>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-muted);line-height:1.45;">
+            Para transferir sesiones activas (Google, YouTube, Discord, etc.) desde Chrome, Edge, Firefox, Opera, Opera GX u Opera Mini, exporta tus cookies en formato <b>JSON</b> o <b>cookies.txt</b> e impórtalas aquí (se inyectan de forma nativa con soporte HttpOnly y Secure).
+          </div>
+          ${(S.detected_browsers || []).length ? `<div style="display:flex;flex-direction:column;gap:6px;margin-top:2px;">
+            ${(S.detected_browsers || []).map(b => `
+              <div class="cs-row" style="padding:8px 10px;border-radius:10px;background:var(--surface-muted);">
+                <div class="cs-row-main">
+                  <div class="cs-row-title" style="font-size:13px;">${escapeHtml(b.browser)} · ${escapeHtml(b.profile_name)}</div>
+                  <div class="cs-row-sub">${b.email ? escapeHtml(b.email) : 'Perfil local'}${b.has_bookmarks ? ' · Marcadores' : ''}${b.has_cookies ? ' · Cookies detectadas' : ''}</div>
+                </div>
+                <button class="pill-btn soft" style="padding:6px 12px;font-size:12px;" onclick='sendIpc("import_browser_profile",${JSON.stringify({ browser: b.browser, profile_name: b.profile_name, email: b.email, profile_dir: b.profile_dir })})'>Importar perfil</button>
+              </div>
+            `).join('')}
+          </div>` : `<div style="font-size:12px;color:var(--text-muted);">No se detectaron otros perfiles automáticamente. Usa "Otra carpeta..." o importa un archivo JSON / cookies.txt.</div>`}
+        </div>
+        <div class="cs-card" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
           <div class="row-between">
             <div>
               <div style="font-size:14px;font-weight:700;">Control Remoto desde Parrot Android</div>

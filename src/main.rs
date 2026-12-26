@@ -2,6 +2,7 @@
 #![recursion_limit = "512"]
 
 mod adblock_native;
+mod browser_import;
 mod extensions;
 mod models;
 mod remote;
@@ -121,6 +122,7 @@ struct RuntimeState {
     available_update: Option<AppUpdateInfo>,
     update_check_status: String,
     update_progress: Option<(u32, String)>,
+    detected_browsers: Vec<browser_import::DetectedBrowserProfile>,
     pending_cred_prompt: Option<PendingCredentialPrompt>,
     external_app_prompt: Option<ExternalAppPrompt>,
     dismissed_app_hosts: Vec<String>,
@@ -1810,6 +1812,7 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "available_update": state.available_update,
         "update_check_status": state.update_check_status,
         "update_progress": state.update_progress.as_ref().map(|(pct, detail)| json!({ "pct": pct, "detail": detail })),
+        "detected_browsers": state.detected_browsers,
         "is_fullscreen": state.is_fullscreen,
         "pending_cred_prompt": state.pending_cred_prompt,
         "external_app_prompt": state.external_app_prompt,
@@ -2046,6 +2049,7 @@ fn main() {
         available_update: None,
         update_check_status: String::new(),
         update_progress: None,
+        detected_browsers: browser_import::scan_installed_browsers(),
         pending_cred_prompt: None,
         external_app_prompt: None,
         dismissed_app_hosts: vec![],
@@ -4408,6 +4412,118 @@ fn main() {
                                     }
                                     None => {
                                         let _ = proxy.send_event(UserEvent::Toast("El archivo seleccionado no es un respaldo válido de Parrot.".into()));
+                                    }
+                                }
+                            }
+                        }
+                        "scan_browsers" => {
+                            let found = browser_import::scan_installed_browsers();
+                            let count = found.len();
+                            let mut st = state.lock().unwrap();
+                            st.detected_browsers = found;
+                            st.status_message = Some(format!("Se detectaron {count} perfiles de navegadores instalados."));
+                        }
+                        "import_browser_profile" => {
+                            let browser = v["browser"].as_str().unwrap_or("Navegador").to_string();
+                            let pname = v["profile_name"].as_str().unwrap_or("Principal").to_string();
+                            let email = v["email"].as_str().unwrap_or("").to_string();
+                            let dir = PathBuf::from(v["profile_dir"].as_str().unwrap_or(""));
+                            if dir.exists() {
+                                let mut st = state.lock().unwrap();
+                                let msg = browser_import::import_browser_profile_data(
+                                    &browser,
+                                    &pname,
+                                    &email,
+                                    &dir,
+                                    &mut st.persisted,
+                                );
+                                save_persisted(&paths.state_file, &st.persisted);
+                                st.status_message = Some(msg);
+                            }
+                        }
+                        "import_custom_browser_dir" => {
+                            if let Some(dir) = rfd::FileDialog::new()
+                                .set_title("Seleccionar carpeta de perfil (Chrome, Edge, Opera, Opera Mini, Opera GX, Firefox, Chromium)")
+                                .pick_folder()
+                            {
+                                let folder_name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("Personalizado").to_string();
+                                let mut st = state.lock().unwrap();
+                                let msg = browser_import::import_browser_profile_data(
+                                    "Otro navegador",
+                                    &folder_name,
+                                    "",
+                                    &dir,
+                                    &mut st.persisted,
+                                );
+                                save_persisted(&paths.state_file, &st.persisted);
+                                st.status_message = Some(msg);
+                            }
+                        }
+                        "export_session_cookies" => {
+                            let dest = rfd::FileDialog::new()
+                                .set_title("Exportar sesión y cookies de Parrot")
+                                .set_file_name("Parrot-Session-Cookies.json")
+                                .add_filter("Sesión y Cookies JSON", &["json"])
+                                .save_file();
+                            if let Some(dest) = dest {
+                                let (tid, persisted_snap) = {
+                                    let st = state.lock().unwrap();
+                                    (st.active_tab_id.clone(), st.persisted.clone())
+                                };
+                                let wv_ref = tab_webviews.get(&tid).unwrap_or(&shell_wv);
+                                match browser_import::export_parrot_session_file(wv_ref, &persisted_snap, &dest) {
+                                    Ok(cnt) => {
+                                        let _ = proxy.send_event(UserEvent::Toast(format!(
+                                            "Sesión exportada ({cnt} cookies, perfiles y marcadores) en {}",
+                                            dest.display()
+                                        )));
+                                    }
+                                    Err(e) => {
+                                        let _ = proxy.send_event(UserEvent::Toast(e));
+                                    }
+                                }
+                            }
+                        }
+                        "import_session_cookies" => {
+                            if let Some(src) = rfd::FileDialog::new()
+                                .set_title("Importar cookies / sesión (JSON o Netscape cookies.txt)")
+                                .add_filter("Cookies y Sesiones (JSON / TXT)", &["json", "txt"])
+                                .pick_file()
+                            {
+                                match browser_import::parse_cookies_file(&src) {
+                                    Ok((cookies, maybe_bundle)) => {
+                                        let tid = state.lock().unwrap().active_tab_id.clone();
+                                        let wv_ref = tab_webviews.get(&tid).unwrap_or(&shell_wv);
+                                        match browser_import::inject_cookies_into_webview(wv_ref, &cookies) {
+                                            Ok(added) => {
+                                                if let Some(bundle) = maybe_bundle {
+                                                    let mut st = state.lock().unwrap();
+                                                    for p in bundle.profiles {
+                                                        if !st.persisted.profiles.iter().any(|x| x.id == p.id || (!p.email.is_empty() && x.email.eq_ignore_ascii_case(&p.email))) {
+                                                            st.persisted.profiles.push(p);
+                                                        }
+                                                    }
+                                                    for b in bundle.bookmarks {
+                                                        if !st.persisted.bookmarks.iter().any(|x| x.url.eq_ignore_ascii_case(&b.url)) {
+                                                            st.persisted.bookmarks.push(b);
+                                                        }
+                                                    }
+                                                    save_persisted(&paths.state_file, &st.persisted);
+                                                }
+                                                if let Some(active_wv) = tab_webviews.get(&tid) {
+                                                    let _ = active_wv.evaluate_script("location.reload();");
+                                                }
+                                                let _ = proxy.send_event(UserEvent::Toast(format!(
+                                                    "Se importaron {added} cookies/sesiones directamente en Parrot."
+                                                )));
+                                            }
+                                            Err(e) => {
+                                                let _ = proxy.send_event(UserEvent::Toast(e));
+                                            }
+                                        }
+                                    }
+                                    Err(e) => {
+                                        let _ = proxy.send_event(UserEvent::Toast(e));
                                     }
                                 }
                             }

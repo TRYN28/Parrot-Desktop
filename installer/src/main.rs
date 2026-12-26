@@ -14,7 +14,7 @@ use tao::window::WindowBuilder;
 use wry::WebViewBuilder;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-const APP_VERSION: &str = "2.5.1";
+const APP_VERSION: &str = "2.6.0";
 
 static LOGO_PNG: &[u8] = include_bytes!("../../assets/parrot_logo.png");
 static HERO_JPG: &[u8] = include_bytes!("../../assets/installer_hero.jpg");
