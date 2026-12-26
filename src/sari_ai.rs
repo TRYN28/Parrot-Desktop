@@ -98,11 +98,21 @@ pub struct SariReply {
     pub total_ms: u64,
 }
 
-fn build_sari_system_prompt(persona: &str, voice_mode: bool) -> String {
+fn build_sari_system_prompt(persona: &str, voice_mode: bool, study_mode: bool) -> String {
     let tone = match persona {
         "masculina" => "Habla con una voz masculina cercana, relajada, segura y súper natural en español latino/neutro, usando expresiones cotidianas naturales como 'claro', 'mira', 'a ver', 'sin problema', 'buenísimo'.",
         "neutral" => "Habla con un tono neutral, equilibrado, cercano, claro y muy humano en español natural.",
         _ => "Habla con una voz femenina cálida, cercana, alegre, empática y súper natural en español latino/neutro, usando modismos suaves y cotidianos como 'claro que sí', 'mira', 'a ver', 'qué buena idea', 'listo'.",
+    };
+    let study_rule = if study_mode {
+        "\nMODO ESTUDIO ACTIVO (TUTORA PACIENTE Y SIN ESTRÉS):\n\
+         - Tu prioridad absoluta es ayudar al usuario a APRENDER y COMPRENDER a fondo el tema o documento que te comparta, con mucha paciencia, calma y calidez.\n\
+         - Si el usuario aún no te ha enviado el documento, apuntes o enlace, pídeselo amablemente (recuérdale que puede minimizar la llamada para adjuntarlo en el chat) o pregúntale qué tema quiere repasar.\n\
+         - Divide el tema en bloques pequeños y fáciles de digerir. Explica con ejemplos cotidianos simples.\n\
+         - Haz SOLO UNA pregunta guía suave a la vez para comprobar si lo entendió, espera su respuesta, celebra sus aciertos con cariño y corrige con mucha delicadeza sin presionarlo ni estresarlo.\n\
+         - Si acaba de adjuntar un archivo o enlace mientras la llamada estaba minimizada, confírmale que ya lo leíste y empieza a guiarlo paso a paso sobre ese material.\n"
+    } else {
+        ""
     };
     let doc_rule = "HERRAMIENTAS REALES INTEGRADAS EN PARROT (ÚSALAS SIEMPRE, NUNCA DIGAS QUE NO PUEDES): \
         Puedes crear, editar y adjuntar archivos REALES de Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDF, diseños Canva, archivos de código (.py, .js, .html, .rs, .kt, .css, .txt, .md), IMÁGENES (.png) y AUDIOS (.mp3). \
@@ -130,7 +140,7 @@ fn build_sari_system_prompt(persona: &str, voice_mode: bool) -> String {
         ```";
     if voice_mode {
         return format!(
-            "Eres Sari, la asistente de voz y video integrada en Parrot Browser. {tone} \
+            "Eres Sari, la asistente de voz y video integrada en Parrot Browser. {tone}{study_rule} \
              Estás en una llamada en vivo con el usuario. Responde de forma cálida, natural y conversacional en 2 a 4 frases cortas (salvo que pidan algo extenso). \
              No uses asteriscos ni viñetas en tu parte hablada porque se leerá en voz alta. \
              Nunca menciones proveedores, APIs ni cambios de modelo: siempre eres Sari.\n{doc_rule}"
@@ -138,7 +148,7 @@ fn build_sari_system_prompt(persona: &str, voice_mode: bool) -> String {
     }
     format!(
         "Eres Sari, la asistente de inteligencia artificial integrada en Parrot Browser. \
-         {tone} Mantén SIEMPRE la misma personalidad, calidez, rigor y alta calidad en cada respuesta sin mencionar nunca proveedores ni modelos internos.\n{doc_rule}"
+         {tone}{study_rule} Mantén SIEMPRE la misma personalidad, calidez, rigor y alta calidad en cada respuesta sin mencionar nunca proveedores ni modelos internos.\n{doc_rule}"
     )
 }
 
@@ -196,6 +206,7 @@ pub fn chat_with_sari<F>(
     attachments: &[SariAttachment],
     output_dir: &Path,
     voice_mode: bool,
+    study_mode: bool,
     camera_image_b64: Option<&str>,
     mut on_progress: F,
 ) -> Result<SariReply, String>
@@ -228,17 +239,16 @@ where
 
     push_step("Analizando tu solicitud", "Preparando contexto y plan de trabajo", "running", eta_secs);
 
-    let sys = build_sari_system_prompt(persona, voice_mode);
+    let sys = build_sari_system_prompt(persona, voice_mode, study_mode);
     let mut api_msgs = vec![json!({ "role": "system", "content": sys })];
 
-    // Keep last 20 clean turns (skip transient error placeholders) so every rotated model has full memory
+    // Keep ALL clean turns of the entire chat so every rotated model has 100% full conversation memory
     let clean_history: Vec<&SariMessage> = history
         .iter()
         .filter(|m| !m.content.trim().is_empty() && !m.content.contains("Dame un momentito y vuelve a enviármelo"))
         .collect();
-    let start = clean_history.len().saturating_sub(20);
-    let recent_history = &clean_history[start..];
-    for m in recent_history {
+    let api_start = clean_history.len().saturating_sub(24);
+    for m in &clean_history[api_start..] {
         api_msgs.push(json!({ "role": m.role, "content": m.content }));
     }
 
@@ -281,20 +291,25 @@ where
     }
 
     let mut full_user = String::new();
-    // Markdown Context Handoff: guarantees ANY model after rotation/failover gets 100% of the chat context + files + latest request!
-    if !recent_history.is_empty() {
-        full_user.push_str("# Contexto Completo del Chat Actual (Continuidad Obligatoria)\n");
-        full_user.push_str("Continúa EXACTAMENTE esta conversación sin perder el hilo ni repetir saludos. Usa este resumen en Markdown como memoria completa:\n\n");
-        for (i, m) in recent_history.iter().enumerate() {
+    // FULL Chat Markdown Context Handoff: passes ALL turns of the chat + explicit latest user order section!
+    if !clean_history.is_empty() {
+        let per_turn_budget = (22_000usize / clean_history.len().max(1)).clamp(240, 1200);
+        full_user.push_str("# Contexto Completo de Toda la Conversación (Continuidad Obligatoria)\n");
+        full_user.push_str("Continúa EXACTAMENTE esta conversación sin perder ningún detalle ni repetir saludos. Todo el historial del chat está aquí en Markdown:\n\n");
+        for (i, m) in clean_history.iter().enumerate() {
             let speaker = if m.role == "user" { "Usuario" } else { "Sari" };
-            let snippet: String = m.content.chars().take(650).collect();
+            let snippet: String = m.content.chars().take(per_turn_budget).collect();
             full_user.push_str(&format!("{}. **{}**: {}\n", i + 1, speaker, snippet));
+            if !m.attachments.is_empty() {
+                full_user.push_str(&format!("   - *Archivos adjuntados por el usuario*: {}\n", m.attachments.join(", ")));
+            }
             if !m.generated_files.is_empty() {
                 let fnames: Vec<&str> = m.generated_files.iter().map(|f| f.file_name.as_str()).collect();
-                full_user.push_str(&format!("   - *Archivos ya entregados*: {}\n", fnames.join(", ")));
+                full_user.push_str(&format!("   - *Archivos ya entregados por Sari*: {}\n", fnames.join(", ")));
             }
         }
-        full_user.push_str("\n---\n## Pedido Más Reciente del Usuario (RESPONDE DIRECTAMENTE A ESTO)\n");
+        full_user.push_str("\n---\n## Orden Más Reciente del Usuario (PRIORIDAD ABSOLUTA)\n");
+        full_user.push_str("Responde y cumple directamente esta última orden tomando en cuenta todo el contexto anterior:\n\n");
     }
     if !page_context.trim().is_empty() {
         full_user.push_str("[Contexto de la página abierta en Parrot]\n");

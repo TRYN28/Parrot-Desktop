@@ -1717,7 +1717,7 @@ fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect, Rect) {
         .tabs
         .iter()
         .find(|t| t.id == state.active_tab_id)
-        .map(|t| t.url == "parrot://settings" || t.url == "parrot://newtab" || t.url == "parrot://downloads")
+        .map(|t| t.url == "parrot://settings" || t.url == "parrot://newtab" || t.url == "parrot://downloads" || t.url == "parrot://sari")
         .unwrap_or(false);
     let full_shell = state.overlay != "none" || state.menu_open || is_internal_tab;
     let top_h = if state.is_fullscreen && !full_shell {
@@ -2181,7 +2181,7 @@ fn main() {
         let ua_prof = st.persisted.ua_profile.clone();
         let text_zoom = st.persisted.text_zoom;
         for t in &mut st.tabs {
-            let is_internal = t.url == "parrot://newtab" || t.url == "parrot://settings" || t.url == "parrot://downloads";
+            let is_internal = t.url == "parrot://newtab" || t.url == "parrot://settings" || t.url == "parrot://downloads" || t.url == "parrot://sari";
             if t.id != active_id {
                 t.is_sleeping = true;
                 continue;
@@ -2251,7 +2251,7 @@ fn main() {
                         .find(|t| t.id == st.active_tab_id)
                         .map(|t| t.url.clone())
                         .unwrap_or_default();
-                    let is_internal_tab = active_url == "parrot://settings" || active_url == "parrot://newtab" || active_url == "parrot://downloads";
+                    let is_internal_tab = active_url == "parrot://settings" || active_url == "parrot://newtab" || active_url == "parrot://downloads" || active_url == "parrot://sari";
                     let hide_tabs = st.overlay != "none" || is_internal_tab;
                     let split_id = st.split_tab_id.clone().filter(|sid| sid != &st.active_tab_id && tab_webviews.contains_key(sid));
                     let phys = window.inner_size();
@@ -2532,7 +2532,7 @@ fn main() {
                                 let st = state.lock().unwrap();
                                 let is_internal = st.tabs.iter()
                                     .find(|t| t.id == st.active_tab_id)
-                                    .map(|t| t.url == "parrot://settings" || t.url == "parrot://newtab" || t.url == "parrot://downloads")
+                                    .map(|t| t.url == "parrot://settings" || t.url == "parrot://newtab" || t.url == "parrot://downloads" || t.url == "parrot://sari")
                                     .unwrap_or(false);
                                 (st.active_tab_id.clone(), st.overlay != "none" || st.menu_open || is_internal)
                             };
@@ -4159,7 +4159,7 @@ fn main() {
                                     }
                                 };
                                 if let Some((dup, ua, tr, zoom)) = dup_opt {
-                                    if dup.url != "parrot://settings" && dup.url != "parrot://newtab" && dup.url != "parrot://downloads" {
+                                    if dup.url != "parrot://settings" && dup.url != "parrot://newtab" && dup.url != "parrot://downloads" && dup.url != "parrot://sari" {
                                         if let Some(wv) = create_tab_webview(&window, &dup, &ua, &paths, proxy.clone(), tr) {
                                             let _ = wv.zoom(zoom as f64 / 100.0);
                                             tab_webviews.insert(new_id, wv);
@@ -5106,10 +5106,37 @@ fn main() {
                                 let _ = p.send_event(UserEvent::SariTtsReady(b64));
                             });
                         }
+                        "open_sari_tab" => {
+                            let mut st = state.lock().unwrap();
+                            st.overlay = "none".into();
+                            st.menu_open = false;
+                            if let Some(existing) = st.tabs.iter().find(|t| t.url == "parrot://sari").map(|t| t.id.clone()) {
+                                st.active_tab_id = existing;
+                            } else {
+                                let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(1);
+                                let id = format!("tab-sari-{ts}");
+                                st.tabs.push(BrowserTab {
+                                    id: id.clone(),
+                                    title: "Sari AI".into(),
+                                    url: "parrot://sari".into(),
+                                    is_incognito: false,
+                                    is_desktop: false,
+                                    is_loading: false,
+                                    is_pinned: false,
+                                    is_muted: false,
+                                    is_sleeping: false,
+                                    is_playing_audio: false,
+                                    favicon: String::new(),
+                                    group_id: None,
+                                });
+                                st.active_tab_id = id;
+                            }
+                        }
                         "sari_send" => {
                             let prompt = v["text"].as_str().unwrap_or("").trim().to_string();
                             let include_page = v["include_page"].as_bool().unwrap_or(false);
                             let voice_mode = v["voice_mode"].as_bool().unwrap_or(false);
+                            let study_mode = v["study_mode"].as_bool().unwrap_or(false);
                             let camera_img = v["camera_image"].as_str().map(|s| s.to_string()).filter(|s| !s.is_empty());
                             if !prompt.is_empty() {
                                 let (hist_snap, atts_snap, persona, page_ctx) = {
@@ -5150,6 +5177,7 @@ fn main() {
                                         &atts_snap,
                                         &out_dir,
                                         voice_mode,
+                                        study_mode,
                                         camera_img.as_deref(),
                                         |lbl, steps, eta| {
                                             let _ = p_prog.send_event(UserEvent::SariWorkProgress(lbl, steps, eta));

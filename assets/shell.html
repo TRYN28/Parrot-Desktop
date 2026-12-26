@@ -2335,7 +2335,7 @@
       <div class="toolbar-sep"></div>
       <button class="profile-avatar-btn" id="btnProfile" title="Perfil y sincronización"
         style="background:#3A6B88;">P</button>
-      <button class="icon-btn sq" id="btnSariToolbar" title="Sari AI · Asistente inteligente" onclick="openOverlay('sari')"
+      <button class="icon-btn sq" id="btnSariToolbar" title="Sari AI · Abrir en nueva pestaña" onclick="sendIpc('open_sari_tab')"
         style="background:transparent;padding:0;width:34px;height:34px;display:grid;place-items:center;">
         <img src="data:image/png;base64,__SARI_LOGO_B64__" alt="Sari AI"
           style="width:26px;height:26px;border-radius:50%;filter:drop-shadow(1.5px 2px 3px rgba(0,0,0,0.48));" />
@@ -4160,6 +4160,15 @@
         wlBtn.textContent = isWl ? ('Reanudar en ' + curHost) : (curHost ? ('Pausar en ' + curHost) : 'Pausar en este sitio');
       }
       if (document.getElementById('readingHubMenu')?.classList.contains('open')) renderReadingHub();
+      const isSariTab = S.active_url === 'parrot://sari';
+      const ovRoot = document.getElementById('overlayRoot');
+      if (isSariTab && currentOverlay === 'none') {
+        currentOverlay = 'sari';
+        if (ovRoot) { ovRoot.classList.add('open'); ovRoot.classList.add('sari-full'); }
+      } else if (!isSariTab && currentOverlay === 'sari') {
+        currentOverlay = 'none';
+        if (ovRoot) { ovRoot.classList.remove('open'); ovRoot.classList.remove('sari-full'); }
+      }
       if (currentOverlay !== 'none') renderOverlay();
       const isSettingsTab = currentOverlay === 'none' && S.active_url === 'parrot://settings';
       const isDownloadsTab = currentOverlay === 'none' && S.active_url === 'parrot://downloads';
@@ -4871,6 +4880,8 @@
 
     // ==================== SARI AI VOICE & CALL ENGINE ====================
     let sariCallActive = false;
+    let sariCallMinimized = false;
+    let sariStudyMode = false;
     let sariCameraActive = false;
     let sariCameraStream = null;
     let sariAudioEl = null;
@@ -5161,7 +5172,7 @@
         const clean = finalTx.trim();
         if (autoSend && clean) {
           const camFrame = sariCaptureCameraFrame();
-          sendIpc('sari_send', { text: clean, include_page: sariIncludePage, voice_mode: true, camera_image: camFrame });
+          sendIpc('sari_send', { text: clean, include_page: sariIncludePage, voice_mode: true, study_mode: sariStudyMode, camera_image: camFrame });
           if (callSub && sariCallActive) callSub.textContent = 'Sari está respondiendo...';
         } else if (sariCallActive) {
           setTimeout(() => { if (sariCallActive && !window.speechSynthesis.speaking) sariStartMic(true); }, 550);
@@ -5191,13 +5202,30 @@
       renderOverlay();
     }
 
+    function sariToggleStudyMode() {
+      sariStudyMode = !sariStudyMode;
+      renderOverlay();
+      if (sariStudyMode && sariCallActive) {
+        const sub = document.getElementById('sariCallSub');
+        const greet = '¡Perfecto, activamos el Modo Estudio! Si quieres estudiar un documento o enlace, minimiza la llamada para mandármelo en el chat, o dime qué tema vamos a repasar hoy y vamos paso a paso sin estrés.';
+        if (sub) sub.textContent = greet;
+        sariSpeakText(greet, () => {
+          if (sariCallActive) sariStartMic(true);
+        });
+      }
+    }
+
     function sariToggleCall() {
       sariCallActive = !sariCallActive;
+      sariCallMinimized = false;
       if (sariCallActive) {
         if (window.speechSynthesis) window.speechSynthesis.cancel();
         renderOverlay();
         sariStartAudioVisualizer('sariVoiceOrb');
-        sariSpeakText('¡Hola! Soy Sari, qué gusto escucharte. Dime, ¿en qué te ayudo hoy?', () => {
+        const greet = sariStudyMode
+          ? '¡Hola! Soy Sari en Modo Estudio. Mándame tu documento minimizando la llamada o dime qué tema vamos a repasar hoy.'
+          : '¡Hola! Soy Sari, qué gusto escucharte. Dime, ¿en qué te ayudo hoy?';
+        sariSpeakText(greet, () => {
           if (sariCallActive) sariStartMic(true);
         });
       } else {
@@ -5214,7 +5242,7 @@
       const txt = (customText !== undefined ? customText : (inp ? inp.value : '')).trim();
       if (!txt) return;
       if (inp && customText === undefined) inp.value = '';
-      sendIpc('sari_send', { text: txt, include_page: !!(includePage || sariIncludePage), voice_mode: false });
+      sendIpc('sari_send', { text: txt, include_page: !!(includePage || sariIncludePage), voice_mode: sariCallActive, study_mode: sariStudyMode });
     }
 
     function renderOverlay() {
@@ -5241,16 +5269,20 @@
         const borderSub = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
         const sariImg = (sz) => `<img src="data:image/png;base64,__SARI_LOGO_B64__" style="width:${sz}px;height:${sz}px;border-radius:50%;flex-shrink:0;filter:drop-shadow(0 2px 6px rgba(124,58,237,0.35));"/>`;
 
-        if (sariCallActive) {
+        if (sariCallActive && !sariCallMinimized) {
           r.innerHTML = `
-          <div style="display:flex;flex-direction:column;height:100%;background:${isDark ? '#0D0D10' : '#FAFAFC'};color:${txtMain};align-items:center;justify-content:space-between;padding:28px 24px 36px;text-align:center;">
-            <div style="width:100%;max-width:680px;display:flex;align-items:center;justify-content:space-between;">
-              <div style="display:flex;align-items:center;gap:10px;">${sariImg(28)}<span style="font-weight:700;font-size:15px;">Sari · Modo Voz</span></div>
-              <select class="field" style="width:auto;padding:6px 10px;font-size:12px;border-radius:99px;background:${bgPill};color:${txtMain};border:none;" onchange="sendIpc('sari_set_persona',{persona:this.value})">
-                <option value="femenina" ${persona === 'femenina' ? 'selected' : ''}>Voz Femenina</option>
-                <option value="masculina" ${persona === 'masculina' ? 'selected' : ''}>Voz Masculina</option>
-                <option value="neutral" ${persona === 'neutral' ? 'selected' : ''}>Voz Neutral</option>
-              </select>
+          <div style="display:flex;flex-direction:column;height:100%;background:${isDark ? '#0D0D10' : '#FAFAFC'};color:${txtMain};align-items:center;justify-content:space-between;padding:24px 24px 34px;text-align:center;">
+            <div style="width:100%;max-width:740px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:10px;">${sariImg(28)}<span style="font-weight:700;font-size:15px;">Sari · ${sariStudyMode ? 'Modo Estudio' : 'Llamada en vivo'}</span></div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <button onclick="sariToggleStudyMode()" style="border:none;border-radius:99px;padding:7px 14px;font-size:12px;font-weight:700;cursor:pointer;background:${sariStudyMode ? '#7C3AED' : bgPill};color:${sariStudyMode ? '#fff' : txtMain};">🎓 Modo Estudio${sariStudyMode ? ': Activo' : ''}</button>
+                <button onclick="sariCallMinimized=true;renderOverlay()" title="Minimizar llamada para enviar archivos o links en el chat" style="border:none;border-radius:99px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;background:${bgPill};color:${txtMain};">▾ Minimizar al chat</button>
+                <select class="field" style="width:auto;padding:6px 10px;font-size:12px;border-radius:99px;background:${bgPill};color:${txtMain};border:none;" onchange="sendIpc('sari_set_persona',{persona:this.value})">
+                  <option value="femenina" ${persona === 'femenina' ? 'selected' : ''}>Voz Femenina</option>
+                  <option value="masculina" ${persona === 'masculina' ? 'selected' : ''}>Voz Masculina</option>
+                  <option value="neutral" ${persona === 'neutral' ? 'selected' : ''}>Voz Neutral</option>
+                </select>
+              </div>
             </div>
             <div style="display:flex;flex-direction:column;align-items:center;gap:20px;">
               ${sariCameraActive ? `
@@ -5400,7 +5432,14 @@
                 ${!sariSidebarOpen ? `${sariImg(24)}<span style="font-size:15.5px;font-weight:700;">Sari</span>` : ''}
               </div>
               <div style="display:flex;align-items:center;gap:8px;">
-                <button onclick="openOverlay('none')" style="border:none;background:${bgHover};color:${txtMain};border-radius:99px;padding:7px 14px;font-size:12.5px;font-weight:600;cursor:pointer;">Volver al navegador</button>
+                ${sariCallActive && sariCallMinimized ? `
+                  <div style="display:flex;align-items:center;gap:10px;padding:6px 12px;border-radius:99px;background:rgba(124,58,237,0.22);border:1px solid rgba(168,85,247,0.45);">
+                    <div class="sari-avatar-anim">${sariImg(20)}</div>
+                    <span style="font-size:12px;font-weight:700;color:#E9D5FF;">${sariStudyMode ? '🎓 Modo Estudio en llamada' : 'Llamada en curso'} · Envía archivos o links aquí</span>
+                    <button onclick="sariCallMinimized=false;renderOverlay()" style="border:none;border-radius:99px;background:#7C3AED;color:#fff;padding:4px 10px;font-size:11.5px;font-weight:700;cursor:pointer;">Expandir</button>
+                    <button onclick="sariToggleCall()" style="border:none;border-radius:99px;background:#EF4444;color:#fff;padding:4px 9px;font-size:11.5px;font-weight:700;cursor:pointer;">✕</button>
+                  </div>
+                ` : ''}
               </div>
             </header>
 
