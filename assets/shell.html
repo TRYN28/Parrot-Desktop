@@ -4391,7 +4391,8 @@
       if (sec === 'privacy' || sec === 'all') {
         html += `<div class="cs-pane"><div class="cs-pane-title">Privacidad y seguridad</div><div class="cs-card">
           <div class="cs-row"><div class="cs-row-ico">${ico.privacy}</div><div class="cs-row-main"><div class="cs-row-title">Bloqueador AdDock integrado</div><div class="cs-row-sub">Bloquea anuncios, pop-ups y rastreadores</div></div><label class="sw"><input type="checkbox" ${S.adblock_enabled ? 'checked' : ''} onchange="sendIpc('set_adblock',{enabled:this.checked})" /><span></span></label></div>
-          <button class="cs-row clickable" onclick="sendIpc('export_backup')"><div class="cs-row-ico">${ico.privacy}</div><div class="cs-row-main"><div class="cs-row-title">Respaldo de configuración JSON</div><div class="cs-row-sub">Exporta tus marcadores, contraseñas y preferencias</div></div>${ico.chevron}</button>
+          <button class="cs-row clickable" onclick="sendIpc('export_backup')"><div class="cs-row-ico">${ico.privacy}</div><div class="cs-row-main"><div class="cs-row-title">Exportar respaldo de datos (JSON)</div><div class="cs-row-sub">Guarda una copia de tus perfiles, marcadores, contraseñas y ajustes</div></div>${ico.chevron}</button>
+          <button class="cs-row clickable" onclick="sendIpc('import_backup')"><div class="cs-row-ico">${ico.privacy}</div><div class="cs-row-main"><div class="cs-row-title">Restaurar desde archivo de respaldo (JSON)</div><div class="cs-row-sub">Recupera tus perfiles, marcadores, contraseñas y preferencias guardadas</div></div>${ico.chevron}</button>
         </div>
         <div class="cs-card" style="padding:14px 16px;display:flex;flex-direction:column;gap:8px;">
           <div style="font-size:14px;font-weight:700;">Borrar datos de navegación (Chrome / Edge)</div>

@@ -1886,6 +1886,7 @@ fn main() {
     }
 
     let paths = AppPaths::new();
+    setup_persistent_webview2_profile(&paths);
     extensions::install_bundled_addocks(&paths.extensions_dir);
     let bg_dir = paths.state_file.parent().unwrap_or(std::path::Path::new(".")).to_path_buf();
     let bg_port = ensure_bg_media_server(bg_dir);
@@ -4332,12 +4333,38 @@ fn main() {
                         }
                         "export_backup" => {
                             let st = state.lock().unwrap();
-                            let out = paths.downloads_dir.join("parrot_backup.json");
-                            if let Ok(txt) = serde_json::to_string_pretty(&st.persisted) {
-                                let _ = fs::write(&out, txt);
-                            }
+                            let txt = serde_json::to_string_pretty(&st.persisted).unwrap_or_default();
                             drop(st);
-                            let _ = proxy.send_event(UserEvent::Toast(format!("Respaldo guardado en {}", out.display())));
+                            let dest = rfd::FileDialog::new()
+                                .set_title("Guardar respaldo de Parrot Browser")
+                                .set_file_name("parrot_backup.json")
+                                .add_filter("Respaldo Parrot JSON", &["json"])
+                                .save_file()
+                                .unwrap_or_else(|| paths.downloads_dir.join("parrot_backup.json"));
+                            if !txt.is_empty() && fs::write(&dest, txt).is_ok() {
+                                let _ = proxy.send_event(UserEvent::Toast(format!("Respaldo guardado en {}", dest.display())));
+                            } else {
+                                let _ = proxy.send_event(UserEvent::Toast("No se pudo guardar el respaldo.".into()));
+                            }
+                        }
+                        "import_backup" => {
+                            if let Some(src) = rfd::FileDialog::new()
+                                .set_title("Restaurar respaldo de Parrot Browser")
+                                .add_filter("Respaldo Parrot JSON", &["json"])
+                                .pick_file()
+                            {
+                                match fs::read_to_string(&src).ok().and_then(|s| serde_json::from_str::<PersistedState>(&s).ok()) {
+                                    Some(restored) => {
+                                        let mut st = state.lock().unwrap();
+                                        st.persisted = restored;
+                                        save_persisted(&paths.state_file, &st.persisted);
+                                        st.status_message = Some("Respaldo restaurado correctamente (perfiles, marcadores, contraseñas y ajustes).".into());
+                                    }
+                                    None => {
+                                        let _ = proxy.send_event(UserEvent::Toast("El archivo seleccionado no es un respaldo válido de Parrot.".into()));
+                                    }
+                                }
+                            }
                         }
                         "find_in_page" => {
                             let q = v["q"].as_str().unwrap_or("");
@@ -5299,6 +5326,71 @@ fn build_remote_notch_js(ev: &remote::RemoteNotchEvent) -> String {
 }
 
 static BG_MEDIA_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) {
+    if fs::create_dir_all(dst).is_err() {
+        return;
+    }
+    if let Ok(entries) = fs::read_dir(src) {
+        for entry in entries.flatten() {
+            let sp = entry.path();
+            let dp = dst.join(entry.file_name());
+            if sp.is_dir() {
+                copy_dir_recursive(&sp, &dp);
+            } else if !dp.exists() {
+                let _ = fs::copy(&sp, &dp);
+            }
+        }
+    }
+}
+
+/// Ensures ALL versions of Parrot Desktop share ONE permanent, update-proof WebView2 profile folder
+/// (%LOCALAPPDATA%\parrot\ParrotBrowser\data\WebView2Profile) so Google logins, cookies, and sessions
+/// are NEVER lost on updates. On first run, automatically migrates any existing legacy session from
+/// `Parrot.exe.WebView2` or `parrot_desktop.exe.WebView2`!
+fn setup_persistent_webview2_profile(paths: &AppPaths) {
+    let data_root = paths
+        .state_file
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .to_path_buf();
+    let wv2_dir = data_root.join("WebView2Profile");
+    let _ = fs::create_dir_all(&wv2_dir);
+
+    let target_default = wv2_dir.join("EBWebView").join("Default");
+    if !target_default.exists() {
+        let mut legacy_candidates: Vec<PathBuf> = Vec::new();
+        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+            let prog_parrot = PathBuf::from(&local_app).join("Programs").join("Parrot");
+            // Priority 1: Old Inno Setup executable (Parrot.exe) — contains original Google sessions!
+            legacy_candidates.push(prog_parrot.join("Parrot.exe.WebView2").join("EBWebView"));
+            // Priority 2: Previous custom installer executable (parrot_desktop.exe)
+            legacy_candidates.push(prog_parrot.join("parrot_desktop.exe.WebView2").join("EBWebView"));
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                legacy_candidates.push(dir.join("Parrot.exe.WebView2").join("EBWebView"));
+                legacy_candidates.push(dir.join("parrot_desktop.exe.WebView2").join("EBWebView"));
+            }
+        }
+        for cand in legacy_candidates {
+            if cand.join("Default").exists() {
+                copy_dir_recursive(&cand, &wv2_dir.join("EBWebView"));
+                break;
+            }
+        }
+    }
+
+    // Automatic state.json safety backup & recovery
+    let backup_file = data_root.join("state.backup.json");
+    if paths.state_file.exists() {
+        let _ = fs::copy(&paths.state_file, &backup_file);
+    } else if backup_file.exists() {
+        let _ = fs::copy(&backup_file, &paths.state_file);
+    }
+
+    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &wv2_dir);
+}
 
 fn ensure_bg_media_server(data_dir: PathBuf) -> u16 {
     let existing = BG_MEDIA_PORT.load(std::sync::atomic::Ordering::Relaxed);

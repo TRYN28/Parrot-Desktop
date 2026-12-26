@@ -14,7 +14,7 @@ use tao::window::WindowBuilder;
 use wry::WebViewBuilder;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-const APP_VERSION: &str = "2.4.0";
+const APP_VERSION: &str = "2.5.0";
 
 static LOGO_PNG: &[u8] = include_bytes!("../../assets/parrot_logo.png");
 static HERO_JPG: &[u8] = include_bytes!("../../assets/installer_hero.jpg");
@@ -48,9 +48,13 @@ where
 {
     on_progress(4, "Preparando entorno de instalación...");
 
-    // Stop running Parrot instance cleanly if updating
+    // Stop running Parrot instances cleanly if updating (both legacy Parrot.exe and parrot_desktop.exe)
     let _ = Command::new("taskkill")
         .args(["/F", "/IM", "parrot_desktop.exe"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    let _ = Command::new("taskkill")
+        .args(["/F", "/IM", "Parrot.exe"])
         .creation_flags(CREATE_NO_WINDOW)
         .output();
     std::thread::sleep(std::time::Duration::from_millis(220));
