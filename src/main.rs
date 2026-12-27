@@ -3,6 +3,7 @@
 
 mod adblock_native;
 mod browser_import;
+mod discord_rpc;
 mod extensions;
 mod models;
 mod remote;
@@ -85,6 +86,11 @@ enum UserEvent {
     },
     RemoteCmd(remote::RemoteAction),
     ExternalOpenUrl(String),
+    ListenTogetherSync {
+        url: String,
+        current_time: f64,
+        is_playing: bool,
+    },
     SyncUi,
 }
 
@@ -137,6 +143,7 @@ struct RuntimeState {
     sari_eta_secs: u32,
     sari_work_started_ms: u64,
     sari_persona: String,
+    discord_state: Arc<Mutex<discord_rpc::DiscordListenState>>,
     pending_cred_prompt: Option<PendingCredentialPrompt>,
     external_app_prompt: Option<ExternalAppPrompt>,
     dismissed_app_hosts: Vec<String>,
@@ -1835,6 +1842,7 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "sari_eta_secs": state.sari_eta_secs,
         "sari_work_started_ms": state.sari_work_started_ms,
         "sari_persona": state.sari_persona,
+        "discord": state.discord_state.lock().unwrap().clone(),
         "is_fullscreen": state.is_fullscreen,
         "pending_cred_prompt": state.pending_cred_prompt,
         "external_app_prompt": state.external_app_prompt,
@@ -2057,6 +2065,19 @@ fn main() {
     }
     let first_tab = initial_tabs[active_initial_idx].clone();
 
+    let discord_state = Arc::new(Mutex::new(discord_rpc::DiscordListenState {
+        rpc_enabled: true,
+        rpc_connected: false,
+        rpc_status: "Esperando a Discord en tu PC...".into(),
+        app_id: String::new(),
+        room_code: String::new(),
+        room_role: String::new(),
+        room_status: String::new(),
+        pending_requests: Vec::new(),
+        now_playing: discord_rpc::NowPlayingInfo::default(),
+    }));
+    discord_rpc::spawn_discord_rpc_worker(discord_state.clone());
+
     let state = Arc::new(Mutex::new(RuntimeState {
         persisted,
         tabs: initial_tabs.clone(),
@@ -2080,6 +2101,7 @@ fn main() {
         sari_eta_secs: 0,
         sari_work_started_ms: 0,
         sari_persona: "femenina".into(),
+        discord_state: discord_state.clone(),
         pending_cred_prompt: None,
         external_app_prompt: None,
         dismissed_app_hosts: vec![],
@@ -2454,6 +2476,39 @@ fn main() {
                 UserEvent::TabMediaMeta { tab_id, url, title, artist, thumbnail, current_time, duration, is_playing, is_muted, volume } => {
                     let is_active = state.lock().unwrap().active_tab_id == tab_id;
                     if is_active || is_playing {
+                        let platform = discord_rpc::detect_media_platform(&url);
+                        let (host_room, should_broadcast) = {
+                            let mut ds = discord_state.lock().unwrap();
+                            let changed = ds.now_playing.url != url
+                                || ds.now_playing.is_playing != is_playing
+                                || (ds.now_playing.current_time - current_time).abs() > 4.5;
+                            ds.now_playing = discord_rpc::NowPlayingInfo {
+                                url: url.clone(),
+                                title: title.clone(),
+                                artist: artist.clone(),
+                                platform: platform.clone(),
+                                thumbnail: thumbnail.clone(),
+                                current_time,
+                                duration,
+                                is_playing,
+                            };
+                            (if ds.room_role == "host" { ds.room_code.clone() } else { String::new() }, changed)
+                        };
+                        if !host_room.is_empty() && should_broadcast && !url.is_empty() {
+                            discord_rpc::publish_room_event(
+                                &host_room,
+                                json!({
+                                    "type": "sync",
+                                    "url": url,
+                                    "title": title,
+                                    "artist": artist,
+                                    "platform": platform,
+                                    "currentTime": current_time,
+                                    "duration": duration,
+                                    "isPlaying": is_playing
+                                }),
+                            );
+                        }
                         if let Ok(mut sh) = remote_shared.lock() {
                             sh.media.tab_url = url;
                             sh.media.tab_title = title.clone();
@@ -2465,6 +2520,20 @@ fn main() {
                             sh.media.is_playing = is_playing;
                             sh.media.is_muted = is_muted;
                             sh.media.volume = volume;
+                        }
+                    }
+                }
+                UserEvent::ListenTogetherSync { url, current_time, is_playing } => {
+                    if !url.is_empty() {
+                        let active_id = state.lock().unwrap().active_tab_id.clone();
+                        let cur_url = state.lock().unwrap().tabs.iter().find(|t| t.id == active_id).map(|t| t.url.clone()).unwrap_or_default();
+                        if cur_url != url {
+                            let _ = proxy.send_event(UserEvent::ExternalOpenUrl(url));
+                        } else if let Some(wv) = tab_webviews.get(&active_id) {
+                            let js = format!(
+                                "(function(){{var m=document.querySelector('video,audio');if(m){{if(Math.abs(m.currentTime-({current_time}))>2.5)m.currentTime={current_time};if({is_playing}){{if(m.paused)m.play().catch(function(){{}});}}else{{if(!m.paused)m.pause();}}}}}})();"
+                            );
+                            let _ = wv.evaluate_script(&js);
                         }
                     }
                 }
@@ -5105,6 +5174,106 @@ fn main() {
                                     .map(|bytes| base64_encode(&bytes));
                                 let _ = p.send_event(UserEvent::SariTtsReady(b64));
                             });
+                        }
+                        "discord_set_rpc" => {
+                            let en = v["enabled"].as_bool().unwrap_or(true);
+                            discord_state.lock().unwrap().rpc_enabled = en;
+                        }
+                        "discord_set_app_id" => {
+                            let id = v["app_id"].as_str().unwrap_or("").trim().to_string();
+                            discord_state.lock().unwrap().app_id = id;
+                        }
+                        "listen_create_room" => {
+                            let code = discord_rpc::generate_room_code();
+                            {
+                                let mut ds = discord_state.lock().unwrap();
+                                ds.room_code = code.clone();
+                                ds.room_role = "host".into();
+                                ds.room_status = format!("Sala activa: {code} (comparte el código)");
+                                ds.pending_requests.clear();
+                            }
+                            let ds_c = discord_state.clone();
+                            let p_c = proxy.clone();
+                            let code_c = code.clone();
+                            discord_rpc::spawn_room_listener(code, ds_c.clone(), move |ev| {
+                                if ev["type"].as_str() == Some("join_req") {
+                                    let req = discord_rpc::ListenJoinRequest {
+                                        id: ev["id"].as_str().unwrap_or("req").to_string(),
+                                        from: ev["from"].as_str().unwrap_or("Amigo").to_string(),
+                                        room: code_c.clone(),
+                                    };
+                                    let mut ds = ds_c.lock().unwrap();
+                                    if !ds.pending_requests.iter().any(|r| r.id == req.id) {
+                                        ds.pending_requests.push(req);
+                                    }
+                                    drop(ds);
+                                    let _ = p_c.send_event(UserEvent::SyncUi);
+                                }
+                            });
+                        }
+                        "listen_join_room" => {
+                            let code = v["code"].as_str().unwrap_or("").trim().to_uppercase();
+                            let who = v["name"].as_str().unwrap_or("Amigo en Parrot").to_string();
+                            if !code.is_empty() {
+                                {
+                                    let mut ds = discord_state.lock().unwrap();
+                                    ds.room_code = code.clone();
+                                    ds.room_role = "guest".into();
+                                    ds.room_status = format!("Solicitud enviada a {code} · esperando aprobación...");
+                                }
+                                let req_id = format!("req_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(1));
+                                discord_rpc::publish_room_event(&code, json!({ "type": "join_req", "id": req_id, "from": who }));
+                                let ds_c = discord_state.clone();
+                                let p_c = proxy.clone();
+                                discord_rpc::spawn_room_listener(code.clone(), ds_c.clone(), move |ev| {
+                                    match ev["type"].as_str().unwrap_or("") {
+                                        "join_accept" => {
+                                            ds_c.lock().unwrap().room_status = format!("Conectado escuchando juntos en {code}");
+                                            let u = ev["url"].as_str().unwrap_or("").to_string();
+                                            let ct = ev["currentTime"].as_f64().unwrap_or(0.0);
+                                            let playing = ev["isPlaying"].as_bool().unwrap_or(true);
+                                            let _ = p_c.send_event(UserEvent::ListenTogetherSync { url: u, current_time: ct, is_playing: playing });
+                                            let _ = p_c.send_event(UserEvent::SyncUi);
+                                        }
+                                        "sync" => {
+                                            let u = ev["url"].as_str().unwrap_or("").to_string();
+                                            let ct = ev["currentTime"].as_f64().unwrap_or(0.0);
+                                            let playing = ev["isPlaying"].as_bool().unwrap_or(true);
+                                            let _ = p_c.send_event(UserEvent::ListenTogetherSync { url: u, current_time: ct, is_playing: playing });
+                                        }
+                                        _ => {}
+                                    }
+                                });
+                            }
+                        }
+                        "listen_respond_request" => {
+                            let id = v["id"].as_str().unwrap_or("").to_string();
+                            let accept = v["accept"].as_bool().unwrap_or(false);
+                            let (code, np) = {
+                                let mut ds = discord_state.lock().unwrap();
+                                ds.pending_requests.retain(|r| r.id != id);
+                                (ds.room_code.clone(), ds.now_playing.clone())
+                            };
+                            if accept && !code.is_empty() {
+                                discord_rpc::publish_room_event(
+                                    &code,
+                                    json!({
+                                        "type": "join_accept",
+                                        "id": id,
+                                        "url": np.url,
+                                        "title": np.title,
+                                        "currentTime": np.current_time,
+                                        "isPlaying": np.is_playing
+                                    }),
+                                );
+                            }
+                        }
+                        "listen_leave_room" => {
+                            let mut ds = discord_state.lock().unwrap();
+                            ds.room_code.clear();
+                            ds.room_role.clear();
+                            ds.room_status.clear();
+                            ds.pending_requests.clear();
                         }
                         "open_sari_tab" => {
                             let mut st = state.lock().unwrap();
