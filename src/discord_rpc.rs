@@ -5,7 +5,21 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const DEFAULT_DISCORD_APP_ID: &str = "1326541298745180200";
+const DEFAULT_DISCORD_APP_ID: &str = "503557087041683458";
+const YOUTUBE_MUSIC_APP_ID: &str = "463151177836658699";
+const YOUTUBE_APP_ID: &str = "463097721130188830";
+
+fn resolve_app_id(custom_app_id: &str, platform: &str) -> String {
+    let custom = custom_app_id.trim();
+    if !custom.is_empty() && custom.chars().all(|c| c.is_ascii_digit()) {
+        return custom.to_string();
+    }
+    match platform {
+        "YouTube Music" => YOUTUBE_MUSIC_APP_ID.to_string(),
+        "YouTube" => YOUTUBE_APP_ID.to_string(),
+        _ => DEFAULT_DISCORD_APP_ID.to_string(),
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct NowPlayingInfo {
@@ -31,7 +45,10 @@ pub struct DiscordListenState {
     pub rpc_enabled: bool,
     pub rpc_connected: bool,
     pub rpc_status: String,
+    pub discord_user: String,
+    pub discord_avatar: String,
     pub app_id: String,
+    pub force_reconnect: bool,
     pub room_code: String,
     pub room_role: String, // "" | "host" | "guest"
     pub room_status: String,
@@ -102,7 +119,10 @@ fn open_discord_pipe() -> Option<std::fs::File> {
 }
 
 /// Persistent background worker that keeps Discord Desktop Rich Presence synced cleanly via Windows Named Pipes.
-pub fn spawn_discord_rpc_worker(shared: Arc<Mutex<DiscordListenState>>) {
+pub fn spawn_discord_rpc_worker<F>(shared: Arc<Mutex<DiscordListenState>>, on_change: F)
+where
+    F: Fn() + Send + 'static,
+{
     std::thread::spawn(move || {
         let mut pipe: Option<std::fs::File> = None;
         let mut last_sig = String::new();
@@ -110,12 +130,13 @@ pub fn spawn_discord_rpc_worker(shared: Arc<Mutex<DiscordListenState>>) {
 
         loop {
             std::thread::sleep(Duration::from_secs(2));
-            let snap = { shared.lock().unwrap().clone() };
-            let app_id = if snap.app_id.trim().is_empty() {
-                DEFAULT_DISCORD_APP_ID.to_string()
-            } else {
-                snap.app_id.trim().to_string()
+            let (snap, reconnect_req) = {
+                let mut st = shared.lock().unwrap();
+                let req = st.force_reconnect;
+                st.force_reconnect = false;
+                (st.clone(), req)
             };
+            let app_id = resolve_app_id(&snap.app_id, &snap.now_playing.platform);
 
             if !snap.rpc_enabled {
                 if let Some(ref mut p) = pipe {
@@ -129,13 +150,20 @@ pub fn spawn_discord_rpc_worker(shared: Arc<Mutex<DiscordListenState>>) {
                 }
                 pipe = None;
                 last_sig.clear();
-                let mut st = shared.lock().unwrap();
-                st.rpc_connected = false;
-                st.rpc_status = "Desactivado".into();
+                let changed = {
+                    let mut st = shared.lock().unwrap();
+                    let c = st.rpc_connected || st.rpc_status != "Desactivado";
+                    st.rpc_connected = false;
+                    st.rpc_status = "Desactivado".into();
+                    c
+                };
+                if changed {
+                    on_change();
+                }
                 continue;
             }
 
-            if last_app_id != app_id {
+            if reconnect_req || last_app_id != app_id {
                 pipe = None;
                 last_app_id = app_id.clone();
                 last_sig.clear();
@@ -144,16 +172,58 @@ pub fn spawn_discord_rpc_worker(shared: Arc<Mutex<DiscordListenState>>) {
             if pipe.is_none() {
                 if let Some(mut f) = open_discord_pipe() {
                     let hs = json!({ "v": 1, "client_id": app_id }).to_string();
-                    if send_ipc_frame(&mut f, 0, &hs).is_ok() && read_ipc_frame(&mut f).is_ok() {
-                        pipe = Some(f);
-                        let mut st = shared.lock().unwrap();
-                        st.rpc_connected = true;
-                        st.rpc_status = "Conectado a Discord".into();
+                    if send_ipc_frame(&mut f, 0, &hs).is_ok() {
+                        if let Ok(resp) = read_ipc_frame(&mut f) {
+                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&resp) {
+                                if val["evt"].as_str() == Some("READY") {
+                                    let u = &val["data"]["user"];
+                                    let uname = u["username"].as_str().unwrap_or("");
+                                    let gname = u["global_name"].as_str().unwrap_or(uname);
+                                    let uid = u["id"].as_str().unwrap_or("");
+                                    let av = u["avatar"].as_str().unwrap_or("");
+                                    let user_label = if !gname.is_empty() && !uname.is_empty() && gname != uname {
+                                        format!("{gname} (@{uname})")
+                                    } else if !uname.is_empty() {
+                                        format!("@{uname}")
+                                    } else {
+                                        "Discord Desktop".to_string()
+                                    };
+                                    let avatar_url = if !uid.is_empty() && !av.is_empty() {
+                                        format!("https://cdn.discordapp.com/avatars/{uid}/{av}.png?size=128")
+                                    } else {
+                                        String::new()
+                                    };
+                                    pipe = Some(f);
+                                    {
+                                        let mut st = shared.lock().unwrap();
+                                        st.rpc_connected = true;
+                                        st.discord_user = user_label.clone();
+                                        st.discord_avatar = avatar_url;
+                                        st.rpc_status = format!("Conectado a Discord como {user_label}");
+                                    }
+                                    on_change();
+                                } else {
+                                    let msg = val["data"]["message"].as_str().unwrap_or("Error de conexión con Discord");
+                                    let mut st = shared.lock().unwrap();
+                                    st.rpc_connected = false;
+                                    st.rpc_status = format!("Discord rechazó el ID ({msg})");
+                                    on_change();
+                                    continue;
+                                }
+                            }
+                        }
                     }
                 } else {
-                    let mut st = shared.lock().unwrap();
-                    st.rpc_connected = false;
-                    st.rpc_status = "Esperando a Discord en tu PC...".into();
+                    let changed = {
+                        let mut st = shared.lock().unwrap();
+                        let c = st.rpc_connected || st.rpc_status != "Abre Discord en tu PC para conectar automáticamente";
+                        st.rpc_connected = false;
+                        st.rpc_status = "Abre Discord en tu PC para conectar automáticamente".into();
+                        c
+                    };
+                    if changed {
+                        on_change();
+                    }
                     continue;
                 }
             }
@@ -242,14 +312,20 @@ pub fn spawn_discord_rpc_worker(shared: Arc<Mutex<DiscordListenState>>) {
                     st.rpc_connected = true;
                     st.rpc_status = if np.is_playing && !np.title.is_empty() {
                         format!("Escuchando {} ({})", np.title.chars().take(34).collect::<String>(), np.platform)
+                    } else if !st.discord_user.is_empty() {
+                        format!("Conectado como {} · En espera de música", st.discord_user)
                     } else {
                         "Conectado a Discord · En espera".into()
                     };
+                    drop(st);
+                    on_change();
                 } else {
                     pipe = None;
                     let mut st = shared.lock().unwrap();
                     st.rpc_connected = false;
                     st.rpc_status = "Reconectando con Discord...".into();
+                    drop(st);
+                    on_change();
                 }
             }
         }

@@ -2068,15 +2068,9 @@ fn main() {
     let discord_state = Arc::new(Mutex::new(discord_rpc::DiscordListenState {
         rpc_enabled: true,
         rpc_connected: false,
-        rpc_status: "Esperando a Discord en tu PC...".into(),
-        app_id: String::new(),
-        room_code: String::new(),
-        room_role: String::new(),
-        room_status: String::new(),
-        pending_requests: Vec::new(),
-        now_playing: discord_rpc::NowPlayingInfo::default(),
+        rpc_status: "Conectando con Discord en tu PC...".into(),
+        ..Default::default()
     }));
-    discord_rpc::spawn_discord_rpc_worker(discord_state.clone());
 
     let state = Arc::new(Mutex::new(RuntimeState {
         persisted,
@@ -2120,6 +2114,17 @@ fn main() {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+
+    {
+        let proxy_dc = proxy.clone();
+        discord_rpc::spawn_discord_rpc_worker(discord_state.clone(), move || {
+            let _ = proxy_dc.send_event(UserEvent::ListenTogetherSync {
+                url: String::new(),
+                current_time: 0.0,
+                is_playing: false,
+            });
+        });
+    }
 
     {
         let proxy_rem = proxy.clone();
@@ -5177,11 +5182,23 @@ fn main() {
                         }
                         "discord_set_rpc" => {
                             let en = v["enabled"].as_bool().unwrap_or(true);
-                            discord_state.lock().unwrap().rpc_enabled = en;
+                            let mut ds = discord_state.lock().unwrap();
+                            ds.rpc_enabled = en;
+                            if en {
+                                ds.force_reconnect = true;
+                            }
+                        }
+                        "discord_reconnect" => {
+                            let mut ds = discord_state.lock().unwrap();
+                            ds.rpc_enabled = true;
+                            ds.force_reconnect = true;
+                            ds.rpc_status = "Buscando Discord en tu PC...".into();
                         }
                         "discord_set_app_id" => {
                             let id = v["app_id"].as_str().unwrap_or("").trim().to_string();
-                            discord_state.lock().unwrap().app_id = id;
+                            let mut ds = discord_state.lock().unwrap();
+                            ds.app_id = id;
+                            ds.force_reconnect = true;
                         }
                         "listen_create_room" => {
                             let code = discord_rpc::generate_room_code();
