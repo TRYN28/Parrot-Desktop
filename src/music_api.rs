@@ -17,8 +17,15 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 pub const MUSIC_SERVER_PORT: u16 = 47825;
 
-static MUSIC_HTML: &str = include_str!("../assets/music_player.html");
+static YOUTUBE_HTML: &str = include_str!("../assets/player_youtube.html");
+static YTMUSIC_HTML: &str = include_str!("../assets/player_ytmusic.html");
+static SPOTIFY_HTML: &str = include_str!("../assets/player_spotify.html");
 static STREAM_CACHE: OnceLock<Mutex<HashMap<String, (String, Instant)>>> = OnceLock::new();
+static ACCOUNT_SYNC_STORE: OnceLock<Mutex<HashMap<String, Value>>> = OnceLock::new();
+
+fn account_store() -> &'static Mutex<HashMap<String, Value>> {
+    ACCOUNT_SYNC_STORE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MusicTrack {
@@ -452,6 +459,72 @@ pub fn search_official_tracks(raw_query: &str, mode: &str) -> Vec<MusicTrack> {
     out
 }
 
+fn resolve_innertube_vr_stream(video_id: &str, kind: &str) -> Option<String> {
+    let payload = json!({
+        "videoId": video_id,
+        "context": {
+            "client": {
+                "clientName": "ANDROID_VR",
+                "clientVersion": "1.60.19",
+                "deviceMake": "Oculus",
+                "deviceModel": "Quest 3",
+                "osName": "Android",
+                "osVersion": "12L",
+                "androidSdkVersion": 32,
+                "hl": "es",
+                "gl": "US"
+            }
+        },
+        "contentCheckOk": true,
+        "racyCheckOk": true
+    });
+    let resp = ureq::post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .set("Content-Type", "application/json")
+        .set("User-Agent", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; en_US; Quest 3; Build/SQ3A.220605.009.A1) gzip")
+        .timeout(Duration::from_secs(7))
+        .send_json(payload)
+        .ok()?;
+    let root: Value = resp.into_json().ok()?;
+    let sd = &root["streamingData"];
+    if kind == "video" {
+        if let Some(arr) = sd["formats"].as_array() {
+            let best = arr
+                .iter()
+                .filter(|f| f["url"].as_str().is_some())
+                .max_by_key(|f| f["height"].as_u64().unwrap_or(0));
+            if let Some(u) = best.and_then(|f| f["url"].as_str()) {
+                return Some(u.to_string());
+            }
+        }
+    }
+    if let Some(arr) = sd["adaptiveFormats"].as_array() {
+        let best_mp4 = arr
+            .iter()
+            .filter(|f| {
+                f["url"].as_str().is_some()
+                    && f["mimeType"].as_str().unwrap_or("").starts_with("audio/mp4")
+            })
+            .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0));
+        if let Some(u) = best_mp4.and_then(|f| f["url"].as_str()) {
+            return Some(u.to_string());
+        }
+        let best_any = arr
+            .iter()
+            .filter(|f| {
+                f["url"].as_str().is_some()
+                    && f["mimeType"].as_str().unwrap_or("").starts_with("audio/")
+            })
+            .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0));
+        if let Some(u) = best_any.and_then(|f| f["url"].as_str()) {
+            return Some(u.to_string());
+        }
+    }
+    sd["formats"]
+        .as_array()
+        .and_then(|a| a.iter().find_map(|f| f["url"].as_str()))
+        .map(|s| s.to_string())
+}
+
 fn resolve_stream_url(video_id: &str, kind: &str) -> Option<String> {
     if video_id.len() != 11 {
         return None;
@@ -466,6 +539,13 @@ fn resolve_stream_url(video_id: &str, kind: &str) -> Option<String> {
         }
     }
 
+    // 1. Ultra-fast direct InnerTube ANDROID_VR resolution (~250ms, works without yt-dlp)
+    if let Some(url) = resolve_innertube_vr_stream(video_id, kind) {
+        cache_map().lock().unwrap().insert(key, (url.clone(), Instant::now()));
+        return Some(url);
+    }
+
+    // 2. Fallback to bundled yt-dlp.exe
     let ytdlp = find_tool("yt-dlp.exe")?;
     let watch_url = format!("https://www.youtube.com/watch?v={video_id}");
     let fmt = if kind == "video" {
@@ -679,7 +759,29 @@ fn handle_client(mut stream: TcpStream, discord_state: Arc<Mutex<DiscordListenSt
 
     match path {
         "/" | "/player" => {
-            send_http(&mut stream, "200 OK", "text/html; charset=utf-8", MUSIC_HTML.as_bytes());
+            let mode = params.get("mode").map(|s| s.as_str()).unwrap_or("ytmusic");
+            let html = match mode {
+                "youtube" => YOUTUBE_HTML,
+                "spotify" => SPOTIFY_HTML,
+                _ => YTMUSIC_HTML,
+            };
+            send_http(&mut stream, "200 OK", "text/html; charset=utf-8", html.as_bytes());
+        }
+        "/api/account_sync" => {
+            if let Ok(v) = serde_json::from_slice::<Value>(&body_bytes) {
+                let svc = v["service"].as_str().unwrap_or("youtube").to_lowercase();
+                account_store().lock().unwrap().insert(svc, v);
+            }
+            send_http(&mut stream, "200 OK", "application/json", b"{\"ok\":true}");
+        }
+        "/api/account" => {
+            let svc = params.get("service").cloned().unwrap_or_else(|| "youtube".into()).to_lowercase();
+            let store = account_store().lock().unwrap();
+            let val = store.get(&svc).cloned().or_else(|| {
+                if svc == "ytmusic" { store.get("youtube").cloned() } else if svc == "youtube" { store.get("ytmusic").cloned() } else { None }
+            }).unwrap_or_else(|| json!({ "connected": false }));
+            let out = serde_json::to_vec(&val).unwrap_or_default();
+            send_http(&mut stream, "200 OK", "application/json; charset=utf-8", &out);
         }
         "/api/search" => {
             let q = params.get("q").cloned().unwrap_or_default();

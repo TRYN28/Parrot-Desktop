@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <title>Parrot Spotify</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --panel: #121212;
+      --card: #181818;
+      --card-hi: #282828;
+      --text: #ffffff;
+      --muted: #b3b3b3;
+      --green: #1ed760;
+      --gloss: linear-gradient(180deg, rgba(255,255,255,.15) 0%, rgba(255,255,255,0) 52%);
+      --sh: 0 8px 20px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.2);
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; background: var(--bg); color: var(--text); font-family: 'Circular', 'Segoe UI', -apple-system, Inter, sans-serif; overflow: hidden; }
+    button, input { font: inherit; border: none; outline: none; background: none; color: inherit; }
+    button { cursor: pointer; }
+    img, svg { display: block; flex-shrink: 0; }
+
+    .pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .15s ease, filter .15s ease; white-space: nowrap; }
+    .pill:hover { transform: scale(1.03); filter: brightness(1.06); }
+    .pill.dark { background-color: #242424; color: #fff; }
+    .pill.white { background-color: #fff; color: #050505; }
+    .pill.green { background-color: var(--green); color: #050505; }
+
+    .circle { width: 38px; height: 38px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .15s ease; }
+    .circle:hover { transform: scale(1.07); }
+    .circle.dark { background-color: #242424; color: #fff; }
+    .circle.white { background-color: #fff; color: #050505; }
+    .circle.green { background-color: var(--green); color: #050505; }
+    .circle.sm { width: 32px; height: 32px; }
+    .circle.lg { width: 42px; height: 42px; }
+    .circle svg { width: 17px; height: 17px; }
+
+    /* Authentic Spotify Top Header */
+    .sp-top { height: 58px; padding: 8px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #000; }
+    .sp-top-l { display: flex; align-items: center; gap: 10px; }
+    .sp-logo { width: 34px; height: 34px; border-radius: 50%; background: var(--green); color: #050505; display: grid; place-items: center; cursor: pointer; }
+    .sp-logo svg { width: 20px; height: 20px; }
+    .sp-search-bar { flex: 1; max-width: 470px; display: flex; align-items: center; gap: 10px; background: #1f1f1f; border-radius: 999px; padding: 9px 16px; }
+    .sp-search-bar svg { width: 18px; height: 18px; color: var(--muted); }
+    .sp-search-bar input { flex: 1; font-size: 13.5px; color: #fff; }
+    .sp-search-bar input::placeholder { color: var(--muted); }
+    .sp-top-r { display: flex; align-items: center; gap: 8px; }
+
+    /* Authentic Spotify 3-Panel Rounded Desktop Grid */
+    .sp-grid { display: grid; grid-template-columns: 260px minmax(0, 1fr) 290px; gap: 8px; height: calc(100dvh - 58px - 80px); padding: 0 8px; }
+    .sp-panel { background: var(--panel); border-radius: 10px; display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+
+    /* Left Panel: Tu Biblioteca */
+    .lib-head { padding: 14px 16px 10px; display: flex; align-items: center; justify-content: space-between; }
+    .lib-head h3 { font-size: 15px; font-weight: 800; color: var(--muted); }
+    .lib-scroll { flex: 1; overflow-y: auto; padding: 6px 8px 14px; display: flex; flex-direction: column; gap: 4px; }
+    .lib-item { display: flex; align-items: center; gap: 11px; padding: 8px; border-radius: 8px; cursor: pointer; text-align: left; width: 100%; }
+    .lib-item:hover { background: #1f1f1f; }
+    .liked-art { width: 46px; height: 46px; border-radius: 6px; background: linear-gradient(135deg, #450af5, #c4efd9); display: grid; place-items: center; color: #fff; }
+    .liked-art svg { width: 19px; height: 19px; }
+
+    /* Center Panel */
+    .center-scroll { flex: 1; overflow-y: auto; padding: 16px 20px 26px; background: linear-gradient(180deg, rgba(30,215,96,.16) 0%, #121212 240px); }
+    .sp-chips { display: flex; gap: 8px; margin-bottom: 16px; }
+    .sp-chip { padding: 6px 14px; border-radius: 999px; background: rgba(255,255,255,.1); color: #fff; font-size: 12.5px; font-weight: 700; }
+    .sp-chip.active { background: #fff; color: #050505; }
+
+    /* Signature 2-column / 4-column Spotify Quick Grid */
+    .sp-quick { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-bottom: 24px; }
+    .sp-qcard { display: flex; align-items: center; gap: 10px; background: rgba(255,255,255,.07); border-radius: 6px; overflow: hidden; padding-right: 10px; cursor: pointer; position: relative; transition: background-color .16s ease; }
+    .sp-qcard:hover { background: rgba(255,255,255,.16); }
+    .sp-qcard img { width: 52px; height: 52px; object-fit: cover; }
+    .sp-qcard span { font-size: 13px; font-weight: 700; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sp-qplay { opacity: 0; transition: opacity .15s ease; }
+    .sp-qcard:hover .sp-qplay { opacity: 1; }
+
+    h2.sp-h { font-size: 20px; font-weight: 800; margin: 12px 0 12px; }
+    .sp-shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 14px; margin-bottom: 22px; }
+    .sp-card { background: var(--card); border-radius: 8px; padding: 12px; cursor: pointer; display: flex; flex-direction: column; gap: 8px; transition: background-color .16s ease; }
+    .sp-card:hover { background: var(--card-hi); }
+    .sp-art { position: relative; aspect-ratio: 1; border-radius: 6px; overflow: hidden; }
+    .sp-art img { width: 100%; height: 100%; object-fit: cover; }
+    .sp-cplay { position: absolute; right: 8px; bottom: 8px; opacity: 0; transform: translateY(6px); transition: opacity .18s ease, transform .18s ease; }
+    .sp-card:hover .sp-cplay { opacity: 1; transform: translateY(0); }
+    .sp-t { font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sp-a { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Signature Spotify Search Layout (Top Result + Songs) */
+    .sp-search-grid { display: grid; grid-template-columns: minmax(220px, 0.9fr) minmax(0, 1.3fr); gap: 18px; margin-bottom: 20px; }
+    .top-res { background: var(--card); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 10px; cursor: pointer; position: relative; }
+    .top-res:hover { background: var(--card-hi); }
+    .top-res img { width: 92px; height: 92px; border-radius: 8px; object-fit: cover; }
+    .song-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+    .song-row:hover { background: rgba(255,255,255,.09); }
+    .song-row img { width: 42px; height: 42px; border-radius: 5px; object-fit: cover; }
+
+    /* Right Panel: Now Playing / Lyrics */
+    .np-scroll { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .np-big-art { width: 100%; aspect-ratio: 1; border-radius: 10px; object-fit: cover; background: #1e1e1e; }
+    .lyrics-txt { font-size: 13.5px; line-height: 1.75; color: #e6e6e6; white-space: pre-wrap; }
+
+    /* Bottom Player Bar */
+    .sp-bar { height: 80px; background: #000; padding: 0 16px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr); align-items: center; gap: 12px; }
+    .sb-l { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .sb-l img { width: 54px; height: 54px; border-radius: 6px; object-fit: cover; background: #1c1c1c; }
+    .sb-c { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .sb-btns { display: flex; align-items: center; gap: 12px; }
+    .sb-prog { width: 100%; max-width: 520px; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+    .sb-r { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+    input[type="range"] { width: 100%; accent-color: var(--green); cursor: pointer; }
+
+    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.74); backdrop-filter: blur(8px); display: none; place-items: center; z-index: 80; padding: 16px; }
+    .modal-bg.open { display: grid; }
+    .modal-card { width: min(560px, 100%); max-height: 86dvh; overflow-y: auto; background: #181818; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+    .set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 600; }
+    .eq-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; text-align: center; font-size: 11px; color: var(--muted); }
+    .toast { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); background: var(--green); color: #050505; padding: 9px 18px; border-radius: 999px; font-size: 13px; font-weight: 800; opacity: 0; pointer-events: none; transition: opacity .2s ease; z-index: 95; }
+    .toast.show { opacity: 1; }
+
+    .mob-nav { display: none; }
+    @media (max-width: 1040px) { .sp-grid { grid-template-columns: 230px minmax(0, 1fr); } #rightPanel { display: none; } }
+    @media (max-width: 780px) {
+      .sp-grid { grid-template-columns: 1fr; height: calc(100dvh - 58px - 72px - 54px); padding: 0 4px; }
+      #leftPanel { display: none; }
+      .sp-search-grid { grid-template-columns: 1fr; }
+      .sp-bar { height: 72px; grid-template-columns: minmax(0, 1fr) auto; padding: 0 10px; }
+      .sb-r, .sb-prog { display: none; }
+      .mob-nav { display: grid; grid-template-columns: repeat(4, 1fr); height: 54px; background: #000; align-items: center; }
+      .mob-btn { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; color: var(--muted); }
+      .mob-btn svg { width: 18px; height: 18px; }
+      .mob-btn.active { color: var(--green); }
+      .sp-top-r .hide-sm { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="sp-top">
+    <div class="sp-top-l">
+      <div class="sp-logo" id="spHomeLogo" title="Inicio">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.6 14.4a.75.75 0 0 1-1.03.25c-2.82-1.72-6.37-2.11-10.55-1.16a.75.75 0 0 1-.33-1.46c4.58-1.05 8.51-.6 11.66 1.33.36.22.47.69.25 1.04zm1.23-2.74a.94.94 0 0 1-1.29.31c-3.23-1.98-8.15-2.56-11.97-1.4a.94.94 0 1 1-.55-1.8c4.36-1.32 9.78-.68 13.5 1.6.44.27.58.85.31 1.29zm.1-2.85c-3.87-2.3-10.26-2.51-13.96-1.39a1.12 1.12 0 1 1-.65-2.15c4.25-1.29 11.31-1.04 15.77 1.61a1.12 1.12 0 0 1-1.16 1.93z"/></svg>
+      </div>
+      <button class="circle dark" id="topHomeBtn" title="Inicio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+    </div>
+    <form class="sp-search-bar" id="searchForm">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>
+      <input id="searchInput" type="text" placeholder="¿Qué quieres reproducir?" />
+    </form>
+    <div class="sp-top-r">
+      <button class="pill dark hide-sm" id="openDjBtn">FLAC / DJ</button>
+      <button class="pill white" id="accountBtn">Conectar Spotify</button>
+    </div>
+  </header>
+
+  <div class="sp-grid">
+    <!-- Left Panel: Tu Biblioteca -->
+    <aside class="sp-panel" id="leftPanel">
+      <div class="lib-head">
+        <h3>Tu biblioteca</h3>
+        <button class="circle sm dark" id="newPlBtn" title="Crear playlist">+</button>
+      </div>
+      <div class="lib-scroll">
+        <button class="lib-item" id="openLikesBtn">
+          <div class="liked-art"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.3l7.8-7.8 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg></div>
+          <div><div style="font-size:13.5px;font-weight:700;">Canciones que te gustan</div><div id="likesCount" style="font-size:12px;color:var(--muted);">0 canciones</div></div>
+        </button>
+        <div id="plContainer"></div>
+      </div>
+    </aside>
+
+    <!-- Center Panel -->
+    <main class="sp-panel">
+      <div class="center-scroll" id="centerScroll">
+        <div id="homeView">
+          <div class="sp-chips">
+            <button class="sp-chip active" data-f="all">Todo</button>
+            <button class="sp-chip" data-f="latino">Urbano</button>
+            <button class="sp-chip" data-f="chill">Chill</button>
+          </div>
+          <div class="sp-quick" id="spQuick"></div>
+          <h2 class="sp-h">Hecho para ti</h2>
+          <div class="sp-shelf" id="spMade"></div>
+          <h2 class="sp-h">Éxitos populares</h2>
+          <div class="sp-shelf" id="spPopular"></div>
+        </div>
+        <div id="searchView" style="display:none;">
+          <h2 class="sp-h" id="searchHeading">Resultados</h2>
+          <div class="sp-search-grid" id="searchTopGrid"></div>
+          <div id="searchMore"></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Right Panel: Now Playing & Lyrics -->
+    <aside class="sp-panel" id="rightPanel">
+      <div class="np-scroll">
+        <div style="font-size:13px;font-weight:800;color:var(--muted);">AHORA SUENA</div>
+        <img class="np-big-art" id="npArt" src="" alt="" />
+        <div>
+          <h3 id="npTitle" style="font-size:18px;font-weight:800;">Selecciona una pista</h3>
+          <p id="npArtist" style="font-size:13px;color:var(--muted);margin-top:3px;">Spotify · Parrot</p>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          <button class="pill green" id="dlFlac">FLAC</button>
+          <button class="pill white" id="dlMp3">MP3</button>
+          <button class="pill dark" id="dlWav">WAV</button>
+          <button class="pill dark" id="shareBtn">Compartir</button>
+        </div>
+        <div style="font-size:12px;font-weight:800;color:var(--muted);margin-top:6px;">LETRAS</div>
+        <div class="lyrics-txt" id="lyricsBox">Reproduce una canción para ver la letra.</div>
+      </div>
+    </aside>
+  </div>
+
+  <nav class="mob-nav">
+    <button class="mob-btn active" data-mob="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Inicio</span></button>
+    <button class="mob-btn" data-mob="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg><span>Buscar</span></button>
+    <button class="mob-btn" data-mob="likes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.3l7.8-7.8 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg><span>Biblioteca</span></button>
+    <button class="mob-btn" id="mobDjBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg><span>DJ/HQ</span></button>
+  </nav>
+
+  <footer class="sp-bar">
+    <div class="sb-l">
+      <img id="barArt" src="" alt="" />
+      <div style="min-width:0;flex:1;">
+        <div id="barTitle" style="font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Listo para escuchar</div>
+        <div id="barArtist" style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Spotify · Parrot</div>
+      </div>
+      <button class="circle sm dark" id="likeBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.3l7.8-7.8 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg></button>
+    </div>
+    <div class="sb-c">
+      <div class="sb-btns">
+        <button class="circle sm dark" id="shufBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+        <button class="circle sm dark" id="prevBtn"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+        <button class="circle lg white" id="playBtn"><svg id="playIco" viewBox="0 0 24 24" fill="currentColor"><polygon points="8 5 19 12 8 19 8 5"/></svg></button>
+        <button class="circle sm dark" id="nextBtn"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
+        <button class="circle sm dark" id="repBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></button>
+      </div>
+      <div class="sb-prog"><span id="curT">0:00</span><input type="range" id="scrubber" min="0" max="100" value="0" /><span id="totT">0:00</span></div>
+    </div>
+    <div class="sb-r">
+      <button class="circle sm dark" id="quickDl" title="Descargar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg></button>
+      <input type="range" id="volBar" min="0" max="1" step="0.02" value="0.9" style="width:94px;" />
+    </div>
+  </footer>
+
+  <div class="modal-bg" id="djModal">
+    <div class="modal-card">
+      <div class="set-row"><h3 style="font-size:16px;">Calidad FLAC/WAV, Crossfade y DJ Automix</h3><button class="pill dark" id="closeDj">Cerrar</button></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;" id="qRow">
+        <button class="pill dark" data-q="128">128k</button><button class="pill dark" data-q="256">256k</button><button class="pill dark" data-q="320">320k</button><button class="pill white" data-q="flac">FLAC Lossless</button><button class="pill dark" data-q="wav">WAV 24-bit</button>
+      </div>
+      <div class="set-row"><span>Crossfade</span><button class="pill dark" id="cfBtn">Desactivado</button></div>
+      <div><div class="set-row"><span>Duración del Crossfade</span><span id="cfDurLbl">6 s</span></div><input type="range" id="cfDur" min="1" max="12" value="6" /></div>
+      <div><div class="set-row"><span>Iniciar mezcla antes del final</span><span id="cfStartLbl">12 s</span></div><input type="range" id="cfStart" min="4" max="30" value="12" /></div>
+      <div class="set-row"><span>Modo DJ Automix</span><button class="pill dark" id="djBtn">Desactivado</button></div>
+      <div><div class="set-row"><span>Punto de entrada siguiente pista</span><span id="djCueLbl">8 s</span></div><input type="range" id="djCue" min="0" max="25" value="8" /></div>
+      <button class="pill green" id="testMixBtn">Probar transición DJ ahora</button>
+      <div class="eq-grid">
+        <div><input type="range" class="eq-b" data-b="0" min="-12" max="12" value="2" /><span>60Hz</span></div>
+        <div><input type="range" class="eq-b" data-b="1" min="-12" max="12" value="1" /><span>230Hz</span></div>
+        <div><input type="range" class="eq-b" data-b="2" min="-12" max="12" value="0" /><span>910Hz</span></div>
+        <div><input type="range" class="eq-b" data-b="3" min="-12" max="12" value="2" /><span>3.6k</span></div>
+        <div><input type="range" class="eq-b" data-b="4" min="-12" max="12" value="3" /><span>14k</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (function () {
+      'use strict';
+      const SKEY = 'parrot_sp_v218';
+      const saved = JSON.parse(localStorage.getItem(SKEY) || '{}');
+      const st = { likes: saved.likes || [], playlists: saved.playlists || [{ name: 'Mi Mix Parrot', tracks: [] }], queue: [], idx: -1, cur: null, quality: saved.quality || 'flac', cf: !!saved.cf, cfDur: saved.cfDur || 6, cfStart: saved.cfStart || 12, dj: !!saved.dj, djCue: saved.djCue ?? 8, shuffle: false, repeat: false };
+      const save = () => localStorage.setItem(SKEY, JSON.stringify({ likes: st.likes.slice(0, 200), playlists: st.playlists, quality: st.quality, cf: st.cf, cfDur: st.cfDur, cfStart: st.cfStart, dj: st.dj, djCue: st.djCue }));
+      let tt; const toast = (m) => { const e = document.getElementById('toast'); e.textContent = m; e.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => e.classList.remove('show'), 2500); };
+      const fmt = (s) => { if (!isFinite(s) || s < 0) return '0:00'; const m = Math.floor(s / 60), r = Math.floor(s % 60); return m + ':' + (r < 10 ? '0' + r : r); };
+
+      let ctx = null, master = null, eqs = [], act = 0, mixing = false;
+      const decks = [0, 1].map(() => { const el = new Audio(); el.crossOrigin = 'anonymous'; el.preload = 'auto'; return { el, g: null, f: null }; });
+      function initAudio() {
+        if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+        const AC = window.AudioContext || window.webkitAudioContext;
+        ctx = new AC(); master = ctx.createGain(); master.gain.value = parseFloat(document.getElementById('volBar').value || '0.9');
+        let prev = null;
+        eqs = [60, 230, 910, 3600, 14000].map((fr, i) => { const b = ctx.createBiquadFilter(); b.type = i === 0 ? 'lowshelf' : i === 4 ? 'highshelf' : 'peaking'; b.frequency.value = fr; if (prev) prev.connect(b); prev = b; return b; });
+        prev.connect(master); master.connect(ctx.destination);
+        decks.forEach((d, i) => { const s = ctx.createMediaElementSource(d.el); d.f = ctx.createBiquadFilter(); d.f.type = 'lowpass'; d.f.frequency.value = 20000; d.g = ctx.createGain(); d.g.gain.value = i === act ? 1 : 0; s.connect(d.f); d.f.connect(d.g); d.g.connect(eqs[0]); });
+      }
+      const curD = () => decks[act], nxtD = () => decks[1 - act];
+
+      function syncNow() {
+        if (!st.cur) return;
+        const d = curD().el, playing = !d.paused;
+        document.getElementById('playIco').innerHTML = playing ? '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>' : '<polygon points="8 5 19 12 8 19 8 5"/>';
+        if ('mediaSession' in navigator) {
+          try {
+            navigator.mediaSession.metadata = new MediaMetadata({ title: st.cur.title, artist: st.cur.artist, album: 'Spotify', artwork: [{ src: st.cur.thumbnail, sizes: '512x512', type: 'image/jpeg' }] });
+            navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+          } catch (_) {}
+        }
+        fetch('/api/now_playing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: st.cur.share_url || `https://open.spotify.com/`, title: st.cur.title, artist: st.cur.artist, platform: 'Spotify', thumbnail: st.cur.thumbnail, current_time: d.currentTime || 0, duration: d.duration || st.cur.duration_secs || 0, is_playing: playing }) }).catch(() => {});
+      }
+
+      window.parrotMusicAction = (cmd) => {
+        initAudio(); const d = curD().el;
+        if (cmd === 'play') d.play().then(syncNow).catch(() => {});
+        else if (cmd === 'pause') { d.pause(); syncNow(); }
+        else if (cmd === 'toggle') { if (d.paused) d.play().then(syncNow).catch(() => {}); else { d.pause(); syncNow(); } }
+        else if (cmd === 'next') nextTr(st.cf || st.dj);
+        else if (cmd === 'prev') prevTr();
+      };
+      if ('mediaSession' in navigator) {
+        try {
+          navigator.mediaSession.setActionHandler('play', () => window.parrotMusicAction('play'));
+          navigator.mediaSession.setActionHandler('pause', () => window.parrotMusicAction('pause'));
+          navigator.mediaSession.setActionHandler('nexttrack', () => window.parrotMusicAction('next'));
+          navigator.mediaSession.setActionHandler('previoustrack', () => window.parrotMusicAction('prev'));
+        } catch (_) {}
+      }
+
+      function playTrack(tr, list, mix) {
+        if (!tr) return;
+        initAudio();
+        if (Array.isArray(list) && list.length) { st.queue = list.slice(); st.idx = st.queue.findIndex(x => x.id === tr.id); }
+        st.cur = tr;
+        document.getElementById('barArt').src = tr.thumbnail; document.getElementById('barTitle').textContent = tr.title; document.getElementById('barArtist').textContent = tr.artist;
+        document.getElementById('npArt').src = tr.thumbnail; document.getElementById('npTitle').textContent = tr.title; document.getElementById('npArtist').textContent = `${tr.artist} · ${st.quality.toUpperCase()}`;
+        fetch(`/api/lyrics?title=${encodeURIComponent(tr.title)}&artist=${encodeURIComponent(tr.artist)}`).then(r => r.json()).then(d => { document.getElementById('lyricsBox').textContent = d.plain || 'Sin letra disponible.'; }).catch(() => {});
+
+        if (mix && (st.cf || st.dj) && !curD().el.paused && !mixing) {
+          mixing = true;
+          const outD = curD(), inD = nxtD(), dur = Math.max(2, Math.min(12, st.cfDur));
+          toast(st.dj ? `DJ Mix → ${tr.title}` : `Crossfade → ${tr.title}`);
+          inD.el.src = `/api/proxy?id=${encodeURIComponent(tr.id)}&kind=audio`;
+          inD.el.onloadedmetadata = () => { if (st.dj && st.djCue > 0 && inD.el.duration > st.djCue + 15) inD.el.currentTime = st.djCue; };
+          inD.g.gain.setValueAtTime(0.001, ctx.currentTime);
+          inD.el.play().then(() => {
+            const t0 = ctx.currentTime;
+            outD.g.gain.linearRampToValueAtTime(0.0001, t0 + dur);
+            inD.g.gain.linearRampToValueAtTime(1, t0 + dur);
+            if (st.dj) { outD.f.frequency.exponentialRampToValueAtTime(420, t0 + dur); inD.f.frequency.setValueAtTime(650, t0); inD.f.frequency.exponentialRampToValueAtTime(20000, t0 + dur * 0.75); }
+            act = 1 - act; syncNow();
+            setTimeout(() => { outD.el.pause(); outD.f.frequency.setValueAtTime(20000, ctx.currentTime); mixing = false; }, dur * 1000 + 250);
+          }).catch(() => { mixing = false; });
+          return;
+        }
+        nxtD().el.pause();
+        const d = curD();
+        d.el.src = `/api/proxy?id=${encodeURIComponent(tr.id)}&kind=audio`;
+        d.g.gain.setValueAtTime(1, ctx.currentTime);
+        d.f.frequency.setValueAtTime(20000, ctx.currentTime);
+        d.el.play().then(syncNow).catch(() => {});
+        syncNow();
+      }
+
+      function nextTr(mix) { if (!st.queue.length) return; st.idx = st.shuffle ? Math.floor(Math.random() * st.queue.length) : (st.idx + 1) % st.queue.length; playTrack(st.queue[st.idx], null, !!mix); }
+      function prevTr() { if (!st.queue.length) return; if (curD().el.currentTime > 4) { curD().el.currentTime = 0; return; } st.idx = (st.idx - 1 + st.queue.length) % st.queue.length; playTrack(st.queue[st.idx], null, false); }
+
+      decks.forEach((dk, i) => {
+        dk.el.addEventListener('timeupdate', () => {
+          if (i !== act) return;
+          const c = dk.el.currentTime || 0, du = dk.el.duration || 0;
+          document.getElementById('curT').textContent = fmt(c); document.getElementById('totT').textContent = fmt(du);
+          if (du > 0) document.getElementById('scrubber').value = (c / du) * 100;
+          if ((st.cf || st.dj) && !mixing && du > 25 && (du - c) <= st.cfStart && !st.repeat && st.queue.length > 1) nextTr(true);
+        });
+        dk.el.addEventListener('ended', () => { if (i !== act) return; if (st.repeat) { dk.el.currentTime = 0; dk.el.play(); } else nextTr(false); });
+      });
+      setInterval(() => { if (st.cur && !curD().el.paused) syncNow(); }, 5000);
+
+      function showHome() { document.getElementById('searchView').style.display = 'none'; document.getElementById('homeView').style.display = 'block'; }
+      function renderShelf(id, items) {
+        const el = document.getElementById(id); el.innerHTML = '';
+        items.forEach(tr => {
+          const c = document.createElement('div'); c.className = 'sp-card';
+          c.innerHTML = `<div class="sp-art"><img src="${tr.thumbnail}" alt="" /><button class="circle green sp-cplay"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="8 5 19 12 8 19 8 5"/></svg></button></div><div class="sp-t">${tr.title}</div><div class="sp-a">${tr.artist}</div>`;
+          c.onclick = () => playTrack(tr, items, false);
+          el.appendChild(c);
+        });
+      }
+
+      async function loadHome() {
+        showHome();
+        try {
+          const r = await fetch('/api/home?mode=spotify'); const d = await r.json();
+          const q = document.getElementById('spQuick'); q.innerHTML = '';
+          (d.quick || []).slice(0, 6).forEach(tr => {
+            const c = document.createElement('div'); c.className = 'sp-qcard';
+            c.innerHTML = `<img src="${tr.thumbnail}" alt="" /><span>${tr.title}</span><button class="circle sm green sp-qplay"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="8 5 19 12 8 19 8 5"/></svg></button>`;
+            c.onclick = () => playTrack(tr, d.quick, false);
+            q.appendChild(c);
+          });
+          renderShelf('spMade', d.latino || []);
+          renderShelf('spPopular', d.chill || []);
+        } catch (_) {}
+      }
+
+      async function runSearch(q) {
+        document.getElementById('homeView').style.display = 'none';
+        document.getElementById('searchView').style.display = 'block';
+        document.getElementById('searchHeading').textContent = `Resultados para "${q}"`;
+        const topG = document.getElementById('searchTopGrid'); topG.innerHTML = '<p style="color:var(--muted);">Buscando audio oficial...</p>';
+        const r = await fetch(`/api/search?mode=spotify&q=${encodeURIComponent(q)}`); const d = await r.json();
+        const list = d.tracks || [];
+        if (!list.length) { topG.innerHTML = '<p style="color:var(--muted);">Sin resultados.</p>'; return; }
+        const first = list[0];
+        topG.innerHTML = '';
+        const trCard = document.createElement('div'); trCard.className = 'top-res';
+        trCard.innerHTML = `<img src="${first.thumbnail}" alt="" /><h3 style="font-size:20px;font-weight:800;">${first.title}</h3><span style="font-size:13px;color:var(--muted);">Canción oficial · ${first.artist}</span><button class="circle lg green" style="position:absolute;right:16px;bottom:16px;"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="8 5 19 12 8 19 8 5"/></svg></button>`;
+        trCard.onclick = () => playTrack(first, list, false);
+        const songsCol = document.createElement('div');
+        list.slice(0, 5).forEach(it => {
+          const row = document.createElement('div'); row.className = 'song-row';
+          row.innerHTML = `<img src="${it.thumbnail}" alt="" /><div style="flex:1;min-width:0;"><div style="font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${it.title}</div><div style="font-size:12px;color:var(--muted);">${it.artist}</div></div><span style="font-size:12px;color:var(--muted);">${it.duration}</span>`;
+          row.onclick = () => playTrack(it, list, false);
+          songsCol.appendChild(row);
+        });
+        topG.appendChild(trCard); topG.appendChild(songsCol);
+      }
+
+      function renderLib() {
+        document.getElementById('likesCount').textContent = `${st.likes.length} canciones`;
+        document.getElementById('plContainer').innerHTML = st.playlists.map(p => `<button class="lib-item"><div class="liked-art" style="background:#242424;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/></svg></div><div><div style="font-size:13px;font-weight:700;">${p.name}</div><div style="font-size:11.5px;color:var(--muted);">Playlist</div></div></button>`).join('');
+      }
+      renderLib();
+
+      document.getElementById('searchForm').onsubmit = (e) => { e.preventDefault(); const q = document.getElementById('searchInput').value.trim(); if (q) runSearch(q); };
+      document.getElementById('spHomeLogo').onclick = loadHome;
+      document.getElementById('topHomeBtn').onclick = loadHome;
+      document.getElementById('openLikesBtn').onclick = () => {
+        document.getElementById('homeView').style.display = 'none'; document.getElementById('searchView').style.display = 'block';
+        document.getElementById('searchHeading').textContent = 'Canciones que te gustan';
+        const topG = document.getElementById('searchTopGrid'); topG.innerHTML = '';
+        if (!st.likes.length) { topG.innerHTML = '<p style="color:var(--muted);">Aún no tienes canciones favoritas.</p>'; return; }
+        const col = document.createElement('div');
+        st.likes.forEach(it => { const row = document.createElement('div'); row.className = 'song-row'; row.innerHTML = `<img src="${it.thumbnail}" alt="" /><div style="flex:1;min-width:0;"><div style="font-size:13.5px;font-weight:700;">${it.title}</div><div style="font-size:12px;color:var(--muted);">${it.artist}</div></div>`; row.onclick = () => playTrack(it, st.likes, false); col.appendChild(row); });
+        topG.appendChild(col);
+      };
+      document.querySelectorAll('[data-mob]').forEach(b => b.onclick = () => {
+        document.querySelectorAll('[data-mob]').forEach(x => x.classList.toggle('active', x === b));
+        if (b.dataset.mob === 'home') loadHome();
+        else if (b.dataset.mob === 'search') document.getElementById('searchInput').focus();
+        else if (b.dataset.mob === 'likes') document.getElementById('openLikesBtn').click();
+      });
+
+      document.getElementById('playBtn').onclick = () => window.parrotMusicAction('toggle');
+      document.getElementById('nextBtn').onclick = () => nextTr(st.cf || st.dj);
+      document.getElementById('prevBtn').onclick = prevTr;
+      document.getElementById('shufBtn').onclick = () => { st.shuffle = !st.shuffle; document.getElementById('shufBtn').style.color = st.shuffle ? 'var(--green)' : '#fff'; };
+      document.getElementById('repBtn').onclick = () => { st.repeat = !st.repeat; document.getElementById('repBtn').style.color = st.repeat ? 'var(--green)' : '#fff'; };
+      document.getElementById('scrubber').oninput = (e) => { const d = curD().el; if (d.duration) d.currentTime = (parseFloat(e.target.value) / 100) * d.duration; };
+      document.getElementById('volBar').oninput = (e) => { if (master) master.gain.value = parseFloat(e.target.value); else curD().el.volume = parseFloat(e.target.value); };
+      document.getElementById('likeBtn').onclick = () => { if (!st.cur) return; const ex = st.likes.some(x => x.id === st.cur.id); st.likes = ex ? st.likes.filter(x => x.id !== st.cur.id) : [st.cur, ...st.likes]; save(); renderLib(); toast(ex ? 'Quitada de favoritas' : 'Guardada en Canciones que te gustan'); };
+
+      async function dl(fmt) { if (!st.cur) return; toast(`Descargando en ${fmt.toUpperCase()}...`); const r = await fetch('/api/download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: st.cur.id, title: `${st.cur.artist} - ${st.cur.title}`, format: fmt }) }); const d = await r.json(); toast(d.ok ? `Guardado en Descargas\\AdDock (${fmt.toUpperCase()})` : ('Error: ' + d.error)); }
+      document.getElementById('dlFlac').onclick = () => dl('flac'); document.getElementById('dlMp3').onclick = () => dl('mp3'); document.getElementById('dlWav').onclick = () => dl('wav');
+      document.getElementById('quickDl').onclick = () => dl(st.quality === 'wav' ? 'wav' : st.quality === 'flac' ? 'flac' : 'mp3');
+      document.getElementById('shareBtn').onclick = () => { if (!st.cur) return; navigator.clipboard && navigator.clipboard.writeText(st.cur.share_url || 'https://open.spotify.com/'); toast('Enlace copiado'); };
+
+      const djM = document.getElementById('djModal');
+      const syncDj = () => {
+        document.querySelectorAll('#qRow button').forEach(b => b.className = b.dataset.q === st.quality ? 'pill white' : 'pill dark');
+        document.getElementById('cfBtn').textContent = st.cf ? 'Activado' : 'Desactivado'; document.getElementById('cfBtn').className = st.cf ? 'pill green' : 'pill dark';
+        document.getElementById('cfDur').value = st.cfDur; document.getElementById('cfDurLbl').textContent = st.cfDur + ' s';
+        document.getElementById('cfStart').value = st.cfStart; document.getElementById('cfStartLbl').textContent = st.cfStart + ' s';
+        document.getElementById('djBtn').textContent = st.dj ? 'Activado' : 'Desactivado'; document.getElementById('djBtn').className = st.dj ? 'pill green' : 'pill dark';
+        document.getElementById('djCue').value = st.djCue; document.getElementById('djCueLbl').textContent = st.djCue + ' s';
+      };
+      [document.getElementById('openDjBtn'), document.getElementById('mobDjBtn')].forEach(b => b && (b.onclick = () => { syncDj(); djM.classList.add('open'); }));
+      document.getElementById('closeDj').onclick = () => djM.classList.remove('open');
+      document.querySelectorAll('#qRow button').forEach(b => b.onclick = () => { st.quality = b.dataset.q; save(); syncDj(); });
+      document.getElementById('cfBtn').onclick = () => { st.cf = !st.cf; save(); syncDj(); };
+      document.getElementById('cfDur').oninput = (e) => { st.cfDur = parseInt(e.target.value, 10); save(); syncDj(); };
+      document.getElementById('cfStart').oninput = (e) => { st.cfStart = parseInt(e.target.value, 10); save(); syncDj(); };
+      document.getElementById('djBtn').onclick = () => { st.dj = !st.dj; if (st.dj) st.cf = true; save(); syncDj(); };
+      document.getElementById('djCue').oninput = (e) => { st.djCue = parseInt(e.target.value, 10); save(); syncDj(); };
+      document.getElementById('testMixBtn').onclick = () => { st.dj = true; st.cf = true; syncDj(); djM.classList.remove('open'); nextTr(true); };
+      document.querySelectorAll('.eq-b').forEach(sl => sl.oninput = (e) => { initAudio(); const i = parseInt(e.target.dataset.b, 10); if (eqs[i]) eqs[i].gain.value = parseFloat(e.target.value); });
+      document.getElementById('newPlBtn').onclick = () => { const n = prompt('Nombre de la playlist:'); if (n && n.trim()) { st.playlists.push({ name: n.trim(), tracks: [] }); save(); renderLib(); } };
+
+      async function checkAcc() {
+        try { const r = await fetch('/api/account?service=spotify'); const d = await r.json(); if (d && d.connected && d.name) { document.getElementById('accountBtn').textContent = d.name; document.getElementById('accountBtn').className = 'pill green'; } } catch (_) {}
+      }
+      document.getElementById('accountBtn').onclick = () => { window.open('https://open.spotify.com/', '_blank'); toast('Inicia sesión en Spotify y Parrot sincronizará tu perfil automáticamente'); };
+      checkAcc(); setInterval(checkAcc, 4000);
+      loadHome();
+    })();
+  </script>
+</body>
+</html>

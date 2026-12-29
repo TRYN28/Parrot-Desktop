@@ -660,6 +660,28 @@ fn create_tab_webview(
             function scanProviderAccounts(){{
               try {{
                 var h = location.hostname.toLowerCase();
+                if (h.includes('youtube.com') || h.includes('spotify.com')) {{
+                  var svc = h.includes('music.youtube.com') ? 'ytmusic' : h.includes('spotify.com') ? 'spotify' : 'youtube';
+                  var pName = '';
+                  if (svc === 'spotify') {{
+                    var spBtn = document.querySelector('[data-testid="user-widget-link"], [data-testid="user-widget-avatar"]');
+                    pName = (spBtn && (spBtn.getAttribute('aria-label') || spBtn.getAttribute('title') || spBtn.innerText)) || '';
+                  }} else {{
+                    var ytAva = document.querySelector('#avatar-btn, button#avatar-btn, ytmusic-settings-button img, #img.yt-img-shadow');
+                    if (ytAva) {{
+                      var alt = ytAva.getAttribute('alt') || ytAva.getAttribute('aria-label') || '';
+                      pName = alt.replace(/Imagen del avatar|Avatar image|Account menu|Menú de cuenta/gi, '').trim() || 'Cuenta YouTube';
+                    }}
+                  }}
+                  if (pName && window.__parrotMusicAccSent !== (svc + ':' + pName)) {{
+                    window.__parrotMusicAccSent = svc + ':' + pName;
+                    fetch('http://127.0.0.1:47825/api/account_sync', {{
+                      method: 'POST',
+                      headers: {{ 'Content-Type': 'application/json' }},
+                      body: JSON.stringify({{ connected: true, service: svc, name: pName }})
+                    }}).catch(function(){{}});
+                  }}
+                }}
                 if (h.includes('google.com') || h.includes('youtube.com')) {{
                   var gInput = document.querySelector('#identifierId, input[name="identifier"], input[type="email"]');
                   if (gInput && gInput.value && gInput.value.indexOf('@') > 0 && h.includes('accounts.google')) {{
@@ -5344,7 +5366,11 @@ fn main() {
                             }
                         }
                         "open_music_player" => {
-                            let m = if v["mode"].as_str() == Some("spotify") { "spotify" } else { "ytmusic" };
+                            let m = match v["mode"].as_str().unwrap_or("ytmusic") {
+                                "youtube" => "youtube",
+                                "spotify" => "spotify",
+                                _ => "ytmusic",
+                            };
                             let url = format!("http://127.0.0.1:{}/player?mode={m}", music_api::MUSIC_SERVER_PORT);
                             let _ = proxy.send_event(UserEvent::ExternalOpenUrl(url));
                         }
