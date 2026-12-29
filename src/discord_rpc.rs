@@ -278,14 +278,23 @@ where
                 }
 
                 let mut buttons = Vec::new();
-                if np.url.starts_with("http://") || np.url.starts_with("https://") {
-                    let listen_label = if !snap.room_code.is_empty() {
-                        format!("Escuchar juntos ({})", snap.room_code)
-                    } else {
-                        "Escuchar en Parrot".to_string()
-                    };
-                    buttons.push(json!({ "label": listen_label.chars().take(31).collect::<String>(), "url": np.url }));
+                let enc_url = crate::sari_ai::url_encode_component(&np.url);
+                if !snap.room_code.is_empty() {
+                    let listen_label = format!("Escuchar juntos ({})", snap.room_code);
+                    let bridge_url = format!(
+                        "https://tryn28.github.io/parrot-browser/?listen={}&url={}",
+                        crate::sari_ai::url_encode_component(&snap.room_code),
+                        enc_url
+                    );
+                    buttons.push(json!({ "label": listen_label.chars().take(31).collect::<String>(), "url": bridge_url }));
+                } else if np.url.starts_with("http://") || np.url.starts_with("https://") {
+                    let bridge_url = format!("https://tryn28.github.io/parrot-browser/?open={enc_url}");
+                    buttons.push(json!({ "label": "Escuchar en Parrot", "url": bridge_url }));
                 }
+                buttons.push(json!({
+                    "label": "Descargar Parrot Browser",
+                    "url": "https://tryn28.github.io/parrot-browser/#descargas"
+                }));
                 if !buttons.is_empty() {
                     act["buttons"] = json!(buttons);
                 }

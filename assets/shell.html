@@ -3160,18 +3160,79 @@
 
     const omnibox = document.getElementById('omniboxInput');
     const suggestBox = document.getElementById('omniboxSuggest');
+    let __omniSuggestTimer = null;
+    let __omniSearchCache = { q: '', items: [] };
+
+    function __hostOf(urlStr) {
+      try { return new URL(urlStr).hostname || ''; } catch (_) { return ''; }
+    }
+
+    function renderOmniboxSuggestions() {
+      if (!S) return;
+      const raw = omnibox.value.trim();
+      const q = raw.toLowerCase();
+      if (!q) { suggestBox.classList.remove('open'); return; }
+
+      // 2-3 smart search suggestions (Google-style)
+      const searchItems = (__omniSearchCache.q.toLowerCase() === q ? __omniSearchCache.items : []).slice(0, 3);
+
+      // Matching URLs from bookmarks & history (deduplicated, up to 4)
+      const seen = new Set();
+      const urlItems = [];
+      for (const x of [...(S.bookmarks || []), ...(S.history || [])]) {
+        const u = (x.url || '').trim();
+        if (!u || seen.has(u)) continue;
+        if ((x.title || '').toLowerCase().includes(q) || u.toLowerCase().includes(q)) {
+          seen.add(u);
+          urlItems.push(x);
+          if (urlItems.length >= 4) break;
+        }
+      }
+
+      if (!searchItems.length && !urlItems.length) {
+        suggestBox.classList.remove('open');
+        return;
+      }
+
+      const lensSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;flex-shrink:0;opacity:.72;"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>`;
+      const searchHtml = searchItems.map(term =>
+        `<button class="suggest-item" onmousedown="event.preventDefault();suggestBox.classList.remove('open');omnibox.blur();sendIpc('navigate',{input:${JSON.stringify(term)}})">` +
+        `<span style="display:flex;align-items:center;gap:9px;min-width:0;flex:1;">${lensSvg}<span style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(term)}</span></span>` +
+        `<span style="color:var(--text-muted);font-size:11px;flex-shrink:0;">Buscar</span></button>`
+      ).join('');
+
+      const urlHtml = urlItems.map(x => {
+        const host = __hostOf(x.url);
+        const fav = host ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64` : '';
+        const icoHtml = fav
+          ? `<img src="${fav}" alt="" style="width:16px;height:16px;border-radius:4px;flex-shrink:0;object-fit:contain;" onerror="this.style.display='none'" />`
+          : lensSvg;
+        return `<button class="suggest-item" onmousedown="event.preventDefault();suggestBox.classList.remove('open');omnibox.blur();sendIpc('navigate',{input:'${escapeHtml(x.url)}'})">` +
+          `<span style="display:flex;align-items:center;gap:9px;min-width:0;max-width:260px;">${icoHtml}<span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(x.title || host || x.url)}</span></span>` +
+          `<span style="color:var(--text-muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:right;">${escapeHtml(x.url)}</span></button>`;
+      }).join('');
+
+      suggestBox.innerHTML = searchHtml + urlHtml;
+      suggestBox.classList.add('open');
+      sendIpc('set_menu_open', { open: true });
+    }
+
+    window.onOmniboxSearchSuggestions = function (q, items) {
+      __omniSearchCache = { q: q || '', items: Array.isArray(items) ? items : [] };
+      if (document.activeElement === omnibox) renderOmniboxSuggestions();
+    };
+
     omnibox.addEventListener('focus', () => setTimeout(() => omnibox.select(), 20));
     omnibox.addEventListener('input', () => {
       if (!S) return;
-      const q = omnibox.value.trim().toLowerCase();
-      if (!q) { suggestBox.classList.remove('open'); return; }
-      const items = [...(S.bookmarks || []), ...(S.history || [])]
-        .filter(x => (x.title || '').toLowerCase().includes(q) || (x.url || '').toLowerCase().includes(q))
-        .slice(0, 6);
-      if (!items.length) { suggestBox.classList.remove('open'); return; }
-      suggestBox.innerHTML = items.map(x => `<button class="suggest-item" onmousedown="event.preventDefault();suggestBox.classList.remove('open');omnibox.blur();sendIpc('navigate',{input:'${escapeHtml(x.url)}'})"><span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;">${escapeHtml(x.title || x.url)}</span><span style="color:var(--text-muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(x.url)}</span></button>`).join('');
-      suggestBox.classList.add('open');
-      sendIpc('set_menu_open', { open: true });
+      const raw = omnibox.value.trim();
+      renderOmniboxSuggestions();
+      clearTimeout(__omniSuggestTimer);
+      if (raw.length >= 2 && !raw.startsWith('http://') && !raw.startsWith('https://')) {
+        __omniSuggestTimer = setTimeout(() => {
+          sendIpc('fetch_omnibox_suggestions', { q: raw });
+        }, 140);
+      }
     });
     omnibox.addEventListener('blur', () => setTimeout(() => {
       suggestBox.classList.remove('open');

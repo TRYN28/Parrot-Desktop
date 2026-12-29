@@ -91,7 +91,37 @@ enum UserEvent {
         current_time: f64,
         is_playing: bool,
     },
+    OmniboxSuggestionsReady {
+        query: String,
+        items: Vec<String>,
+    },
     SyncUi,
+}
+
+fn url_decode_simple(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+        } else if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(b) = u8::from_str_radix(hex, 16) {
+                    out.push(b);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(bytes[i]);
+            i += 1;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
 }
 
 struct AppPaths {
@@ -2124,6 +2154,27 @@ fn main() {
                 is_playing: false,
             });
         });
+        // Register parrot:// custom URL protocol in HKCU so Discord "Escuchar juntos" opens Parrot directly
+        std::thread::spawn(|| {
+            use std::os::windows::process::CommandExt;
+            const NO_WIN: u32 = 0x08000000;
+            if let Ok(exe) = std::env::current_exe() {
+                let exe_str = exe.to_string_lossy().to_string();
+                let cmd_val = format!("\"{exe_str}\" \"%1\"");
+                let _ = Command::new("reg.exe")
+                    .args(["add", r"HKCU\Software\Classes\parrot", "/ve", "/d", "URL:Parrot Browser Protocol", "/f"])
+                    .creation_flags(NO_WIN)
+                    .output();
+                let _ = Command::new("reg.exe")
+                    .args(["add", r"HKCU\Software\Classes\parrot", "/v", "URL Protocol", "/d", "", "/f"])
+                    .creation_flags(NO_WIN)
+                    .output();
+                let _ = Command::new("reg.exe")
+                    .args(["add", r"HKCU\Software\Classes\parrot\shell\open\command", "/ve", "/d", &cmd_val, "/f"])
+                    .creation_flags(NO_WIN)
+                    .output();
+            }
+        });
     }
 
     {
@@ -2542,7 +2593,85 @@ fn main() {
                         }
                     }
                 }
-                UserEvent::ExternalOpenUrl(url) => {
+                UserEvent::OmniboxSuggestionsReady { query, items } => {
+                    let q_js = serde_json::to_string(&query).unwrap_or_else(|_| "\"\"".into());
+                    let arr_js = serde_json::to_string(&items).unwrap_or_else(|_| "[]".into());
+                    let _ = shell_wv.evaluate_script(&format!(
+                        "window.onOmniboxSearchSuggestions&&window.onOmniboxSearchSuggestions({q_js},{arr_js});"
+                    ));
+                }
+                UserEvent::ExternalOpenUrl(raw_url) => {
+                    // Handle parrot://listen?room=PARROT-XXXX&url=... and parrot://open?url=...
+                    let mut url = raw_url.clone();
+                    if raw_url.to_lowercase().starts_with("parrot://listen") {
+                        let query = raw_url.splitn(2, '?').nth(1).unwrap_or("");
+                        let mut room_code = String::new();
+                        let mut target_u = String::new();
+                        for pair in query.split('&') {
+                            let mut kv = pair.splitn(2, '=');
+                            let k = kv.next().unwrap_or("");
+                            let v = kv.next().unwrap_or("");
+                            let dec = url_decode_simple(v);
+                            if k == "room" { room_code = dec.trim().to_uppercase(); }
+                            else if k == "url" { target_u = dec.trim().to_string(); }
+                        }
+                        if !room_code.is_empty() {
+                            let who = state.lock().unwrap().persisted.profiles.first().map(|p| p.name.clone()).unwrap_or_else(|| "Amigo en Parrot".into());
+                            {
+                                let mut ds = discord_state.lock().unwrap();
+                                ds.room_code = room_code.clone();
+                                ds.room_role = "guest".into();
+                                ds.room_status = format!("Solicitud enviada a {room_code} · esperando aprobación...");
+                            }
+                            let req_id = format!("req_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+                            discord_rpc::publish_room_event(&room_code, json!({ "type": "join_req", "id": req_id, "from": who }));
+                            let ds_c = discord_state.clone();
+                            let p_c = proxy.clone();
+                            let code_c = room_code.clone();
+                            discord_rpc::spawn_room_listener(room_code, ds_c.clone(), move |ev| {
+                                match ev["type"].as_str().unwrap_or("") {
+                                    "join_accepted" => {
+                                        ds_c.lock().unwrap().room_status = format!("Conectado a sala {code_c} · Escuchando juntos");
+                                        let u = ev["url"].as_str().unwrap_or("").to_string();
+                                        let ct = ev["current_time"].as_f64().unwrap_or(0.0);
+                                        let playing = ev["is_playing"].as_bool().unwrap_or(true);
+                                        if !u.is_empty() {
+                                            let _ = p_c.send_event(UserEvent::ListenTogetherSync { url: u, current_time: ct, is_playing: playing });
+                                        }
+                                    }
+                                    "sync" => {
+                                        let u = ev["url"].as_str().unwrap_or("").to_string();
+                                        let ct = ev["current_time"].as_f64().unwrap_or(0.0);
+                                        let playing = ev["is_playing"].as_bool().unwrap_or(true);
+                                        if !u.is_empty() {
+                                            let _ = p_c.send_event(UserEvent::ListenTogetherSync { url: u, current_time: ct, is_playing: playing });
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            });
+                            let _ = shell_wv.evaluate_script("openSettingsSection&&openSettingsSection('discord');");
+                            let _ = proxy.send_event(UserEvent::SyncUi);
+                            if target_u.is_empty() {
+                                return;
+                            }
+                            url = target_u;
+                        } else {
+                            let _ = shell_wv.evaluate_script("openSettingsSection&&openSettingsSection('discord');");
+                            return;
+                        }
+                    } else if raw_url.to_lowercase().starts_with("parrot://open") {
+                        let query = raw_url.splitn(2, '?').nth(1).unwrap_or("");
+                        for pair in query.split('&') {
+                            let mut kv = pair.splitn(2, '=');
+                            if kv.next() == Some("url") {
+                                let dec = url_decode_simple(kv.next().unwrap_or(""));
+                                if dec.starts_with("http://") || dec.starts_with("https://") {
+                                    url = dec;
+                                }
+                            }
+                        }
+                    }
                     let new_id = format!(
                         "tab-{}",
                         std::time::SystemTime::now()
@@ -5179,6 +5308,38 @@ fn main() {
                                     .map(|bytes| base64_encode(&bytes));
                                 let _ = p.send_event(UserEvent::SariTtsReady(b64));
                             });
+                        }
+                        "fetch_omnibox_suggestions" => {
+                            let q = v["q"].as_str().unwrap_or("").trim().to_string();
+                            if !q.is_empty() && q.len() <= 120 {
+                                let p = proxy.clone();
+                                std::thread::spawn(move || {
+                                    let enc = sari_ai::url_encode_component(&q);
+                                    let api = format!("https://suggestqueries.google.com/complete/search?client=chrome&hl=es&q={enc}");
+                                    let mut out: Vec<String> = Vec::new();
+                                    if let Ok(resp) = ureq::get(&api)
+                                        .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36")
+                                        .timeout(std::time::Duration::from_secs(3))
+                                        .call()
+                                    {
+                                        if let Ok(txt) = resp.into_string() {
+                                            if let Ok(arr) = serde_json::from_str::<serde_json::Value>(&txt) {
+                                                if let Some(list) = arr.get(1).and_then(|x| x.as_array()) {
+                                                    for item in list.iter().take(3) {
+                                                        if let Some(s) = item.as_str() {
+                                                            let clean = s.trim();
+                                                            if !clean.is_empty() && !clean.eq_ignore_ascii_case(&q) {
+                                                                out.push(clean.to_string());
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    let _ = p.send_event(UserEvent::OmniboxSuggestionsReady { query: q, items: out });
+                                });
+                            }
                         }
                         "discord_set_rpc" => {
                             let en = v["enabled"].as_bool().unwrap_or(true);
