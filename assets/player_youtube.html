@@ -23,27 +23,45 @@
     button { cursor: pointer; }
     img, svg { display: block; flex-shrink: 0; }
 
-    @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-    @keyframes popIn { from { opacity: 0; transform: scale(.94) translateY(12px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+    @keyframes fadeUp { from { opacity: 0; transform: translate3d(0, 12px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+    @keyframes popIn { from { opacity: 0; transform: translate3d(0, 18px, 0) scale(.96); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+    @keyframes likePop { 0% { transform: scale(1); } 40% { transform: scale(1.28) rotate(-8deg); } 75% { transform: scale(.93) rotate(3deg); } 100% { transform: scale(1); } }
+    @keyframes subPop { 0% { transform: scale(.92); } 60% { transform: scale(1.06); } 100% { transform: scale(1); } }
+    @keyframes seekPop { 0% { opacity: 0; transform: translateY(-50%) scale(.82); } 30% { opacity: 1; transform: translateY(-50%) scale(1.04); } 100% { opacity: 0; transform: translateY(-50%) scale(1); } }
     @keyframes spin { to { transform: rotate(360deg); } }
 
-    .pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 15px; border-radius: 999px; font-size: 13px; font-weight: 600; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .18s var(--ease), filter .18s ease, background-color .18s ease; white-space: nowrap; }
-    .pill:hover { transform: translateY(-1px); filter: brightness(1.08); }
-    .pill:active { transform: scale(.94); }
+    .pill { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 15px; border-radius: 999px; font-size: 13px; font-weight: 600; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .18s cubic-bezier(.2,0,0,1), filter .16s ease, background-color .18s ease, color .18s ease; white-space: nowrap; }
+    .pill:hover { transform: translate3d(0,-1px,0); filter: brightness(1.08); }
+    .pill:active { transform: scale(.93); }
+    .pill.like-anim svg { animation: likePop .38s cubic-bezier(.22,1,.36,1); }
+    .pill.sub-anim { animation: subPop .3s cubic-bezier(.22,1,.36,1); }
     .pill.dark { background-color: var(--surface-hi); color: #fff; }
     .pill.white { background-color: #fff; color: #0f0f0f; }
     .pill.red { background-color: var(--red); color: #fff; }
-    .pill svg { width: 16px; height: 16px; }
+    .pill svg { width: 16px; height: 16px; transition: transform .2s cubic-bezier(.2,0,0,1); }
 
-    .circle { width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .18s var(--ease), background-color .18s ease; }
+    .circle { position: relative; overflow: hidden; width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .18s cubic-bezier(.2,0,0,1), background-color .18s ease; }
     .circle:hover { transform: scale(1.07); }
-    .circle:active { transform: scale(.92); }
-    .circle.dark { background-color: rgba(20,20,20,.78); color: #fff; }
+    .circle:active { transform: scale(.9); }
+    .circle.dark { background-color: rgba(20,20,20,.82); color: #fff; }
     .circle.white { background-color: #fff; color: #0f0f0f; }
     .circle.sm { width: 34px; height: 34px; }
-    .circle.lg { width: 52px; height: 52px; }
+    .circle.lg { width: 54px; height: 54px; }
     .circle svg { width: 20px; height: 20px; }
     .circle.lg svg { width: 24px; height: 24px; }
+
+    /* Material YouTube Overlay & Sheet GPU Transitions */
+    .ytp-overlay { will-change: opacity; }
+    .ytp-overlay .ytp-center { transition: transform .24s cubic-bezier(.2,0,0,1), opacity .22s ease; }
+    .ytp-overlay.hidden .ytp-center { transform: scale(.88); opacity: 0; }
+    .ytp-overlay .ytp-bottom { transition: transform .24s cubic-bezier(.2,0,0,1), opacity .22s ease; }
+    .ytp-overlay.hidden .ytp-bottom { transform: translate3d(0, 10px, 0); opacity: 0; }
+    .ytp-seek-badge.show { animation: seekPop .65s cubic-bezier(.2,0,0,1) forwards; }
+    .sheet-bg { opacity: 0; pointer-events: none; transition: opacity .22s ease; display: grid !important; visibility: hidden; }
+    .sheet-bg.open { opacity: 1; pointer-events: auto; visibility: visible; }
+    .sheet-bg .sheet-card { transform: translate3d(0, 26px, 0) scale(.96); opacity: 0; transition: transform .28s cubic-bezier(.22,1,.36,1), opacity .22s ease; will-change: transform, opacity; }
+    .sheet-bg.open .sheet-card { transform: translate3d(0, 0, 0) scale(1); opacity: 1; }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
 
     /* Authentic YouTube Header */
     .yt-header { height: 56px; padding: 0 16px; background: var(--bg); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -654,8 +672,8 @@
       });
 
       // Action Pills & Sheets
-      document.getElementById('wSubBtn').onclick = (e) => { st.subbed = !st.subbed; e.currentTarget.textContent = st.subbed ? 'Suscrito' : 'Suscribirse'; e.currentTarget.className = st.subbed ? 'pill dark' : 'pill white'; };
-      document.getElementById('wLikeBtn').onclick = () => { if (!st.cur) return; const ex = st.likes.some(x => x.id === st.cur.id); st.likes = ex ? st.likes.filter(x => x.id !== st.cur.id) : [st.cur, ...st.likes]; save(); toast(ex ? 'Quitado de Me gusta' : 'Guardado en Me gusta'); };
+      document.getElementById('wSubBtn').onclick = (e) => { const b = e.currentTarget; st.subbed = !st.subbed; b.textContent = st.subbed ? 'Suscrito' : 'Suscribirse'; b.className = (st.subbed ? 'pill dark' : 'pill white') + ' sub-anim'; setTimeout(() => b.classList.remove('sub-anim'), 320); };
+      document.getElementById('wLikeBtn').onclick = (e) => { if (!st.cur) return; const b = e.currentTarget; const ex = st.likes.some(x => x.id === st.cur.id); st.likes = ex ? st.likes.filter(x => x.id !== st.cur.id) : [st.cur, ...st.likes]; save(); b.classList.remove('like-anim'); void b.offsetWidth; b.classList.add('like-anim'); b.style.color = ex ? '#fff' : '#ff4d4d'; toast(ex ? 'Quitado de Me gusta' : 'Guardado en Me gusta'); };
       document.getElementById('wShareBtn').onclick = () => { if (!st.cur) return; navigator.clipboard && navigator.clipboard.writeText(`https://www.youtube.com/watch?v=${st.cur.id}`); toast('Enlace copiado'); };
       document.getElementById('wLyricsBtn').onclick = () => {
         document.getElementById('lyricsSheet').classList.add('open');

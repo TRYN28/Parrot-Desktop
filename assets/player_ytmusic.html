@@ -23,11 +23,32 @@
     button { cursor: pointer; }
     img, svg { display: block; flex-shrink: 0; }
 
-    @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-    @keyframes popIn { from { opacity: 0; transform: scale(.94) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
-    .pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .18s cubic-bezier(.22,1,.36,1), filter .16s ease; white-space: nowrap; }
-    .pill:hover { transform: translateY(-1px); filter: brightness(1.08); }
-    .pill:active { transform: scale(.94); }
+    @keyframes fadeUp { from { opacity: 0; transform: translate3d(0, 12px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+    @keyframes popIn { from { opacity: 0; transform: translate3d(0, 16px, 0) scale(.96); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+    @keyframes eqBounce { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
+    @keyframes heartPop { 0% { transform: scale(1); } 45% { transform: scale(1.32); } 80% { transform: scale(.92); } 100% { transform: scale(1); } }
+    .pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .18s cubic-bezier(.22,1,.36,1), filter .16s ease, background-color .18s ease, color .18s ease; white-space: nowrap; }
+    .pill:hover { transform: translate3d(0,-1px,0); filter: brightness(1.08); }
+    .pill:active { transform: scale(.93); }
+    .circle { transition: transform .18s cubic-bezier(.22,1,.36,1), background-color .18s ease, color .18s ease; }
+    .circle:active { transform: scale(.9); }
+    .qp-row { transition: background-color .16s ease, transform .16s cubic-bezier(.22,1,.36,1); }
+    .qp-row:active { transform: scale(.985); }
+    .sq-card { transition: transform .22s cubic-bezier(.22,1,.36,1); }
+    .sq-card:hover { transform: translate3d(0,-3px,0); }
+    .sq-card:active { transform: scale(.97); }
+    .sq-play { opacity: 0; transform: translate3d(0, 8px, 0) scale(.86); transition: opacity .2s ease, transform .22s cubic-bezier(.22,1,.36,1); }
+    .sq-card:hover .sq-play { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    .mood { transition: background-color .18s ease, color .18s ease, transform .16s cubic-bezier(.22,1,.36,1); }
+    .mood:active { transform: scale(.94); }
+    .rail-btn { transition: background-color .16s ease, color .16s ease, transform .14s ease; }
+    .rail-btn:active { transform: scale(.97); }
+    .modal-bg { opacity: 0; pointer-events: none; visibility: hidden; display: grid !important; transition: opacity .22s ease; }
+    .modal-bg.open { opacity: 1; pointer-events: auto; visibility: visible; }
+    .modal-bg .modal-card { transform: translate3d(0, 24px, 0) scale(.96); opacity: 0; transition: transform .28s cubic-bezier(.22,1,.36,1), opacity .22s ease; will-change: transform, opacity; }
+    .modal-bg.open .modal-card { transform: translate3d(0, 0, 0) scale(1); opacity: 1; }
+    .heart-pop { animation: heartPop .36s cubic-bezier(.22,1,.36,1); }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
     .pill.dark { background-color: #212121; color: #fff; }
     .pill.white { background-color: #fff; color: #050505; }
     .pill.red { background-color: var(--red); color: #fff; }
@@ -484,7 +505,7 @@
       document.getElementById('scrubber').oninput = (e) => { const d = curD().el; if (d.duration) d.currentTime = (parseFloat(e.target.value) / 100) * d.duration; };
       document.getElementById('volBar').oninput = (e) => { if (master) master.gain.value = parseFloat(e.target.value); else curD().el.volume = parseFloat(e.target.value); };
       document.getElementById('repBtn').onclick = () => { st.repeat = !st.repeat; document.getElementById('repBtn').style.color = st.repeat ? 'var(--red)' : '#fff'; };
-      document.getElementById('likeBtn').onclick = (e) => { e.stopPropagation(); if (!st.cur) return; const ex = st.likes.some(x => x.id === st.cur.id); st.likes = ex ? st.likes.filter(x => x.id !== st.cur.id) : [st.cur, ...st.likes]; save(); toast(ex ? 'Quitada de favoritas' : 'Guardada en favoritas'); };
+      document.getElementById('likeBtn').onclick = (e) => { e.stopPropagation(); if (!st.cur) return; const b = e.currentTarget; const ex = st.likes.some(x => x.id === st.cur.id); st.likes = ex ? st.likes.filter(x => x.id !== st.cur.id) : [st.cur, ...st.likes]; save(); b.classList.remove('heart-pop'); void b.offsetWidth; b.classList.add('heart-pop'); b.style.color = ex ? '#fff' : 'var(--red)'; toast(ex ? 'Quitada de favoritas' : 'Guardada en favoritas'); };
 
       document.getElementById('btnSong').onclick = () => { st.videoMode = false; document.getElementById('ppStage').classList.remove('video-mode'); document.getElementById('ppArt').style.display = 'block'; const v = document.getElementById('ppVideo'); v.pause(); v.style.display = 'none'; document.getElementById('btnSong').className = 'pill white'; document.getElementById('btnVideo').className = 'pill dark'; };
       document.getElementById('btnVideo').onclick = () => { st.videoMode = true; document.getElementById('ppStage').classList.add('video-mode'); document.getElementById('ppArt').style.display = 'none'; const v = document.getElementById('ppVideo'); v.style.display = 'block'; if (st.cur) { v.src = `/api/proxy?id=${encodeURIComponent(st.cur.id)}&kind=video`; v.muted = true; v.currentTime = curD().el.currentTime || 0; v.play().catch(() => {}); } document.getElementById('btnSong').className = 'pill dark'; document.getElementById('btnVideo').className = 'pill white'; };

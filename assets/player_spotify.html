@@ -23,11 +23,34 @@
     button { cursor: pointer; }
     img, svg { display: block; flex-shrink: 0; }
 
-    @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-    @keyframes popIn { from { opacity: 0; transform: scale(.94) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
-    .pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .18s cubic-bezier(.22,1,.36,1), filter .16s ease; white-space: nowrap; }
+    @keyframes fadeUp { from { opacity: 0; transform: translate3d(0, 12px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+    @keyframes popIn { from { opacity: 0; transform: translate3d(0, 16px, 0) scale(.96); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+    @keyframes spHeartPop { 0% { transform: scale(1); } 40% { transform: scale(1.36); } 75% { transform: scale(.9); } 100% { transform: scale(1); } }
+    .pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .18s cubic-bezier(.3,0,0,1), filter .16s ease, background-color .18s ease, color .18s ease; white-space: nowrap; }
     .pill:hover { transform: scale(1.03); filter: brightness(1.06); }
-    .pill:active { transform: scale(.94); }
+    .pill:active { transform: scale(.93); }
+    .circle { transition: transform .18s cubic-bezier(.3,0,0,1), background-color .18s ease, color .18s ease; }
+    .circle:active { transform: scale(.89); }
+    .sp-qcard { transition: background-color .18s ease, transform .18s cubic-bezier(.3,0,0,1); }
+    .sp-qcard:active { transform: scale(.98); }
+    .sp-qplay { opacity: 0; transform: translate3d(0, 4px, 0) scale(.86); transition: opacity .18s ease, transform .22s cubic-bezier(.3,0,0,1); }
+    .sp-qcard:hover .sp-qplay { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    .sp-card { transition: background-color .18s ease, transform .22s cubic-bezier(.3,0,0,1); }
+    .sp-card:hover { transform: translate3d(0,-3px,0); }
+    .sp-card:active { transform: scale(.97); }
+    .sp-cplay { opacity: 0; transform: translate3d(0, 10px, 0) scale(.86); transition: opacity .2s ease, transform .24s cubic-bezier(.3,0,0,1); }
+    .sp-card:hover .sp-cplay { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    .sp-chip { transition: background-color .18s ease, color .18s ease, transform .15s ease; }
+    .sp-chip:active { transform: scale(.94); }
+    .lib-item, .song-row { transition: background-color .16s ease, transform .15s ease; }
+    .lib-item:active, .song-row:active { transform: scale(.985); }
+    .modal-bg { opacity: 0; pointer-events: none; visibility: hidden; display: grid !important; transition: opacity .22s ease; }
+    .modal-bg.open { opacity: 1; pointer-events: auto; visibility: visible; }
+    .modal-bg .modal-card { transform: translate3d(0, 24px, 0) scale(.96); opacity: 0; transition: transform .28s cubic-bezier(.22,1,.36,1), opacity .22s ease; will-change: transform, opacity; }
+    .modal-bg.open .modal-card { transform: translate3d(0, 0, 0) scale(1); opacity: 1; }
+    .sp-full-sheet { will-change: transform, opacity; }
+    .heart-pop { animation: spHeartPop .38s cubic-bezier(.22,1,.36,1); }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
     .pill.dark { background-color: #242424; color: #fff; }
     .pill.white { background-color: #fff; color: #050505; }
     .pill.green { background-color: var(--green); color: #050505; }
@@ -660,7 +683,7 @@
       document.getElementById('repBtn').onclick = () => { st.repeat = !st.repeat; document.getElementById('repBtn').style.color = st.repeat ? 'var(--green)' : '#fff'; };
       document.getElementById('scrubber').oninput = (e) => { const d = curD().el; if (d.duration) d.currentTime = (parseFloat(e.target.value) / 100) * d.duration; };
       document.getElementById('volBar').oninput = (e) => { if (master) master.gain.value = parseFloat(e.target.value); else curD().el.volume = parseFloat(e.target.value); };
-      document.getElementById('likeBtn').onclick = () => { if (!st.cur) return; const ex = st.likes.some(x => x.id === st.cur.id); st.likes = ex ? st.likes.filter(x => x.id !== st.cur.id) : [st.cur, ...st.likes]; save(); renderLib(); toast(ex ? 'Quitada de favoritas' : 'Guardada en Canciones que te gustan'); };
+      document.getElementById('likeBtn').onclick = () => { if (!st.cur) return; const ex = st.likes.some(x => x.id === st.cur.id); st.likes = ex ? st.likes.filter(x => x.id !== st.cur.id) : [st.cur, ...st.likes]; save(); renderLib(); [document.getElementById('likeBtn'), document.getElementById('fsLikeBtn')].forEach(b => { if (!b) return; b.classList.remove('heart-pop'); void b.offsetWidth; b.classList.add('heart-pop'); b.style.color = ex ? '#fff' : 'var(--green)'; }); toast(ex ? 'Quitada de favoritas' : 'Guardada en Canciones que te gustan'); };
 
       async function dl(fmt) { if (!st.cur) return; toast(`Descargando en ${fmt.toUpperCase()}...`); const r = await fetch('/api/download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: st.cur.id, title: `${st.cur.artist} - ${st.cur.title}`, format: fmt }) }); const d = await r.json(); toast(d.ok ? `Guardado en Descargas\\AdDock (${fmt.toUpperCase()})` : ('Error: ' + d.error)); }
       document.getElementById('dlFlac').onclick = () => dl('flac'); document.getElementById('dlMp3').onclick = () => dl('mp3'); document.getElementById('dlWav').onclick = () => dl('wav');
