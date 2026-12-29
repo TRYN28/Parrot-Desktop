@@ -6,6 +6,7 @@ mod browser_import;
 mod discord_rpc;
 mod extensions;
 mod models;
+mod music_api;
 mod remote;
 mod sari_ai;
 mod shell_html;
@@ -2154,6 +2155,7 @@ fn main() {
                 is_playing: false,
             });
         });
+        music_api::start_music_server(discord_state.clone());
         // Register parrot:// custom URL protocol in HKCU so Discord "Escuchar juntos" opens Parrot directly
         std::thread::spawn(|| {
             use std::os::windows::process::CommandExt;
@@ -5340,6 +5342,11 @@ fn main() {
                                     let _ = p.send_event(UserEvent::OmniboxSuggestionsReady { query: q, items: out });
                                 });
                             }
+                        }
+                        "open_music_player" => {
+                            let m = if v["mode"].as_str() == Some("spotify") { "spotify" } else { "ytmusic" };
+                            let url = format!("http://127.0.0.1:{}/player?mode={m}", music_api::MUSIC_SERVER_PORT);
+                            let _ = proxy.send_event(UserEvent::ExternalOpenUrl(url));
                         }
                         "discord_set_rpc" => {
                             let en = v["enabled"].as_bool().unwrap_or(true);

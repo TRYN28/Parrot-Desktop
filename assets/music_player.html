@@ -1,0 +1,1163 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <title>Parrot Music</title>
+  <style>
+    :root {
+      --bg: #030303;
+      --bg-panel: #101116;
+      --bg-card: #171920;
+      --bg-card-hi: #21242e;
+      --text: #f4f6fa;
+      --text-muted: #9aa3b2;
+      --accent: #ff0033;
+      --accent-fg: #ffffff;
+      --btn-white: #ffffff;
+      --btn-white-fg: #0a0a0c;
+      --btn-dark: #1f222b;
+      --btn-dark-fg: #ffffff;
+      --gloss: linear-gradient(180deg, rgba(255,255,255,.16) 0%, rgba(255,255,255,0) 52%);
+      --shadow-btn: 0 8px 20px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.22);
+      --player-h: 82px;
+      --sidebar-w: 240px;
+    }
+    body.mode-spotify {
+      --bg: #000000;
+      --bg-panel: #121212;
+      --bg-card: #181818;
+      --bg-card-hi: #242424;
+      --accent: #1ed760;
+      --accent-fg: #050505;
+      --btn-dark: #232323;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; background: var(--bg); color: var(--text); font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Inter, sans-serif; overflow: hidden; -webkit-font-smoothing: antialiased; }
+    button, input, select { font: inherit; border: none; outline: none; background: none; color: inherit; }
+    button { cursor: pointer; }
+    img, svg { display: block; flex-shrink: 0; }
+
+    /* Glossy plastic borderless buttons (both circular & pill) */
+    .btn-pill {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 10px 18px; border-radius: 999px; font-size: 13px; font-weight: 700;
+      background-image: var(--gloss); box-shadow: var(--shadow-btn);
+      transition: transform .16s cubic-bezier(.22,1,.36,1), filter .16s ease;
+      white-space: nowrap;
+    }
+    .btn-pill:hover { transform: translateY(-1px) scale(1.02); filter: brightness(1.06); }
+    .btn-pill:active { transform: scale(.97); }
+    .btn-pill.dark { background-color: var(--btn-dark); color: var(--btn-dark-fg); }
+    .btn-pill.white { background-color: var(--btn-white); color: var(--btn-white-fg); }
+    .btn-pill.accent { background-color: var(--accent); color: var(--accent-fg); }
+    .btn-pill svg { width: 16px; height: 16px; }
+
+    .btn-circle {
+      width: 40px; height: 40px; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center;
+      background-image: var(--gloss); box-shadow: var(--shadow-btn);
+      transition: transform .16s cubic-bezier(.22,1,.36,1), filter .16s ease;
+    }
+    .btn-circle:hover { transform: scale(1.07); filter: brightness(1.08); }
+    .btn-circle:active { transform: scale(.94); }
+    .btn-circle.dark { background-color: var(--btn-dark); color: var(--btn-dark-fg); }
+    .btn-circle.white { background-color: var(--btn-white); color: var(--btn-white-fg); }
+    .btn-circle.accent { background-color: var(--accent); color: var(--accent-fg); }
+    .btn-circle.sm { width: 34px; height: 34px; }
+    .btn-circle.lg { width: 48px; height: 48px; }
+    .btn-circle svg { width: 18px; height: 18px; }
+    .btn-circle.sm svg { width: 15px; height: 15px; }
+    .btn-circle.lg svg { width: 22px; height: 22px; }
+
+    /* App Shell Layout */
+    .app {
+      display: grid;
+      grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+      height: calc(100dvh - var(--player-h));
+      gap: 8px;
+      padding: 8px 8px 0;
+    }
+    .sidebar {
+      background: var(--bg-panel);
+      border-radius: 16px;
+      padding: 14px 10px;
+      display: flex; flex-direction: column; gap: 6px;
+      overflow-y: auto;
+    }
+    .brand-row {
+      display: flex; align-items: center; gap: 10px; padding: 6px 10px 14px;
+    }
+    .brand-badge {
+      width: 32px; height: 32px; border-radius: 50%;
+      display: grid; place-items: center;
+      background: var(--accent); color: var(--accent-fg);
+      background-image: var(--gloss); box-shadow: var(--shadow-btn);
+    }
+    .brand-badge svg { width: 17px; height: 17px; }
+    .brand-title { font-size: 16px; font-weight: 800; letter-spacing: -.02em; }
+    .nav-btn {
+      width: 100%; display: flex; align-items: center; gap: 12px;
+      padding: 11px 14px; border-radius: 12px;
+      font-size: 13.5px; font-weight: 600; color: var(--text-muted);
+      transition: background-color .16s ease, color .16s ease;
+      text-align: left;
+    }
+    .nav-btn svg { width: 19px; height: 19px; }
+    .nav-btn:hover { background: var(--bg-card); color: var(--text); }
+    .nav-btn.active { background: var(--bg-card-hi); color: var(--text); }
+    .sidebar-sep { height: 1px; background: rgba(255,255,255,.06); margin: 8px 10px; }
+    .sidebar-pl { display: flex; flex-direction: column; gap: 4px; padding: 0 4px; }
+    .pl-chip {
+      padding: 9px 12px; border-radius: 10px; font-size: 12.5px; color: var(--text-muted);
+      display: flex; align-items: center; justify-content: space-between;
+      transition: background-color .15s ease, color .15s ease;
+    }
+    .pl-chip:hover { background: var(--bg-card); color: var(--text); }
+
+    /* Main Content */
+    .main {
+      background: var(--bg-panel);
+      border-radius: 16px;
+      display: flex; flex-direction: column;
+      min-width: 0; overflow: hidden;
+    }
+    .top-search-bar {
+      display: flex; align-items: center; gap: 10px; padding: 14px 18px;
+      background: rgba(16,17,22,.82); backdrop-filter: blur(14px);
+      flex-wrap: wrap;
+    }
+    .search-pill {
+      flex: 1; min-width: 200px; max-width: 520px;
+      display: flex; align-items: center; gap: 10px;
+      background: var(--bg-card-hi); border-radius: 999px;
+      padding: 9px 16px;
+    }
+    .search-pill svg { width: 17px; height: 17px; color: var(--text-muted); }
+    .search-pill input { flex: 1; font-size: 13.5px; color: var(--text); }
+    .search-pill input::placeholder { color: var(--text-muted); }
+    .top-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+    .dj-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 7px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: var(--bg-card-hi); color: var(--text-muted);
+    }
+    .dj-pill.on { background: var(--accent); color: var(--accent-fg); }
+
+    .view-scroll {
+      flex: 1; overflow-y: auto; padding: 8px 20px 28px;
+    }
+    .view-panel { display: none; animation: fadeSlide .24s cubic-bezier(.22,1,.36,1); }
+    .view-panel.active { display: block; }
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    h2.sec-title { font-size: 20px; font-weight: 800; margin: 14px 0 12px; letter-spacing: -.01em; }
+    .quick-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 10px; margin-bottom: 18px;
+    }
+    .quick-item {
+      display: flex; align-items: center; gap: 12px;
+      background: var(--bg-card); border-radius: 12px; overflow: hidden;
+      padding-right: 10px; cursor: pointer;
+      transition: background-color .16s ease, transform .16s ease;
+    }
+    .quick-item:hover { background: var(--bg-card-hi); transform: translateY(-1px); }
+    .quick-item img { width: 56px; height: 56px; object-fit: cover; }
+    .quick-item .qi-meta { flex: 1; min-width: 0; }
+    .quick-item .qi-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .quick-item .qi-sub { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .card-row {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+      gap: 14px; margin-bottom: 22px;
+    }
+    .track-card {
+      background: var(--bg-card); border-radius: 14px; padding: 12px;
+      display: flex; flex-direction: column; gap: 9px; cursor: pointer;
+      transition: background-color .18s ease, transform .18s ease;
+      position: relative;
+    }
+    .track-card:hover { background: var(--bg-card-hi); transform: translateY(-2px); }
+    .tc-art { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: #0c0d11; }
+    .tc-art img { width: 100%; height: 100%; object-fit: cover; }
+    .tc-play {
+      position: absolute; right: 8px; bottom: 8px;
+      opacity: 0; transform: translateY(6px);
+      transition: opacity .18s ease, transform .18s ease;
+    }
+    .track-card:hover .tc-play { opacity: 1; transform: translateY(0); }
+    .tc-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tc-sub { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Track List Rows (Search / Library / Queue) */
+    .track-list { display: flex; flex-direction: column; gap: 6px; }
+    .track-row {
+      display: flex; align-items: center; gap: 12px;
+      padding: 8px 12px; border-radius: 12px; background: var(--bg-card);
+      transition: background-color .15s ease;
+    }
+    .track-row:hover { background: var(--bg-card-hi); }
+    .track-row.playing { background: var(--bg-card-hi); }
+    .tr-thumb { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; cursor: pointer; }
+    .tr-info { flex: 1; min-width: 0; cursor: pointer; }
+    .tr-title { font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
+    .tr-artist { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge-off { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 999px; background: rgba(255,255,255,.12); color: var(--text); }
+    .tr-dur { font-size: 12px; color: var(--text-muted); min-width: 38px; text-align: right; }
+    .tr-actions { display: flex; align-items: center; gap: 6px; }
+
+    /* Genre Cards (Spotify Explore / Search) */
+    .genre-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 18px; }
+    .genre-card {
+      padding: 18px 14px; border-radius: 14px; font-size: 14px; font-weight: 800; color: #fff;
+      text-align: left; background-image: var(--gloss); box-shadow: var(--shadow-btn);
+      transition: transform .16s ease;
+    }
+    .genre-card:hover { transform: translateY(-2px); }
+
+    /* Now Playing Expanded View (Video / Song toggle + Lyrics + Queue) */
+    .np-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 20px; align-items: start; }
+    .np-stage {
+      background: var(--bg-card); border-radius: 18px; padding: 18px;
+      display: flex; flex-direction: column; align-items: center; gap: 14px;
+    }
+    .np-toggle { display: inline-flex; background: var(--bg); padding: 4px; border-radius: 999px; gap: 4px; }
+    .np-media-box { width: 100%; max-width: 460px; aspect-ratio: 16/10; border-radius: 14px; overflow: hidden; background: #000; display: grid; place-items: center; }
+    .np-media-box img { width: 100%; height: 100%; object-fit: cover; }
+    .np-media-box video { width: 100%; height: 100%; object-fit: contain; display: none; }
+    .np-side { background: var(--bg-card); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .lyrics-box { max-height: 360px; overflow-y: auto; font-size: 14px; line-height: 1.75; color: var(--text); white-space: pre-wrap; padding-right: 6px; }
+
+    /* Settings / Audio Quality / Crossfade / DJ Panel */
+    .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
+    .set-card { background: var(--bg-card); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+    .set-card h3 { font-size: 15px; font-weight: 800; }
+    .set-card p { font-size: 12.5px; color: var(--text-muted); }
+    .set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .set-row label { font-size: 13px; font-weight: 600; }
+    .qual-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+    .eq-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; text-align: center; }
+    .eq-col { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }
+
+    /* Persistent Bottom Player Bar */
+    .player-bar {
+      height: var(--player-h); background: #0a0b0e;
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr);
+      align-items: center; gap: 14px; padding: 0 16px;
+    }
+    .pb-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .pb-art { width: 52px; height: 52px; border-radius: 10px; object-fit: cover; background: var(--bg-card); cursor: pointer; }
+    .pb-meta { min-width: 0; cursor: pointer; }
+    .pb-title { font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pb-artist { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pb-center { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .pb-ctrls { display: flex; align-items: center; gap: 10px; }
+    .pb-seek { width: 100%; max-width: 520px; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-muted); }
+    .pb-right { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+    .dj-live-banner {
+      position: fixed; right: 18px; bottom: calc(var(--player-h) + 12px);
+      background: var(--accent); color: var(--accent-fg);
+      padding: 8px 14px; border-radius: 999px; font-size: 12px; font-weight: 800;
+      box-shadow: var(--shadow-btn); display: none; align-items: center; gap: 8px; z-index: 50;
+    }
+    .dj-live-banner.show { display: inline-flex; }
+
+    /* Toast */
+    .toast {
+      position: fixed; left: 50%; bottom: calc(var(--player-h) + 16px); transform: translateX(-50%);
+      background: #ffffff; color: #0a0a0c; padding: 10px 18px; border-radius: 999px;
+      font-size: 13px; font-weight: 700; box-shadow: 0 12px 32px rgba(0,0,0,.5);
+      opacity: 0; pointer-events: none; transition: opacity .2s ease; z-index: 90;
+    }
+    .toast.show { opacity: 1; }
+
+    /* Mobile / Portrait Responsive */
+    .mobile-nav { display: none; }
+    @media (max-width: 820px) {
+      :root { --player-h: 74px; }
+      .app { grid-template-columns: 1fr; height: calc(100dvh - var(--player-h) - 56px); padding: 4px 4px 0; }
+      .sidebar { display: none; }
+      .mobile-nav {
+        display: grid; grid-template-columns: repeat(5, 1fr); height: 56px;
+        background: #0d0e12; align-items: center; padding: 0 4px;
+      }
+      .mnav-btn { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; color: var(--text-muted); }
+      .mnav-btn svg { width: 18px; height: 18px; }
+      .mnav-btn.active { color: var(--accent); }
+      .player-bar { grid-template-columns: minmax(0, 1fr) auto; padding: 0 10px; }
+      .pb-right, .pb-seek { display: none; }
+      .np-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand-row">
+        <div class="brand-badge" id="brandBadge">
+          <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="8 5 19 12 8 19 8 5"/></svg>
+        </div>
+        <span class="brand-title" id="brandTitle">YouTube Music</span>
+      </div>
+      <button class="nav-btn active" data-view="home">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span>Inicio</span>
+      </button>
+      <button class="nav-btn" data-view="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>
+        <span>Buscar</span>
+      </button>
+      <button class="nav-btn" data-view="nowplaying">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        <span>Reproductor y Letras</span>
+      </button>
+      <button class="nav-btn" data-view="library">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span>Biblioteca y Perfil</span>
+      </button>
+      <button class="nav-btn" data-view="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.4 1z"/></svg>
+        <span>Audio, Calidad y DJ</span>
+      </button>
+      <div class="sidebar-sep"></div>
+      <div class="sidebar-pl" id="sidebarPlaylists"></div>
+    </aside>
+
+    <main class="main">
+      <div class="top-search-bar">
+        <form class="search-pill" id="searchForm">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>
+          <input id="searchInput" type="text" placeholder="Buscar canciones oficiales, artistas, letras o pegar enlace..." />
+        </form>
+        <div class="top-right">
+          <button class="dj-pill" id="topDjBadge" title="Configurar DJ Automix y Crossfade">DJ Automix: OFF</button>
+          <button class="btn-pill white" id="accountBtn">Conectar cuenta</button>
+        </div>
+      </div>
+
+      <div class="view-scroll">
+        <!-- HOME VIEW -->
+        <section class="view-panel active" id="view-home">
+          <h2 class="sec-title" id="homeGreeting">Selecciones rápidas</h2>
+          <div class="quick-grid" id="quickGrid"></div>
+          <h2 class="sec-title">Éxitos Latinos y Urbano</h2>
+          <div class="card-row" id="latinoRow"></div>
+          <h2 class="sec-title">Focus, Chill y Synthwave</h2>
+          <div class="card-row" id="chillRow"></div>
+          <h2 class="sec-title" id="recentTitle" style="display:none;">Escuchado recientemente</h2>
+          <div class="card-row" id="recentRow"></div>
+        </section>
+
+        <!-- SEARCH VIEW -->
+        <section class="view-panel" id="view-search">
+          <h2 class="sec-title">Explorar géneros</h2>
+          <div class="genre-grid" id="genreGrid"></div>
+          <h2 class="sec-title" id="searchResultsHeading">Resultados oficiales</h2>
+          <div class="track-list" id="searchList"></div>
+        </section>
+
+        <!-- NOW PLAYING / VIDEO / LYRICS / QUEUE -->
+        <section class="view-panel" id="view-nowplaying">
+          <div class="np-grid">
+            <div class="np-stage">
+              <div class="np-toggle">
+                <button class="btn-pill white" id="btnModeSong">Canción</button>
+                <button class="btn-pill dark" id="btnModeVideo">Video</button>
+              </div>
+              <div class="np-media-box">
+                <img id="npCover" src="" alt="Portada" />
+                <video id="npVideo" playsinline controls></video>
+              </div>
+              <div style="text-align:center;">
+                <h2 id="npTitle" style="font-size:19px;font-weight:800;">Selecciona una canción</h2>
+                <p id="npArtist" style="font-size:13px;color:var(--text-muted);margin-top:4px;">Audio oficial sin anuncios</p>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;">
+                <button class="btn-circle dark" id="npLikeBtn" title="Me gusta">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.3l7.8-7.8 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg>
+                </button>
+                <button class="btn-pill dark" id="npShareBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>
+                  <span>Compartir</span>
+                </button>
+                <button class="btn-pill accent" id="npDlFlacBtn">Descargar FLAC</button>
+                <button class="btn-pill white" id="npDlMp3Btn">Descargar MP3</button>
+                <button class="btn-pill dark" id="npDlWavBtn">WAV</button>
+                <button class="btn-pill dark" id="npDlMp4Btn">Video MP4</button>
+              </div>
+            </div>
+            <div class="np-side">
+              <div style="display:flex;gap:8px;">
+                <button class="btn-pill white" id="tabQueueBtn">Siguiente</button>
+                <button class="btn-pill dark" id="tabLyricsBtn">Letras</button>
+              </div>
+              <div class="track-list" id="queueList"></div>
+              <div class="lyrics-box" id="lyricsBox" style="display:none;">Reproduce una canción para cargar sus letras.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- LIBRARY & PROFILE -->
+        <section class="view-panel" id="view-library">
+          <div class="set-card" style="margin-bottom:16px;">
+            <div class="set-row" style="flex-wrap:wrap;">
+              <div>
+                <h3 id="profileName">Perfil local de Parrot</h3>
+                <p id="profileStats">0 favoritas · 0 escuchadas · Modo sin cuenta activo</p>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn-pill accent" id="syncAccountBtn">Sincronizar con mi cuenta</button>
+                <button class="btn-pill dark" id="newPlaylistBtn">Nueva playlist</button>
+              </div>
+            </div>
+          </div>
+          <h2 class="sec-title">Canciones favoritas</h2>
+          <div class="track-list" id="likesList"></div>
+        </section>
+
+        <!-- SETTINGS: QUALITY, CROSSFADE, DJ AUTOMIX, EQ -->
+        <section class="view-panel" id="view-settings">
+          <h2 class="sec-title">Calidad de Audio, Crossfade y Modo DJ</h2>
+          <div class="settings-grid">
+            <div class="set-card">
+              <h3>Calidad de reproducción y descarga</h3>
+              <p>Aumenta la calidad manualmente hasta FLAC Lossless o WAV Estudio sin compresión.</p>
+              <div class="qual-pills" id="qualityPills">
+                <button class="btn-pill dark" data-q="128">Estándar 128k</button>
+                <button class="btn-pill dark" data-q="256">Alta 256k</button>
+                <button class="btn-pill dark" data-q="320">Muy Alta 320k</button>
+                <button class="btn-pill white" data-q="flac">FLAC Lossless</button>
+                <button class="btn-pill dark" data-q="wav">WAV 24-bit</button>
+              </div>
+            </div>
+
+            <div class="set-card">
+              <h3>Crossfade inteligente</h3>
+              <p>Mezcla suavemente el final de una pista con el inicio de la siguiente sin silencios.</p>
+              <div class="set-row">
+                <label for="cfToggle">Activar Crossfade</label>
+                <button class="btn-pill dark" id="cfToggle">Desactivado</button>
+              </div>
+              <div>
+                <div class="set-row"><label>Duración del Crossfade</label><span id="cfDurVal">6 s</span></div>
+                <input type="range" id="cfDur" min="1" max="12" value="6" />
+              </div>
+              <div>
+                <div class="set-row"><label>Iniciar mezcla antes del final</label><span id="cfStartVal">12 s</span></div>
+                <input type="range" id="cfStart" min="4" max="30" value="12" />
+              </div>
+            </div>
+
+            <div class="set-card">
+              <h3>Modo DJ Automix (Doble Deck)</h3>
+              <p>Usa filtros pasa-bajos/pasa-altos y curva de potencia constante para mezclar el outro de la pista actual con el segmento rítmico de la siguiente.</p>
+              <div class="set-row">
+                <label>Activar DJ Automix</label>
+                <button class="btn-pill dark" id="djToggle">Desactivado</button>
+              </div>
+              <div>
+                <div class="set-row"><label>Punto de entrada de la siguiente pista</label><span id="djCueVal">8 s</span></div>
+                <input type="range" id="djCue" min="0" max="25" value="8" />
+              </div>
+              <button class="btn-pill accent" id="djTestMixBtn">Probar transición DJ ahora</button>
+            </div>
+
+            <div class="set-card">
+              <h3>Ecualizador de 5 bandas</h3>
+              <p>Ajusta graves, medios y agudos en tiempo real con Web Audio API.</p>
+              <div class="eq-grid">
+                <div class="eq-col"><input type="range" class="eq-band" data-band="0" min="-12" max="12" value="2" /><span>60 Hz</span></div>
+                <div class="eq-col"><input type="range" class="eq-band" data-band="1" min="-12" max="12" value="1" /><span>230 Hz</span></div>
+                <div class="eq-col"><input type="range" class="eq-band" data-band="2" min="-12" max="12" value="0" /><span>910 Hz</span></div>
+                <div class="eq-col"><input type="range" class="eq-band" data-band="3" min="-12" max="12" value="2" /><span>3.6 kHz</span></div>
+                <div class="eq-col"><input type="range" class="eq-band" data-band="4" min="-12" max="12" value="3" /><span>14 kHz</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="mobile-nav">
+    <button class="mnav-btn active" data-view="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Inicio</span></button>
+    <button class="mnav-btn" data-view="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg><span>Buscar</span></button>
+    <button class="mnav-btn" data-view="nowplaying"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span>Ahora</span></button>
+    <button class="mnav-btn" data-view="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>Biblio</span></button>
+    <button class="mnav-btn" data-view="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2 12h3m14 0h3"/></svg><span>DJ/HQ</span></button>
+  </nav>
+
+  <!-- Persistent Player Bar -->
+  <footer class="player-bar">
+    <div class="pb-left">
+      <img class="pb-art" id="pbArt" src="" alt="" />
+      <div class="pb-meta" id="pbOpenNp">
+        <div class="pb-title" id="pbTitle">Listo para reproducir</div>
+        <div class="pb-artist" id="pbArtist">Audio oficial sin anuncios</div>
+      </div>
+      <button class="btn-circle sm dark" id="pbLikeBtn" title="Me gusta">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.3l7.8-7.8 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg>
+      </button>
+    </div>
+
+    <div class="pb-center">
+      <div class="pb-ctrls">
+        <button class="btn-circle sm dark" id="btnShuffle" title="Aleatorio">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+        </button>
+        <button class="btn-circle sm dark" id="btnPrev" title="Anterior">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+        </button>
+        <button class="btn-circle lg white" id="btnPlayPause" title="Reproducir / Pausar">
+          <svg id="playPauseIco" viewBox="0 0 24 24" fill="currentColor"><polygon points="8 5 19 12 8 19 8 5"/></svg>
+        </button>
+        <button class="btn-circle sm dark" id="btnNext" title="Siguiente">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+        </button>
+        <button class="btn-circle sm dark" id="btnRepeat" title="Repetir">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+        </button>
+      </div>
+      <div class="pb-seek">
+        <span id="curTime">0:00</span>
+        <input type="range" id="seekBar" min="0" max="100" value="0" />
+        <span id="totTime">0:00</span>
+      </div>
+    </div>
+
+    <div class="pb-right">
+      <button class="btn-circle sm dark" id="btnQuickDl" title="Descargar en calidad actual">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg>
+      </button>
+      <input type="range" id="volBar" min="0" max="1" step="0.02" value="0.9" style="width:92px;" />
+    </div>
+  </footer>
+
+  <div class="dj-live-banner" id="djBanner">DJ Automix en vivo · Mezclando transición...</div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (function () {
+      'use strict';
+      const params = new URLSearchParams(location.search);
+      const MODE = (params.get('mode') || 'ytmusic').toLowerCase() === 'spotify' ? 'spotify' : 'ytmusic';
+      const PLATFORM_NAME = MODE === 'spotify' ? 'Spotify' : 'YouTube Music';
+      const STORAGE_KEY = 'parrot_music_' + MODE;
+
+      if (MODE === 'spotify') {
+        document.body.classList.add('mode-spotify');
+        document.title = 'Parrot Spotify';
+        document.getElementById('brandTitle').textContent = 'Spotify';
+        document.getElementById('brandBadge').innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.6 14.4a.75.75 0 0 1-1.03.25c-2.82-1.72-6.37-2.11-10.55-1.16a.75.75 0 0 1-.33-1.46c4.58-1.05 8.51-.6 11.66 1.33.36.22.47.69.25 1.04zm1.23-2.74a.94.94 0 0 1-1.29.31c-3.23-1.98-8.15-2.56-11.97-1.4a.94.94 0 1 1-.55-1.8c4.36-1.32 9.78-.68 13.5 1.6.44.27.58.85.31 1.29zm.1-2.85c-3.87-2.3-10.26-2.51-13.96-1.39a1.12 1.12 0 1 1-.65-2.15c4.25-1.29 11.31-1.04 15.77 1.61a1.12 1.12 0 0 1-1.16 1.93z"/></svg>';
+        const h = new Date().getHours();
+        document.getElementById('homeGreeting').textContent = h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches';
+        document.getElementById('accountBtn').textContent = 'Conectar Spotify';
+        document.getElementById('syncAccountBtn').textContent = 'Conectar cuenta de Spotify';
+      } else {
+        document.title = 'Parrot YouTube Music';
+        document.getElementById('accountBtn').textContent = 'Conectar YouTube';
+        document.getElementById('syncAccountBtn').textContent = 'Conectar cuenta de YouTube';
+      }
+
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      const state = {
+        likes: saved.likes || [],
+        recent: saved.recent || [],
+        playlists: saved.playlists || [{ name: 'Favoritas de Parrot', tracks: [] }],
+        quality: saved.quality || 'flac',
+        crossfade: !!saved.crossfade,
+        cfDuration: saved.cfDuration || 6,
+        cfStartBeforeEnd: saved.cfStartBeforeEnd || 12,
+        djEnabled: !!saved.djEnabled,
+        djCueSec: saved.djCueSec ?? 8,
+        shuffle: false,
+        repeat: false,
+        videoMode: false,
+        queue: [],
+        queueIdx: -1,
+        current: null
+      };
+
+      function persist() {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          likes: state.likes.slice(0, 200),
+          recent: state.recent.slice(0, 40),
+          playlists: state.playlists.slice(0, 30),
+          quality: state.quality,
+          crossfade: state.crossfade,
+          cfDuration: state.cfDuration,
+          cfStartBeforeEnd: state.cfStartBeforeEnd,
+          djEnabled: state.djEnabled,
+          djCueSec: state.djCueSec
+        }));
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+      }
+
+      function fmtTime(sec) {
+        if (!isFinite(sec) || sec < 0) return '0:00';
+        const m = Math.floor(sec / 60);
+        const s = Math.floor(sec % 60);
+        return m + ':' + (s < 10 ? '0' + s : s);
+      }
+
+      // ===== REAL DUAL-DECK WEB AUDIO API ENGINE (Crossfade + DJ Auto-Mix + 5-Band EQ) =====
+      let audioCtx = null;
+      let masterGain = null;
+      let eqFilters = [];
+      let activeDeckIdx = 0;
+      let mixingNow = false;
+      const decks = [0, 1].map(() => {
+        const el = new Audio();
+        el.crossOrigin = 'anonymous';
+        el.preload = 'auto';
+        return { el, src: null, gain: null, filter: null };
+      });
+
+      function ensureAudioGraph() {
+        if (audioCtx) {
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          return;
+        }
+        const AC = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AC();
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = parseFloat(document.getElementById('volBar').value || '0.9');
+
+        const freqs = [60, 230, 910, 3600, 14000];
+        let prevNode = null;
+        eqFilters = freqs.map((f, idx) => {
+          const bq = audioCtx.createBiquadFilter();
+          bq.type = idx === 0 ? 'lowshelf' : idx === 4 ? 'highshelf' : 'peaking';
+          bq.frequency.value = f;
+          bq.gain.value = 0;
+          if (prevNode) prevNode.connect(bq);
+          prevNode = bq;
+          return bq;
+        });
+        prevNode.connect(masterGain);
+        masterGain.connect(audioCtx.destination);
+
+        decks.forEach((d, i) => {
+          d.src = audioCtx.createMediaElementSource(d.el);
+          d.filter = audioCtx.createBiquadFilter();
+          d.filter.type = 'lowpass';
+          d.filter.frequency.value = 20000;
+          d.gain = audioCtx.createGain();
+          d.gain.gain.value = i === activeDeckIdx ? 1 : 0;
+          d.src.connect(d.filter);
+          d.filter.connect(d.gain);
+          d.gain.connect(eqFilters[0]);
+        });
+      }
+
+      function activeDeck() { return decks[activeDeckIdx]; }
+      function idleDeck() { return decks[1 - activeDeckIdx]; }
+
+      function proxyUrl(videoId, kind) {
+        return `/api/proxy?id=${encodeURIComponent(videoId)}&kind=${kind || 'audio'}`;
+      }
+
+      function syncDiscordNowPlaying() {
+        if (!state.current) return;
+        const d = activeDeck().el;
+        fetch('/api/now_playing', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: state.current.share_url || `https://music.youtube.com/watch?v=${state.current.id}`,
+            title: state.current.title,
+            artist: state.current.artist,
+            platform: PLATFORM_NAME,
+            thumbnail: state.current.thumbnail,
+            current_time: d.currentTime || 0,
+            duration: d.duration || state.current.duration_secs || 0,
+            is_playing: !d.paused
+          })
+        }).catch(() => {});
+      }
+
+      function updatePlayUi() {
+        const paused = activeDeck().el.paused;
+        document.getElementById('playPauseIco').innerHTML = paused
+          ? '<polygon points="8 5 19 12 8 19 8 5"/>'
+          : '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>';
+      }
+
+      function renderTrackUi(track) {
+        if (!track) return;
+        document.getElementById('pbArt').src = track.thumbnail;
+        document.getElementById('pbTitle').textContent = track.title;
+        document.getElementById('pbArtist').textContent = track.artist;
+        document.getElementById('npCover').src = track.thumbnail;
+        document.getElementById('npTitle').textContent = track.title;
+        document.getElementById('npArtist').textContent = `${track.artist} · ${PLATFORM_NAME} · ${state.quality.toUpperCase()}`;
+
+        const liked = state.likes.some(x => x.id === track.id);
+        [document.getElementById('pbLikeBtn'), document.getElementById('npLikeBtn')].forEach(b => {
+          b.style.color = liked ? 'var(--accent)' : 'var(--btn-dark-fg)';
+        });
+        renderQueue();
+        loadLyrics(track);
+      }
+
+      async function loadLyrics(track) {
+        const box = document.getElementById('lyricsBox');
+        box.textContent = 'Buscando letras oficiales...';
+        try {
+          const r = await fetch(`/api/lyrics?title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`);
+          const data = await r.json();
+          box.textContent = data.plain || data.synced || 'No se encontraron letras para esta pista.';
+        } catch (_) {
+          box.textContent = 'No se pudieron cargar las letras en este momento.';
+        }
+      }
+
+      function playTrack(track, list, useMixTransition) {
+        if (!track) return;
+        ensureAudioGraph();
+        if (Array.isArray(list) && list.length) {
+          state.queue = list.slice();
+          state.queueIdx = state.queue.findIndex(x => x.id === track.id);
+        }
+        state.current = track;
+        state.recent = [track, ...state.recent.filter(x => x.id !== track.id)].slice(0, 30);
+        persist();
+        renderRecent();
+        renderTrackUi(track);
+
+        const vidEl = document.getElementById('npVideo');
+        if (state.videoMode) {
+          vidEl.src = proxyUrl(track.id, 'video');
+          vidEl.play().catch(() => {});
+        }
+
+        if (useMixTransition && (state.crossfade || state.djEnabled) && !activeDeck().el.paused) {
+          performDjCrossfade(track);
+          return;
+        }
+
+        const outD = activeDeck();
+        const inD = idleDeck();
+        inD.el.pause();
+        outD.el.src = proxyUrl(track.id, 'audio');
+        outD.gain.gain.cancelScheduledValues(audioCtx.currentTime);
+        outD.gain.gain.setValueAtTime(1, audioCtx.currentTime);
+        outD.filter.frequency.setValueAtTime(20000, audioCtx.currentTime);
+        outD.el.play().then(() => {
+          updatePlayUi();
+          syncDiscordNowPlaying();
+        }).catch(() => showToast('Cargando pista oficial...'));
+      }
+
+      function performDjCrossfade(nextTrack) {
+        if (mixingNow) return;
+        mixingNow = true;
+        const outD = activeDeck();
+        const inD = idleDeck();
+        const dur = Math.max(2, Math.min(12, state.cfDuration));
+        const now = audioCtx.currentTime;
+
+        const banner = document.getElementById('djBanner');
+        banner.textContent = state.djEnabled
+          ? `DJ Automix activo · Mezclando a "${nextTrack.title}" (${dur}s)`
+          : `Crossfade suave (${dur}s) · "${nextTrack.title}"`;
+        banner.classList.add('show');
+
+        inD.el.src = proxyUrl(nextTrack.id, 'audio');
+        inD.el.currentTime = state.djEnabled ? state.djCueSec : 0;
+        inD.gain.gain.cancelScheduledValues(now);
+        inD.gain.gain.setValueAtTime(0.001, now);
+        inD.filter.frequency.setValueAtTime(state.djEnabled ? 650 : 20000, now);
+
+        inD.el.play().then(() => {
+          const t0 = audioCtx.currentTime;
+          outD.gain.gain.cancelScheduledValues(t0);
+          outD.gain.gain.setValueAtTime(outD.gain.gain.value, t0);
+          outD.gain.gain.linearRampToValueAtTime(0.0001, t0 + dur);
+          if (state.djEnabled) {
+            outD.filter.frequency.setValueAtTime(20000, t0);
+            outD.filter.frequency.exponentialRampToValueAtTime(380, t0 + dur);
+            inD.filter.frequency.setValueAtTime(650, t0);
+            inD.filter.frequency.exponentialRampToValueAtTime(20000, t0 + dur * 0.75);
+          }
+          inD.gain.gain.setValueAtTime(0.001, t0);
+          inD.gain.gain.linearRampToValueAtTime(1.0, t0 + dur);
+
+          activeDeckIdx = 1 - activeDeckIdx;
+          updatePlayUi();
+          syncDiscordNowPlaying();
+
+          setTimeout(() => {
+            outD.el.pause();
+            outD.filter.frequency.setValueAtTime(20000, audioCtx.currentTime);
+            mixingNow = false;
+            banner.classList.remove('show');
+          }, dur * 1000 + 250);
+        }).catch(() => {
+          mixingNow = false;
+          banner.classList.remove('show');
+        });
+      }
+
+      function nextTrack(useMix) {
+        if (!state.queue.length) return;
+        let idx = state.queueIdx + 1;
+        if (state.shuffle && state.queue.length > 1) {
+          idx = Math.floor(Math.random() * state.queue.length);
+        } else if (idx >= state.queue.length) {
+          idx = 0;
+        }
+        state.queueIdx = idx;
+        playTrack(state.queue[idx], null, !!useMix);
+      }
+
+      function prevTrack() {
+        if (!state.queue.length) return;
+        const d = activeDeck().el;
+        if (d.currentTime > 4) { d.currentTime = 0; return; }
+        state.queueIdx = (state.queueIdx - 1 + state.queue.length) % state.queue.length;
+        playTrack(state.queue[state.queueIdx], null, false);
+      }
+
+      // Auto-trigger Crossfade / DJ Automix at user-selected seconds before end
+      decks.forEach((deck, idx) => {
+        deck.el.addEventListener('timeupdate', () => {
+          if (idx !== activeDeckIdx) return;
+          const cur = deck.el.currentTime || 0;
+          const dur = deck.el.duration || 0;
+          document.getElementById('curTime').textContent = fmtTime(cur);
+          document.getElementById('totTime').textContent = fmtTime(dur);
+          if (dur > 0) document.getElementById('seekBar').value = (cur / dur) * 100;
+
+          if ((state.crossfade || state.djEnabled) && !mixingNow && dur > 25 && (dur - cur) <= state.cfStartBeforeEnd) {
+            if (!state.repeat && state.queue.length > 1) {
+              nextTrack(true);
+            }
+          }
+        });
+        deck.el.addEventListener('ended', () => {
+          if (idx !== activeDeckIdx) return;
+          if (state.repeat) {
+            deck.el.currentTime = 0;
+            deck.el.play();
+          } else {
+            nextTrack(false);
+          }
+        });
+      });
+      setInterval(syncDiscordNowPlaying, 6000);
+
+      // ===== DOWNLOADS (FLAC, WAV, MP3, M4A, MP4) =====
+      async function downloadTrack(track, fmt) {
+        if (!track) return showToast('Reproduce o elige una canción primero');
+        showToast(`Descargando "${track.title}" en ${fmt.toUpperCase()}...`);
+        try {
+          const r = await fetch('/api/download', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: track.id, title: `${track.artist} - ${track.title}`, format: fmt })
+          });
+          const data = await r.json();
+          if (data.ok) showToast(`Descargado en ${fmt.toUpperCase()} (Descargas\\AdDock)`);
+          else showToast('Error: ' + (data.error || 'No se pudo descargar'));
+        } catch (_) {
+          showToast('Error al conectar con el descargador de Parrot');
+        }
+      }
+
+      function toggleLike(track) {
+        if (!track) return;
+        const exists = state.likes.some(x => x.id === track.id);
+        state.likes = exists ? state.likes.filter(x => x.id !== track.id) : [track, ...state.likes];
+        persist();
+        renderTrackUi(state.current);
+        renderLibrary();
+        showToast(exists ? 'Quitada de favoritos' : 'Añadida a favoritos');
+      }
+
+      // ===== RENDER HELPERS =====
+      function makeCard(track, list) {
+        const div = document.createElement('div');
+        div.className = 'track-card';
+        div.innerHTML = `<div class="tc-art"><img src="${track.thumbnail}" alt="" /><button class="btn-circle accent tc-play" aria-label="Reproducir"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="8 5 19 12 8 19 8 5"/></svg></button></div><div class="tc-title">${track.title}</div><div class="tc-sub">${track.artist}</div>`;
+        div.addEventListener('click', () => playTrack(track, list, false));
+        return div;
+      }
+
+      function makeRow(track, list) {
+        const div = document.createElement('div');
+        div.className = 'track-row' + (state.current && state.current.id === track.id ? ' playing' : '');
+        div.innerHTML = `<img class="tr-thumb" src="${track.thumbnail}" alt="" /><div class="tr-info"><div class="tr-title"><span>${track.title}</span>${track.is_official ? '<span class="badge-off">Oficial</span>' : ''}</div><div class="tr-artist">${track.artist}</div></div><span class="tr-dur">${track.duration || ''}</span><div class="tr-actions"><button class="btn-circle sm dark row-like" title="Favorito"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.3l7.8-7.8 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg></button><button class="btn-circle sm dark row-dl" title="Descargar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></svg></button></div>`;
+        div.querySelector('.tr-thumb').onclick = () => playTrack(track, list, false);
+        div.querySelector('.tr-info').onclick = () => playTrack(track, list, false);
+        div.querySelector('.row-like').onclick = (e) => { e.stopPropagation(); toggleLike(track); };
+        div.querySelector('.row-dl').onclick = (e) => { e.stopPropagation(); downloadTrack(track, state.quality === 'wav' ? 'wav' : state.quality === 'flac' ? 'flac' : 'mp3'); };
+        return div;
+      }
+
+      function renderRecent() {
+        const row = document.getElementById('recentRow');
+        const title = document.getElementById('recentTitle');
+        row.innerHTML = '';
+        if (!state.recent.length) { title.style.display = 'none'; return; }
+        title.style.display = 'block';
+        state.recent.slice(0, 8).forEach(t => row.appendChild(makeCard(t, state.recent)));
+      }
+
+      function renderQueue() {
+        const el = document.getElementById('queueList');
+        el.innerHTML = '';
+        state.queue.forEach(t => el.appendChild(makeRow(t, state.queue)));
+      }
+
+      function renderLibrary() {
+        document.getElementById('profileStats').textContent = `${state.likes.length} favoritas · ${state.recent.length} escuchadas · ${state.playlists.length} playlists`;
+        const likesEl = document.getElementById('likesList');
+        likesEl.innerHTML = '';
+        if (!state.likes.length) {
+          likesEl.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">Aún no tienes canciones favoritas. Pulsa el corazón en cualquier canción.</p>';
+        } else {
+          state.likes.forEach(t => likesEl.appendChild(makeRow(t, state.likes)));
+        }
+        const sidePl = document.getElementById('sidebarPlaylists');
+        sidePl.innerHTML = state.playlists.map(p => `<button class="pl-chip"><span>${p.name}</span><span>${p.tracks.length}</span></button>`).join('');
+      }
+
+      async function loadHome() {
+        const qg = document.getElementById('quickGrid');
+        qg.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">Cargando recomendaciones oficiales...</p>';
+        try {
+          const r = await fetch(`/api/home?mode=${MODE}`);
+          const data = await r.json();
+          qg.innerHTML = '';
+          (data.quick || []).forEach(t => {
+            const d = document.createElement('div');
+            d.className = 'quick-item';
+            d.innerHTML = `<img src="${t.thumbnail}" alt="" /><div class="qi-meta"><div class="qi-title">${t.title}</div><div class="qi-sub">${t.artist}</div></div>`;
+            d.onclick = () => playTrack(t, data.quick, false);
+            qg.appendChild(d);
+          });
+          const lr = document.getElementById('latinoRow');
+          lr.innerHTML = '';
+          (data.latino || []).forEach(t => lr.appendChild(makeCard(t, data.latino)));
+          const cr = document.getElementById('chillRow');
+          cr.innerHTML = '';
+          (data.chill || []).forEach(t => cr.appendChild(makeCard(t, data.chill)));
+        } catch (_) {
+          qg.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">Usa la barra superior para buscar cualquier canción oficial.</p>';
+        }
+      }
+
+      async function runSearch(query) {
+        const q = (query || '').trim();
+        if (!q) return;
+        switchView('search');
+        document.getElementById('searchResultsHeading').textContent = `Resultados oficiales para "${q}"`;
+        const list = document.getElementById('searchList');
+        list.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">Buscando audio oficial...</p>';
+        try {
+          const r = await fetch(`/api/search?mode=${MODE}&q=${encodeURIComponent(q)}`);
+          const data = await r.json();
+          list.innerHTML = '';
+          const tracks = data.tracks || [];
+          if (!tracks.length) {
+            list.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">Sin resultados. Intenta otro nombre o artista.</p>';
+            return;
+          }
+          tracks.forEach(t => list.appendChild(makeRow(t, tracks)));
+        } catch (_) {
+          list.innerHTML = '<p style="color:var(--text-muted);font-size:13px;">Error al buscar. Verifica tu conexión.</p>';
+        }
+      }
+
+      function switchView(name) {
+        document.querySelectorAll('.view-panel').forEach(p => p.classList.toggle('active', p.id === 'view-' + name));
+        document.querySelectorAll('.nav-btn, .mnav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+      }
+
+      // Genres
+      const genres = [
+        ['Éxitos 2025', '#1d4ed8', 'top hits 2025 official audio'],
+        ['Urbano Latino', '#b91c1c', 'reggaeton urbano latino 2025 official audio'],
+        ['Pop Global', '#7e22ce', 'pop hits official audio'],
+        ['Rock Clásico', '#374151', 'classic rock greatest hits official audio'],
+        ['Electrónica', '#0f766e', 'electronic house dance official audio'],
+        ['Chill & Lo-Fi', '#4338ca', 'chill beats synthwave official audio']
+      ];
+      const gg = document.getElementById('genreGrid');
+      genres.forEach(([label, color, q]) => {
+        const b = document.createElement('button');
+        b.className = 'genre-card';
+        b.style.backgroundColor = color;
+        b.textContent = label;
+        b.onclick = () => { document.getElementById('searchInput').value = label; runSearch(q); };
+        gg.appendChild(b);
+      });
+
+      // Wiring Controls
+      document.querySelectorAll('.nav-btn, .mnav-btn').forEach(b => b.addEventListener('click', () => switchView(b.dataset.view)));
+      document.getElementById('pbArt').onclick = () => switchView('nowplaying');
+      document.getElementById('pbOpenNp').onclick = () => switchView('nowplaying');
+      document.getElementById('topDjBadge').onclick = () => switchView('settings');
+      document.getElementById('searchForm').onsubmit = (e) => { e.preventDefault(); runSearch(document.getElementById('searchInput').value); };
+
+      document.getElementById('btnPlayPause').onclick = () => {
+        ensureAudioGraph();
+        const d = activeDeck().el;
+        if (!d.src && state.queue.length) { playTrack(state.queue[0], null, false); return; }
+        if (d.paused) d.play(); else d.pause();
+        updatePlayUi();
+        syncDiscordNowPlaying();
+      };
+      document.getElementById('btnNext').onclick = () => nextTrack(state.crossfade || state.djEnabled);
+      document.getElementById('btnPrev').onclick = () => prevTrack();
+      document.getElementById('btnShuffle').onclick = (e) => {
+        state.shuffle = !state.shuffle;
+        e.currentTarget.style.color = state.shuffle ? 'var(--accent)' : 'var(--btn-dark-fg)';
+        showToast(state.shuffle ? 'Reproducción aleatoria activada' : 'Aleatorio desactivado');
+      };
+      document.getElementById('btnRepeat').onclick = (e) => {
+        state.repeat = !state.repeat;
+        e.currentTarget.style.color = state.repeat ? 'var(--accent)' : 'var(--btn-dark-fg)';
+        showToast(state.repeat ? 'Repetir pista activado' : 'Repetir desactivado');
+      };
+      document.getElementById('seekBar').oninput = (e) => {
+        const d = activeDeck().el;
+        if (d.duration) d.currentTime = (parseFloat(e.target.value) / 100) * d.duration;
+      };
+      document.getElementById('volBar').oninput = (e) => {
+        if (masterGain) masterGain.gain.value = parseFloat(e.target.value);
+        else activeDeck().el.volume = parseFloat(e.target.value);
+      };
+
+      document.getElementById('pbLikeBtn').onclick = () => toggleLike(state.current);
+      document.getElementById('npLikeBtn').onclick = () => toggleLike(state.current);
+      document.getElementById('btnQuickDl').onclick = () => downloadTrack(state.current, state.quality === 'wav' ? 'wav' : state.quality === 'flac' ? 'flac' : 'mp3');
+      document.getElementById('npDlFlacBtn').onclick = () => downloadTrack(state.current, 'flac');
+      document.getElementById('npDlMp3Btn').onclick = () => downloadTrack(state.current, 'mp3');
+      document.getElementById('npDlWavBtn').onclick = () => downloadTrack(state.current, 'wav');
+      document.getElementById('npDlMp4Btn').onclick = () => downloadTrack(state.current, 'mp4');
+      document.getElementById('npShareBtn').onclick = () => {
+        if (!state.current) return;
+        const u = state.current.share_url || `https://music.youtube.com/watch?v=${state.current.id}`;
+        navigator.clipboard && navigator.clipboard.writeText(u);
+        showToast('Enlace oficial copiado');
+      };
+
+      // Song / Video toggle
+      document.getElementById('btnModeSong').onclick = () => {
+        state.videoMode = false;
+        document.getElementById('npCover').style.display = 'block';
+        const v = document.getElementById('npVideo'); v.pause(); v.style.display = 'none';
+        document.getElementById('btnModeSong').className = 'btn-pill white';
+        document.getElementById('btnModeVideo').className = 'btn-pill dark';
+      };
+      document.getElementById('btnModeVideo').onclick = () => {
+        state.videoMode = true;
+        document.getElementById('npCover').style.display = 'none';
+        const v = document.getElementById('npVideo'); v.style.display = 'block';
+        if (state.current) { v.src = proxyUrl(state.current.id, 'video'); v.currentTime = activeDeck().el.currentTime || 0; v.muted = true; v.play().catch(() => {}); }
+        document.getElementById('btnModeSong').className = 'btn-pill dark';
+        document.getElementById('btnModeVideo').className = 'btn-pill white';
+      };
+
+      // Queue / Lyrics tabs
+      document.getElementById('tabQueueBtn').onclick = () => {
+        document.getElementById('queueList').style.display = 'flex';
+        document.getElementById('lyricsBox').style.display = 'none';
+        document.getElementById('tabQueueBtn').className = 'btn-pill white';
+        document.getElementById('tabLyricsBtn').className = 'btn-pill dark';
+      };
+      document.getElementById('tabLyricsBtn').onclick = () => {
+        document.getElementById('queueList').style.display = 'none';
+        document.getElementById('lyricsBox').style.display = 'block';
+        document.getElementById('tabQueueBtn').className = 'btn-pill dark';
+        document.getElementById('tabLyricsBtn').className = 'btn-pill white';
+      };
+
+      // Optional Account Connect (opens real YouTube or Spotify login in a tab)
+      function connectAccount() {
+        const url = MODE === 'spotify' ? 'https://accounts.spotify.com/login' : 'https://music.youtube.com/';
+        window.open(url, '_blank');
+        showToast(`Abriendo inicio de sesión oficial de ${PLATFORM_NAME}...`);
+      }
+      document.getElementById('accountBtn').onclick = connectAccount;
+      document.getElementById('syncAccountBtn').onclick = connectAccount;
+      document.getElementById('newPlaylistBtn').onclick = () => {
+        const name = prompt('Nombre de la nueva playlist:');
+        if (name && name.trim()) {
+          state.playlists.push({ name: name.trim(), tracks: [] });
+          persist();
+          renderLibrary();
+          showToast(`Playlist "${name.trim()}" creada`);
+        }
+      };
+
+      // Settings UI sync
+      function refreshAudioSettingsUi() {
+        document.querySelectorAll('#qualityPills button').forEach(b => {
+          b.className = b.dataset.q === state.quality ? 'btn-pill white' : 'btn-pill dark';
+        });
+        const cfBtn = document.getElementById('cfToggle');
+        cfBtn.textContent = state.crossfade ? 'Activado' : 'Desactivado';
+        cfBtn.className = state.crossfade ? 'btn-pill accent' : 'btn-pill dark';
+        document.getElementById('cfDur').value = state.cfDuration;
+        document.getElementById('cfDurVal').textContent = state.cfDuration + ' s';
+        document.getElementById('cfStart').value = state.cfStartBeforeEnd;
+        document.getElementById('cfStartVal').textContent = state.cfStartBeforeEnd + ' s';
+
+        const djBtn = document.getElementById('djToggle');
+        djBtn.textContent = state.djEnabled ? 'Activado' : 'Desactivado';
+        djBtn.className = state.djEnabled ? 'btn-pill accent' : 'btn-pill dark';
+        document.getElementById('djCue').value = state.djCueSec;
+        document.getElementById('djCueVal').textContent = state.djCueSec + ' s';
+
+        const topBadge = document.getElementById('topDjBadge');
+        topBadge.textContent = state.djEnabled ? 'DJ Automix: ON' : state.crossfade ? `Crossfade: ${state.cfDuration}s` : 'DJ Automix: OFF';
+        topBadge.classList.toggle('on', state.djEnabled || state.crossfade);
+      }
+
+      document.querySelectorAll('#qualityPills button').forEach(b => {
+        b.onclick = () => { state.quality = b.dataset.q; persist(); refreshAudioSettingsUi(); showToast('Calidad ajustada a ' + b.textContent); };
+      });
+      document.getElementById('cfToggle').onclick = () => { state.crossfade = !state.crossfade; persist(); refreshAudioSettingsUi(); };
+      document.getElementById('cfDur').oninput = (e) => { state.cfDuration = parseInt(e.target.value, 10); persist(); refreshAudioSettingsUi(); };
+      document.getElementById('cfStart').oninput = (e) => { state.cfStartBeforeEnd = parseInt(e.target.value, 10); persist(); refreshAudioSettingsUi(); };
+      document.getElementById('djToggle').onclick = () => { state.djEnabled = !state.djEnabled; if (state.djEnabled) state.crossfade = true; persist(); refreshAudioSettingsUi(); };
+      document.getElementById('djCue').oninput = (e) => { state.djCueSec = parseInt(e.target.value, 10); persist(); refreshAudioSettingsUi(); };
+      document.getElementById('djTestMixBtn').onclick = () => {
+        if (state.queue.length < 2) return showToast('Reproduce una lista con al menos 2 canciones para probar el DJ');
+        state.djEnabled = true; state.crossfade = true; refreshAudioSettingsUi();
+        nextTrack(true);
+      };
+      document.querySelectorAll('.eq-band').forEach(sl => {
+        sl.oninput = (e) => {
+          ensureAudioGraph();
+          const idx = parseInt(e.target.dataset.band, 10);
+          if (eqFilters[idx]) eqFilters[idx].gain.value = parseFloat(e.target.value);
+        };
+      });
+
+      refreshAudioSettingsUi();
+      renderLibrary();
+      renderRecent();
+      loadHome();
+    })();
+  </script>
+</body>
+</html>

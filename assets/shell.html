@@ -2567,6 +2567,19 @@
       </button>
     </div>
     <div class="menu-sep"></div>
+    <button class="menu-item" onclick="closeMenus();sendIpc('open_music_player',{mode:'ytmusic'})">
+      <svg viewBox="0 0 24 24" fill="currentColor" style="color:#FF0033;">
+        <circle cx="12" cy="12" r="9.5" fill="currentColor" opacity=".18"/>
+        <polygon points="10 8 17 12 10 16 10 8" fill="currentColor"/>
+      </svg>
+      <span>YouTube Music (Integrado)</span>
+    </button>
+    <button class="menu-item" onclick="closeMenus();sendIpc('open_music_player',{mode:'spotify'})">
+      <svg viewBox="0 0 24 24" fill="currentColor" style="color:#1ED760;">
+        <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.6 14.4a.75.75 0 0 1-1.03.25c-2.82-1.72-6.37-2.11-10.55-1.16a.75.75 0 0 1-.33-1.46c4.58-1.05 8.51-.6 11.66 1.33.36.22.47.69.25 1.04zm1.23-2.74a.94.94 0 0 1-1.29.31c-3.23-1.98-8.15-2.56-11.97-1.4a.94.94 0 1 1-.55-1.8c4.36-1.32 9.78-.68 13.5 1.6.44.27.58.85.31 1.29zm.1-2.85c-3.87-2.3-10.26-2.51-13.96-1.39a1.12 1.12 0 1 1-.65-2.15c4.25-1.29 11.31-1.04 15.77 1.61a1.12 1.12 0 0 1-1.16 1.93z"/>
+      </svg>
+      <span>Spotify (Integrado)</span>
+    </button>
     <button class="menu-item" onclick="closeMenus();openSettingsSection('discord')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
         stroke-linejoin="round">
@@ -2811,6 +2824,29 @@
         onkeydown="if(event.key==='Enter'&&this.value.trim()){sendIpc('navigate',{input:this.value.trim()});this.value='';}" />
     </div>
     <div class="ntp-grid" id="ntpGrid"></div>
+    <div style="width:min(680px,92%);margin-top:16px;display:flex;flex-direction:column;gap:10px;">
+      <div style="font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;opacity:.72;">Reproductores integrados</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+        <button onclick="sendIpc('open_music_player',{mode:'ytmusic'})" style="border:none;border-radius:16px;padding:14px 16px;background:rgba(20,21,26,.88);color:#fff;display:flex;align-items:center;gap:12px;cursor:pointer;text-align:left;box-shadow:0 10px 24px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.12);">
+          <span style="width:42px;height:42px;border-radius:50%;background:#FF0033;color:#fff;display:grid;place-items:center;flex-shrink:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);">
+            <svg viewBox="0 0 24 24" fill="currentColor" style="width:20px;height:20px;"><polygon points="9 7 18 12 9 17 9 7"/></svg>
+          </span>
+          <span style="min-width:0;flex:1;">
+            <span style="display:block;font-size:14px;font-weight:800;">YouTube Music</span>
+            <span style="display:block;font-size:11.5px;opacity:.75;">Audio oficial · Videos · FLAC/WAV · DJ</span>
+          </span>
+        </button>
+        <button onclick="sendIpc('open_music_player',{mode:'spotify'})" style="border:none;border-radius:16px;padding:14px 16px;background:rgba(20,21,26,.88);color:#fff;display:flex;align-items:center;gap:12px;cursor:pointer;text-align:left;box-shadow:0 10px 24px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.12);">
+          <span style="width:42px;height:42px;border-radius:50%;background:#1ED760;color:#050505;display:grid;place-items:center;flex-shrink:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.45);">
+            <svg viewBox="0 0 24 24" fill="currentColor" style="width:22px;height:22px;"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.6 14.4a.75.75 0 0 1-1.03.25c-2.82-1.72-6.37-2.11-10.55-1.16a.75.75 0 0 1-.33-1.46c4.58-1.05 8.51-.6 11.66 1.33.36.22.47.69.25 1.04zm1.23-2.74a.94.94 0 0 1-1.29.31c-3.23-1.98-8.15-2.56-11.97-1.4a.94.94 0 1 1-.55-1.8c4.36-1.32 9.78-.68 13.5 1.6.44.27.58.85.31 1.29zm.1-2.85c-3.87-2.3-10.26-2.51-13.96-1.39a1.12 1.12 0 1 1-.65-2.15c4.25-1.29 11.31-1.04 15.77 1.61a1.12 1.12 0 0 1-1.16 1.93z"/></svg>
+          </span>
+          <span style="min-width:0;flex:1;">
+            <span style="display:block;font-size:14px;font-weight:800;">Spotify</span>
+            <span style="display:block;font-size:11.5px;opacity:.75;">Sin cuenta o perfil · Crossfade · DJ</span>
+          </span>
+        </button>
+      </div>
+    </div>
     <div class="edge-quick-cards" id="edgeQuickCards" style="display:none;">
       <div class="edge-qcard" onclick="openSettingsSection('rewards')">
         <div>
