@@ -672,9 +672,69 @@
         return `/api/proxy?id=${encodeURIComponent(videoId)}&kind=${kind || 'audio'}`;
       }
 
+      function syncMediaSession(track, isPlaying) {
+        if (!('mediaSession' in navigator) || !track) return;
+        try {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: track.title || 'Parrot Music',
+            artist: track.artist || PLATFORM_NAME,
+            album: PLATFORM_NAME,
+            artwork: track.thumbnail ? [
+              { src: track.thumbnail, sizes: '512x512', type: 'image/jpeg' },
+              { src: track.thumbnail, sizes: '256x256', type: 'image/jpeg' }
+            ] : []
+          });
+          navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+        } catch (_) {}
+      }
+
+      if ('mediaSession' in navigator) {
+        try {
+          navigator.mediaSession.setActionHandler('play', () => window.parrotMusicAction('play'));
+          navigator.mediaSession.setActionHandler('pause', () => window.parrotMusicAction('pause'));
+          navigator.mediaSession.setActionHandler('previoustrack', () => window.parrotMusicAction('prev'));
+          navigator.mediaSession.setActionHandler('nexttrack', () => window.parrotMusicAction('next'));
+          navigator.mediaSession.setActionHandler('seekto', (details) => {
+            const d = activeDeck().el;
+            if (details && typeof details.seekTime === 'number' && isFinite(details.seekTime)) {
+              d.currentTime = details.seekTime;
+            }
+          });
+        } catch (_) {}
+      }
+
+      window.parrotMusicAction = function (cmd) {
+        ensureAudioGraph();
+        const d = activeDeck().el;
+        if (cmd === 'play') {
+          if (!d.src && state.queue.length) playTrack(state.queue[0], null, false);
+          else d.play().then(() => { updatePlayUi(); syncDiscordNowPlaying(); }).catch(() => {});
+        } else if (cmd === 'pause') {
+          d.pause();
+          updatePlayUi();
+          syncDiscordNowPlaying();
+        } else if (cmd === 'toggle') {
+          if (d.paused) window.parrotMusicAction('play');
+          else window.parrotMusicAction('pause');
+        } else if (cmd === 'next') {
+          nextTrack(state.crossfade || state.djEnabled);
+        } else if (cmd === 'prev') {
+          prevTrack();
+        } else if (cmd === 'repeat') {
+          state.repeat = !state.repeat;
+          document.getElementById('btnRepeat').style.color = state.repeat ? 'var(--accent)' : 'var(--btn-dark-fg)';
+          syncDiscordNowPlaying();
+        } else if (cmd === 'mute') {
+          d.muted = !d.muted;
+          syncDiscordNowPlaying();
+        }
+      };
+
       function syncDiscordNowPlaying() {
         if (!state.current) return;
         const d = activeDeck().el;
+        const playing = !d.paused;
+        syncMediaSession(state.current, playing);
         fetch('/api/now_playing', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -686,7 +746,7 @@
             thumbnail: state.current.thumbnail,
             current_time: d.currentTime || 0,
             duration: d.duration || state.current.duration_secs || 0,
-            is_playing: !d.paused
+            is_playing: playing
           })
         }).catch(() => {});
       }
@@ -762,6 +822,7 @@
           updatePlayUi();
           syncDiscordNowPlaying();
         }).catch(() => showToast('Cargando pista oficial...'));
+        syncDiscordNowPlaying();
       }
 
       function performDjCrossfade(nextTrack) {
