@@ -165,7 +165,7 @@
   <div class="ytm-shell">
     <aside class="ytm-rail">
       <div class="ytm-brand" id="ytmHomeLogo">
-        <span class="ytm-logo"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="9 7 18 12 9 17 9 7"/></svg></span>
+        <img src="https://www.google.com/s2/favicons?domain=music.youtube.com&sz=128" alt="YouTube Music" style="width:28px;height:28px;border-radius:50%;object-fit:contain;" />
         <span>Music</span>
       </div>
       <button class="rail-btn active" data-nav="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Principal</span></button>
@@ -520,10 +520,16 @@
       function renderPl() { document.getElementById('plList').innerHTML = st.playlists.map(p => `<button class="rail-btn" style="font-size:12.5px;padding:8px 10px;"><span>${p.name}</span></button>`).join(''); }
       renderPl();
 
+      let ytmAccConnected = false;
       async function checkAcc() {
-        try { const r = await fetch('/api/account?service=ytmusic'); const d = await r.json(); if (d && d.connected && d.name) { document.getElementById('accountBtn').textContent = d.name; document.getElementById('accountBtn').className = 'pill dark'; } } catch (_) {}
+        try { const r = await fetch('/api/account?service=ytmusic'); const d = await r.json(); if (d && d.connected && d.name) { ytmAccConnected = true; document.getElementById('accountBtn').textContent = d.name; document.getElementById('accountBtn').className = 'pill dark'; } } catch (_) {}
       }
-      document.getElementById('accountBtn').onclick = () => { window.open('https://music.youtube.com/', '_blank'); toast('Inicia sesión en YouTube Music y Parrot sincronizará tu perfil automáticamente'); };
+      document.getElementById('accountBtn').onclick = async () => {
+        await checkAcc();
+        if (ytmAccConnected) { toast('Tu cuenta de YouTube Music ya está vinculada'); return; }
+        window.open('https://accounts.google.com/ServiceLogin?service=youtube', '_blank');
+        toast('Inicia sesión y Parrot vinculará tu cuenta automáticamente');
+      };
       checkAcc(); setInterval(checkAcc, 4000);
       loadHome();
     })();

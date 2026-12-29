@@ -154,6 +154,14 @@
       .watch-view.open { grid-template-columns: minmax(0, 1.8fr) 390px; gap: 26px; }
       .yt-body { padding: 10px 28px 92px; }
     }
+    @media (max-width: 900px) and (orientation: portrait) {
+      .yt-shell { grid-template-columns: 1fr !important; height: calc(100dvh - 56px - 54px) !important; }
+      .yt-rail { display: none !important; }
+      .vid-grid { grid-template-columns: 1fr !important; gap: 18px !important; }
+      .watch-view.open { grid-template-columns: 1fr !important; gap: 14px !important; }
+      .yt-body { padding: 6px 10px 92px !important; }
+    }
+    .infinite-sentinel { height: 54px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12.5px; }
     .mob-nav { display: none; }
     @media (max-width: 880px) {
       .yt-shell { grid-template-columns: 1fr; height: calc(100dvh - 56px - 54px); }
@@ -181,7 +189,7 @@
 <body>
   <header class="yt-header">
     <div class="yt-brand" id="ytBrandHome">
-      <span class="yt-logo-box"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="8 5 19 12 8 19 8 5"/></svg></span>
+      <img src="https://www.google.com/s2/favicons?domain=youtube.com&sz=128" alt="YouTube" style="width:26px;height:26px;object-fit:contain;" />
       <span>YouTube</span>
     </div>
     <form class="yt-search-wrap" id="searchForm">
@@ -208,13 +216,14 @@
       <div id="feedSection">
         <div class="yt-chips" id="ytChips"></div>
         <div class="vid-grid" id="vidGrid"></div>
+        <div class="infinite-sentinel" id="infiniteSentinel">Desliza para cargar más videos...</div>
       </div>
 
       <section class="watch-view" id="watchView">
         <div>
           <!-- Custom YouTube Player (No native ugly Android controls!) -->
           <div class="ytp-box" id="ytpBox">
-            <video id="ytVideo" playsinline autoplay></video>
+            <video id="ytVideo" playsinline webkit-playsinline disableRemotePlayback controlsList="nodownload nofullscreen noremoteplayback"></video>
             <div class="ytp-spinner" id="ytpSpinner"><span></span></div>
             <span class="ytp-seek-badge left" id="seekLeftBadge">-10 s</span>
             <span class="ytp-seek-badge right" id="seekRightBadge">+10 s</span>
@@ -335,7 +344,7 @@
       'use strict';
       const SKEY = 'parrot_yt_v219';
       const saved = JSON.parse(localStorage.getItem(SKEY) || '{}');
-      const st = { likes: saved.likes || [], history: saved.history || [], queue: [], idx: -1, cur: null, quality: saved.quality || 'flac', dj: !!saved.dj, djCue: saved.djCue ?? 8, streamInfo: null, subbed: false, inFeedSub: false };
+      const st = { likes: saved.likes || [], history: saved.history || [], queue: [], idx: -1, cur: null, quality: saved.quality || 'flac', dj: !!saved.dj, djCue: saved.djCue ?? 8, streamInfo: null, subbed: false, inFeedSub: false, accountConnected: false, activeQuery: '', pageIdx: 0, loadingMore: false, shownIds: new Set(), allFeedItems: [] };
       const save = () => localStorage.setItem(SKEY, JSON.stringify({ likes: st.likes.slice(0, 150), history: st.history.slice(0, 50), quality: st.quality, dj: st.dj, djCue: st.djCue }));
       let tt; const toast = (m) => { const e = document.getElementById('toast'); e.textContent = m; e.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => e.classList.remove('show'), 2400); };
       const fmt = (s) => { if (!isFinite(s) || s < 0) return '0:00'; const m = Math.floor(s / 60), r = Math.floor(s % 60); return m + ':' + (r < 10 ? '0' + r : r); };
@@ -376,7 +385,7 @@
 
       function syncNowPlaying() {
         if (!st.cur) return;
-        const playing = !vid.paused;
+        const playing = !vid.paused && !vid.ended;
         const ico = playing ? '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>' : '<polygon points="8 5 19 12 8 19 8 5"/>';
         document.getElementById('ytpPlayIco').innerHTML = ico;
         document.getElementById('miniPlayIco').innerHTML = ico;
@@ -458,6 +467,9 @@
         st.history = [item, ...st.history.filter(x => x.id !== item.id)].slice(0, 50);
         save();
 
+        // Unlock video element synchronously inside the user tap gesture so autoplay NEVER stalls!
+        try { vid.pause(); vid.muted = false; vid.poster = item.thumbnail || ''; } catch (_) {}
+
         document.getElementById('feedSection').style.display = 'none';
         document.getElementById('watchView').classList.add('open');
         document.getElementById('miniBar').classList.remove('show');
@@ -469,9 +481,29 @@
         document.getElementById('miniCh').textContent = item.artist;
 
         spinner.classList.add('show');
+        document.getElementById('ytpPlayIco').innerHTML = '<polygon points="8 5 19 12 8 19 8 5"/>';
         showControlsTemp();
 
-        // Fast direct stream resolution (~250ms, immediate autoplay!)
+        const startVideoSrc = (srcUrl) => {
+          vid.src = srcUrl;
+          vid.load();
+          const tryPlay = () => {
+            const p = vid.play();
+            if (p && p.catch) {
+              p.catch(() => {
+                vid.muted = true;
+                vid.play().then(() => { setTimeout(() => { vid.muted = false; }, 120); }).catch(() => {});
+              });
+            }
+          };
+          vid.oncanplay = () => {
+            vid.oncanplay = null;
+            if (st.dj && st.djCue > 0 && vid.duration > st.djCue + 20) vid.currentTime = st.djCue;
+            tryPlay();
+          };
+          tryPlay();
+        };
+
         try {
           const r = await fetch(`/api/stream_info?id=${encodeURIComponent(item.id)}`);
           const info = await r.json();
@@ -479,22 +511,16 @@
           renderQualityOptions(info);
           const srcUrl = info.video_url || info.audio_url || `/api/proxy?id=${encodeURIComponent(item.id)}&kind=video`;
           document.getElementById('ytpQualChip').textContent = (info.qualities && info.qualities[0] && info.qualities[0].label) || 'Auto';
-          vid.src = srcUrl;
-          vid.onloadedmetadata = () => {
-            if (st.dj && st.djCue > 0 && vid.duration > st.djCue + 20) vid.currentTime = st.djCue;
-            vid.play().catch(() => {});
-          };
-          vid.play().catch(() => {});
+          startVideoSrc(srcUrl);
         } catch (_) {
-          vid.src = `/api/proxy?id=${encodeURIComponent(item.id)}&kind=video`;
-          vid.play().catch(() => {});
+          startVideoSrc(`/api/proxy?id=${encodeURIComponent(item.id)}&kind=video`);
         }
         syncNowPlaying();
 
         const up = document.getElementById('upNextList'); up.innerHTML = '';
         st.queue.filter(x => x.id !== item.id).forEach(x => {
           const r = document.createElement('div'); r.className = 'upnext-row';
-          r.innerHTML = `<img class="upnext-thumb" src="${x.thumbnail}" alt="" /><div class="upnext-meta"><h4>${x.title}</h4><span>${x.artist} · ${x.duration}</span></div>`;
+          r.innerHTML = `<img class="upnext-thumb" src="${x.thumbnail}" alt="" /><div class="upnext-meta"><h4>${x.title}</h4><span>${x.artist}${x.views_text ? ' · ' + x.views_text : ''} · ${x.duration}</span></div>`;
           r.onclick = () => openWatch(x, st.queue);
           up.appendChild(r);
         });
@@ -520,27 +546,78 @@
         if (st.cur) document.getElementById('miniBar').classList.add('show');
       }
 
-      function renderGrid(items) {
-        const g = document.getElementById('vidGrid'); g.innerHTML = '';
-        if (!items.length) { g.innerHTML = '<p style="color:var(--muted);">No se encontraron videos.</p>'; return; }
-        items.forEach((it, idx) => {
+      const HOME_PAGES = [
+        'MrBeast Luisito Comunica Ibai videos populares',
+        'recetas de cocina faciles virales chef famoso',
+        'tecnologia reviews gadgets curiosidades ciencia',
+        'top music videos 2025 official hits',
+        'documentales viajes mundo historia interesantes',
+        'gaming minecraft valorant retos divertidos',
+        'deportes futbol mejores momentos comedia'
+      ];
+      const SEARCH_SUFFIXES = ['', ' viral popular', ' mejores momentos', ' completo', ' oficial', ' tendencias'];
+
+      function appendGridItems(items, reset) {
+        const g = document.getElementById('vidGrid');
+        if (reset) { g.innerHTML = ''; st.shownIds.clear(); st.allFeedItems = []; }
+        const fresh = items.filter(it => !st.shownIds.has(it.id));
+        fresh.forEach((it, idx) => {
+          st.shownIds.add(it.id);
+          st.allFeedItems.push(it);
           const c = document.createElement('article'); c.className = 'vid-card';
-          c.style.animationDelay = Math.min(idx * 25, 220) + 'ms';
-          c.innerHTML = `<div class="vid-thumb-wrap"><img src="${it.thumbnail}" alt="" /><span class="vid-dur">${it.duration || '3:30'}</span></div><div class="vid-meta"><div class="vid-ava">${(it.artist || 'Y')[0].toUpperCase()}</div><div class="vid-text"><div class="vid-title">${it.title}</div><div class="vid-ch">${it.artist}${it.is_official ? ' · Oficial' : ''}</div></div></div>`;
-          c.onclick = () => openWatch(it, items);
+          c.style.animationDelay = Math.min(idx * 20, 180) + 'ms';
+          const subLine = `${it.artist}${it.views_text ? ' · ' + it.views_text : ''}`;
+          c.innerHTML = `<div class="vid-thumb-wrap"><img src="${it.thumbnail}" alt="" /><span class="vid-dur">${it.duration || '3:30'}</span></div><div class="vid-meta"><div class="vid-ava">${(it.artist || 'Y')[0].toUpperCase()}</div><div class="vid-text"><div class="vid-title">${it.title}</div><div class="vid-ch">${subLine}</div></div></div>`;
+          c.onclick = () => openWatch(it, st.allFeedItems);
           g.appendChild(c);
         });
       }
 
+      function renderGrid(items) { appendGridItems(items, true); }
+
       async function loadQuery(q, isSub) {
         st.inFeedSub = !!isSub;
+        st.activeQuery = q;
+        st.pageIdx = 0;
         minimizeToFeed();
-        document.getElementById('vidGrid').innerHTML = '<p style="color:var(--muted);">Cargando videos...</p>';
-        try { const r = await fetch(`/api/search?mode=youtube&q=${encodeURIComponent(q)}`); const d = await r.json(); renderGrid(d.tracks || []); }
-        catch (_) { document.getElementById('vidGrid').innerHTML = '<p style="color:var(--muted);">Error de conexión.</p>'; }
+        document.getElementById('vidGrid').innerHTML = '<p style="color:var(--muted);">Cargando videos populares...</p>';
+        document.getElementById('infiniteSentinel').textContent = 'Cargando más videos...';
+        try {
+          const r = await fetch(`/api/search?mode=youtube&q=${encodeURIComponent(q)}`);
+          const d = await r.json();
+          appendGridItems(d.tracks || [], true);
+          document.getElementById('infiniteSentinel').textContent = 'Desliza hacia abajo para más recomendaciones';
+        } catch (_) {
+          document.getElementById('vidGrid').innerHTML = '<p style="color:var(--muted);">Error de conexión.</p>';
+        }
       }
 
-      const chips = [['Todos', 'top music videos 2025 official'], ['Música', 'official music video hits 2025'], ['Urbano Latino', 'reggaeton urbano latino official video'], ['Pop', 'pop official music video'], ['Rock', 'rock official music video'], ['Electrónica', 'electronic dance official video'], ['Lo-Fi & Chill', 'chill synthwave official audio']];
+      async function loadNextInfinitePage() {
+        if (st.loadingMore || document.getElementById('watchView').classList.contains('open')) return;
+        st.loadingMore = true;
+        st.pageIdx += 1;
+        const sent = document.getElementById('infiniteSentinel');
+        sent.textContent = 'Cargando más videos populares...';
+        const nextQ = !st.inFeedSub
+          ? HOME_PAGES[st.pageIdx % HOME_PAGES.length]
+          : (st.activeQuery + SEARCH_SUFFIXES[st.pageIdx % SEARCH_SUFFIXES.length]);
+        try {
+          const r = await fetch(`/api/search?mode=youtube&q=${encodeURIComponent(nextQ)}`);
+          const d = await r.json();
+          appendGridItems(d.tracks || [], false);
+        } catch (_) {}
+        sent.textContent = 'Desliza hacia abajo para más recomendaciones';
+        st.loadingMore = false;
+      }
+
+      if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          if (entries.some(e => e.isIntersecting) && st.allFeedItems.length > 0) loadNextInfinitePage();
+        }, { rootMargin: '260px' });
+        io.observe(document.getElementById('infiniteSentinel'));
+      }
+
+      const chips = [['Todos', HOME_PAGES[0]], ['Creadores', 'MrBeast Ibai AuronPlay Luisito Comunica'], ['Cocina', 'recetas cocina faciles chef viral'], ['Música', 'official music video hits 2025'], ['Tecnología', 'tecnologia ciencia gadgets review'], ['Gaming', 'gaming minecraft gta retos virales'], ['Documentales', 'documentales curiosidades viajes mundo']];
       const cw = document.getElementById('ytChips');
       chips.forEach(([label, q], i) => {
         const b = document.createElement('button'); b.className = 'chip' + (i === 0 ? ' active' : ''); b.textContent = label;
@@ -606,9 +683,25 @@
       document.getElementById('djCue').oninput = (e) => { st.djCue = parseInt(e.target.value, 10); save(); syncGear(); };
 
       async function checkAccount() {
-        try { const r = await fetch('/api/account?service=youtube'); const d = await r.json(); if (d && d.connected && d.name) { document.getElementById('accountBtn').textContent = d.name; document.getElementById('accountBtn').className = 'pill dark'; } } catch (_) {}
+        try {
+          const r = await fetch('/api/account?service=youtube');
+          const d = await r.json();
+          if (d && d.connected && d.name) {
+            st.accountConnected = true;
+            document.getElementById('accountBtn').textContent = d.name;
+            document.getElementById('accountBtn').className = 'pill dark';
+          }
+        } catch (_) {}
       }
-      document.getElementById('accountBtn').onclick = () => { window.open('https://www.youtube.com/', '_blank'); toast('Inicia sesión en YouTube y Parrot detectará tu cuenta'); };
+      document.getElementById('accountBtn').onclick = async () => {
+        await checkAccount();
+        if (st.accountConnected) {
+          toast('Tu cuenta de YouTube ya está vinculada y sincronizada');
+          return;
+        }
+        window.open('https://accounts.google.com/ServiceLogin?service=youtube', '_blank');
+        toast('Inicia sesión y Parrot vinculará tu cuenta automáticamente');
+      };
       checkAccount(); setInterval(checkAccount, 4000);
       loadQuery(chips[0][1], false);
     })();

@@ -2188,6 +2188,11 @@ fn main() {
             });
         });
         music_api::start_music_server(discord_state.clone());
+        if let Some(p) = state.lock().unwrap().persisted.profiles.iter().find(|p| !p.email.is_empty()) {
+            let label = if !p.name.is_empty() { p.name.clone() } else { p.email.clone() };
+            music_api::seed_account("youtube", &label);
+            music_api::seed_account("ytmusic", &label);
+        }
         // Register parrot:// custom URL protocol in HKCU so Discord "Escuchar juntos" opens Parrot directly
         std::thread::spawn(|| {
             use std::os::windows::process::CommandExt;

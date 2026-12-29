@@ -35,12 +35,49 @@ pub struct MusicTrack {
     pub album: String,
     pub duration: String,
     pub duration_secs: f64,
+    pub views_text: String,
+    pub views_num: u64,
     pub thumbnail: String,
     pub is_official: bool,
     pub has_video: bool,
     pub source: String, // "ytmusic" | "youtube" | "spotify"
     pub share_url: String,
     pub score: i32,
+}
+
+fn parse_views_count(s: &str) -> u64 {
+    let low = s.to_lowercase().replace(',', ".");
+    let mut num_str = String::new();
+    for ch in low.chars() {
+        if ch.is_ascii_digit() || ch == '.' {
+            num_str.push(ch);
+        } else if !num_str.is_empty() {
+            break;
+        }
+    }
+    let base: f64 = num_str.parse().unwrap_or(0.0);
+    if base <= 0.0 {
+        return 0;
+    }
+    if low.contains("b ") || low.contains("mil millones") || low.contains("b views") {
+        (base * 1_000_000_000.0) as u64
+    } else if low.contains(" m") || low.contains("m ") || low.contains("mill") || low.contains("m views") {
+        (base * 1_000_000.0) as u64
+    } else if low.contains(" k") || low.contains("k ") || low.contains("mil ") || low.contains("k views") {
+        (base * 1_000.0) as u64
+    } else {
+        base as u64
+    }
+}
+
+pub fn seed_account(service: &str, name: &str) {
+    if name.trim().is_empty() {
+        return;
+    }
+    account_store().lock().unwrap().insert(
+        service.to_lowercase(),
+        json!({ "connected": true, "service": service, "name": name.trim() }),
+    );
 }
 
 fn cache_map() -> &'static Mutex<HashMap<String, (String, Instant)>> {
@@ -336,6 +373,8 @@ fn search_ytm_innertube(query: &str, mode: &str) -> Vec<MusicTrack> {
                     album,
                     duration: if dur.is_empty() { "3:30".into() } else { dur },
                     duration_secs: dur_secs,
+                    views_text: String::new(),
+                    views_num: 500_000,
                     thumbnail: thumb,
                     is_official: true,
                     has_video: true,
@@ -351,7 +390,7 @@ fn search_ytm_innertube(query: &str, mode: &str) -> Vec<MusicTrack> {
 
 fn search_youtube_innertube(query: &str, mode: &str) -> Vec<MusicTrack> {
     let mut results: Vec<MusicTrack> = Vec::new();
-    let boosted_q = if query.to_lowercase().contains("official") || query.to_lowercase().contains("oficial") {
+    let boosted_q = if mode == "youtube" || query.to_lowercase().contains("official") || query.to_lowercase().contains("oficial") {
         query.to_string()
     } else {
         format!("{query} official audio")
@@ -377,7 +416,7 @@ fn search_youtube_innertube(query: &str, mode: &str) -> Vec<MusicTrack> {
         if let Ok(root) = resp.into_json::<Value>() {
             let mut renderers = Vec::new();
             collect_video_renderers(&root, &mut renderers);
-            for vr in renderers.into_iter().take(16) {
+            for vr in renderers.into_iter().take(24) {
                 let vid = vr["videoId"].as_str().unwrap_or("").to_string();
                 if vid.len() != 11 {
                     continue;
@@ -401,11 +440,38 @@ fn search_youtube_innertube(query: &str, mode: &str) -> Vec<MusicTrack> {
                     .to_string();
                 let dur = vr["lengthText"]["simpleText"].as_str().unwrap_or("").trim().to_string();
                 let dur_secs = parse_duration_secs(&dur);
+                let views_text = vr["shortViewCountText"]["simpleText"]
+                    .as_str()
+                    .or_else(|| vr["viewCountText"]["simpleText"].as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let views_num = parse_views_count(&views_text);
                 let thumb = format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg");
-                let (sc, off) = score_track(query, &title, &artist, dur_secs);
+                let (mut sc, off) = if mode == "youtube" {
+                    let mut s = 20i32;
+                    if views_num >= 10_000_000 { s += 95; }
+                    else if views_num >= 1_000_000 { s += 80; }
+                    else if views_num >= 200_000 { s += 62; }
+                    else if views_num >= 50_000 { s += 44; }
+                    else if views_num >= 10_000 { s += 24; }
+                    else if views_num > 0 && views_num < 2_000 { s -= 40; }
+                    for tok in query.to_lowercase().split_whitespace().filter(|w| w.len() >= 2) {
+                        if title.to_lowercase().contains(tok) { s += 16; }
+                        if artist.to_lowercase().contains(tok) { s += 12; }
+                    }
+                    (s, views_num >= 200_000)
+                } else {
+                    score_track(query, &title, &artist, dur_secs)
+                };
+                if mode != "youtube" && views_num >= 1_000_000 {
+                    sc += 18;
+                }
                 let clean_artist = artist.trim_end_matches(" - Topic").to_string();
                 let share = if mode == "spotify" {
                     format!("https://open.spotify.com/search/{}", crate::sari_ai::url_encode_component(&format!("{title} {clean_artist}")))
+                } else if mode == "youtube" {
+                    format!("https://www.youtube.com/watch?v={vid}")
                 } else {
                     format!("https://music.youtube.com/watch?v={vid}")
                 };
@@ -416,6 +482,8 @@ fn search_youtube_innertube(query: &str, mode: &str) -> Vec<MusicTrack> {
                     album: String::new(),
                     duration: if dur.is_empty() { "3:30".into() } else { dur },
                     duration_secs: dur_secs,
+                    views_text,
+                    views_num,
                     thumbnail: thumb,
                     is_official: off,
                     has_video: true,
@@ -439,13 +507,16 @@ pub fn search_official_tracks(raw_query: &str, mode: &str) -> Vec<MusicTrack> {
             query = resolved;
         }
     }
-    let mut all = search_ytm_innertube(&query, mode);
-    let yt = search_youtube_innertube(&query, mode);
-    all.extend(yt);
+    let mut all = if mode == "youtube" {
+        search_youtube_innertube(&query, mode)
+    } else {
+        let mut ytm = search_ytm_innertube(&query, mode);
+        ytm.extend(search_youtube_innertube(&query, mode));
+        ytm
+    };
 
-    // Deduplicate by video_id keeping highest score
     let mut best: HashMap<String, MusicTrack> = HashMap::new();
-    for tr in all {
+    for tr in all.drain(..) {
         match best.get(&tr.id) {
             Some(ex) if ex.score >= tr.score => {}
             _ => {
@@ -454,8 +525,8 @@ pub fn search_official_tracks(raw_query: &str, mode: &str) -> Vec<MusicTrack> {
         }
     }
     let mut out: Vec<MusicTrack> = best.into_values().collect();
-    out.sort_by(|a, b| b.score.cmp(&a.score));
-    out.truncate(18);
+    out.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| b.views_num.cmp(&a.views_num)));
+    out.truncate(22);
     out
 }
 
