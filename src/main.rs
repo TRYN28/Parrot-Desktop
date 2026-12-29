@@ -15,18 +15,27 @@ mod youtube;
 use directories::UserDirs;
 use models::*;
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::WindowExtWindows;
 use tao::window::{Fullscreen, Icon, Window, WindowBuilder};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2Deferral, ICoreWebView2NewWindowRequestedEventArgs,
+};
+use webview2_com::{
+    take_pwstr, NewWindowRequestedEventHandler, WindowCloseRequestedEventHandler,
+};
+use windows::core::PWSTR;
+use windows::Win32::System::WinRT::EventRegistrationToken;
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     keybd_event, mouse_event, KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
@@ -37,7 +46,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindow, SetCursorPos, SetWindowPos, GW_CHILD, HWND_BOTTOM, HWND_TOP,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
 };
-use wry::{Rect, WebView, WebViewBuilder};
+use wry::{Rect, WebView, WebViewBuilder, WebViewExtWindows};
+
+static POPUP_REQ_SEQ: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    static PENDING_POPUPS: RefCell<HashMap<u64, (ICoreWebView2NewWindowRequestedEventArgs, ICoreWebView2Deferral)>> =
+        RefCell::new(HashMap::new());
+}
 
 #[derive(Debug)]
 enum UserEvent {
@@ -87,6 +103,12 @@ enum UserEvent {
     },
     RemoteCmd(remote::RemoteAction),
     ExternalOpenUrl(String),
+    PopupWindowRequested {
+        req_id: u64,
+        parent_tab_id: String,
+        url: String,
+    },
+    TabWindowCloseRequested(String),
     ListenTogetherSync {
         url: String,
         current_time: f64,
@@ -1561,7 +1583,54 @@ fn create_tab_webview(
         .build_as_child(window)
         .ok()
         .map(|wv| {
-            let _ = tab_id;
+            // Intercept ALL pop-ups (Google Sign-In OAuth, window.open, target="_blank")
+            // and host them natively inside a Parrot tab with full window.opener linking!
+            let proxy_pop = proxy.clone();
+            let parent_tid = tab_id.clone();
+            let proxy_close = proxy.clone();
+            let close_tid = tab_id.clone();
+            unsafe {
+                if let Ok(core) = wv.controller().CoreWebView2() {
+                    let mut tok_new = EventRegistrationToken::default();
+                    let _ = core.add_NewWindowRequested(
+                        &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                            let Some(args) = args else {
+                                return Ok(());
+                            };
+                            let mut uri_ptr = PWSTR::null();
+                            let _ = args.Uri(&mut uri_ptr);
+                            let uri = take_pwstr(uri_ptr);
+                            if let Ok(deferral) = args.GetDeferral() {
+                                let req_id = POPUP_REQ_SEQ.fetch_add(1, Ordering::Relaxed);
+                                PENDING_POPUPS.with(|cell| {
+                                    cell.borrow_mut().insert(req_id, (args, deferral));
+                                });
+                                let _ = proxy_pop.send_event(UserEvent::PopupWindowRequested {
+                                    req_id,
+                                    parent_tab_id: parent_tid.clone(),
+                                    url: uri,
+                                });
+                            } else {
+                                let _ = args.SetHandled(true);
+                                if !uri.is_empty() {
+                                    let _ = proxy_pop.send_event(UserEvent::ExternalOpenUrl(uri));
+                                }
+                            }
+                            Ok(())
+                        })),
+                        &mut tok_new,
+                    );
+                    let mut tok_close = EventRegistrationToken::default();
+                    let _ = core.add_WindowCloseRequested(
+                        &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                            let _ = proxy_close
+                                .send_event(UserEvent::TabWindowCloseRequested(close_tid.clone()));
+                            Ok(())
+                        })),
+                        &mut tok_close,
+                    );
+                }
+            }
             wv
         })
 }
@@ -2292,6 +2361,7 @@ fn main() {
     // RAM Optimization: no redundant dock_wv instance (~70MB saved), lazy-load background tabs,
     // and skip creating a content WebView for internal parrot:// tabs until needed.
     let mut tab_webviews: HashMap<String, WebView> = HashMap::new();
+    let mut popup_parents: HashMap<String, String> = HashMap::new();
     {
         let mut st = state.lock().unwrap();
         let active_id = st.active_tab_id.clone();
@@ -2752,6 +2822,113 @@ fn main() {
                     window.set_minimized(false);
                     window.set_focus();
                     let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::PopupWindowRequested { req_id, parent_tab_id, url } => {
+                    let pending = PENDING_POPUPS.with(|cell| cell.borrow_mut().remove(&req_id));
+                    let display_url = if url.trim().is_empty() { "about:blank".to_string() } else { url.clone() };
+                    let new_id = format!(
+                        "tab-pop-{}-{}",
+                        req_id,
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis())
+                            .unwrap_or(0)
+                    );
+                    let is_incognito = {
+                        let st = state.lock().unwrap();
+                        st.tabs
+                            .iter()
+                            .find(|t| t.id == parent_tab_id)
+                            .map(|t| t.is_incognito)
+                            .unwrap_or(false)
+                    };
+                    let new_tab = BrowserTab {
+                        id: new_id.clone(),
+                        title: if display_url == "about:blank" { "Cargando...".into() } else { display_url.clone() },
+                        url: display_url.clone(),
+                        is_incognito,
+                        is_desktop: false,
+                        is_loading: true,
+                        is_pinned: false,
+                        is_muted: false,
+                        is_playing_audio: false,
+                        favicon: String::new(),
+                        group_id: None,
+                        is_sleeping: false,
+                    };
+                    let (ua, tr, zoom) = {
+                        let mut st = state.lock().unwrap();
+                        st.tabs.push(new_tab.clone());
+                        st.active_tab_id = new_id.clone();
+                        st.overlay = "none".into();
+                        st.menu_open = false;
+                        let ua = ua_string(&st.persisted.ua_profile, &display_url, false).to_string();
+                        let (_, tr, _) = layout_bounds(&window, &st);
+                        (ua, tr, st.persisted.text_zoom)
+                    };
+                    // Create child WebView on about:blank so SetNewWindow links window.opener & navigates cleanly
+                    let mut blank_tab = new_tab.clone();
+                    blank_tab.url = "about:blank".to_string();
+                    if let Some(wv) = create_tab_webview(&window, &blank_tab, &ua, &paths, proxy.clone(), tr) {
+                        let _ = wv.zoom(zoom as f64 / 100.0);
+                        for (tid, existing) in tab_webviews.iter() {
+                            let _ = existing.set_visible(tid == &new_id);
+                        }
+                        let _ = wv.set_visible(true);
+                        if let Some((args, deferral)) = pending {
+                            unsafe {
+                                let linked = wv
+                                    .controller()
+                                    .CoreWebView2()
+                                    .and_then(|new_core| args.SetNewWindow(&new_core))
+                                    .is_ok();
+                                let _ = args.SetHandled(true);
+                                let _ = deferral.Complete();
+                                if !linked && display_url != "about:blank" {
+                                    let _ = wv.load_url(&display_url);
+                                }
+                            }
+                        } else if display_url != "about:blank" {
+                            let _ = wv.load_url(&display_url);
+                        }
+                        tab_webviews.insert(new_id.clone(), wv);
+                        popup_parents.insert(new_id.clone(), parent_tab_id);
+                    } else if let Some((args, deferral)) = pending {
+                        unsafe {
+                            let _ = args.SetHandled(true);
+                            let _ = deferral.Complete();
+                        }
+                    }
+                    window.set_minimized(false);
+                    window.set_focus();
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::TabWindowCloseRequested(close_tid) => {
+                    let parent_opt = popup_parents.remove(&close_tid);
+                    let next_active = {
+                        let mut st = state.lock().unwrap();
+                        if st.tabs.len() <= 1 {
+                            None
+                        } else {
+                            st.tabs.retain(|t| t.id != close_tid);
+                            if st.active_tab_id == close_tid {
+                                let preferred = parent_opt
+                                    .filter(|pid| st.tabs.iter().any(|t| &t.id == pid))
+                                    .or_else(|| st.tabs.last().map(|t| t.id.clone()));
+                                if let Some(ref p) = preferred {
+                                    st.active_tab_id = p.clone();
+                                }
+                            }
+                            Some(st.active_tab_id.clone())
+                        }
+                    };
+                    if let Some(active_id) = next_active {
+                        tab_webviews.remove(&close_tid);
+                        for (tid, wv) in tab_webviews.iter() {
+                            let _ = wv.set_visible(tid == &active_id);
+                        }
+                        let _ = proxy.send_event(UserEvent::SyncUi);
+                    }
                 }
                 UserEvent::RemoteCmd(action) => {
                     // Find media-playing tab first, otherwise active tab

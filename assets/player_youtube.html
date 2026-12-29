@@ -242,6 +242,7 @@
           <!-- Custom YouTube Player (No native ugly Android controls!) -->
           <div class="ytp-box" id="ytpBox">
             <video id="ytVideo" playsinline webkit-playsinline disableRemotePlayback controlsList="nodownload nofullscreen noremoteplayback"></video>
+            <audio id="ytAudio" preload="auto" style="display:none;"></audio>
             <div class="ytp-spinner" id="ytpSpinner"><span></span></div>
             <span class="ytp-seek-badge left" id="seekLeftBadge">-10 s</span>
             <span class="ytp-seek-badge right" id="seekRightBadge">+10 s</span>
@@ -368,8 +369,38 @@
       const fmt = (s) => { if (!isFinite(s) || s < 0) return '0:00'; const m = Math.floor(s / 60), r = Math.floor(s % 60); return m + ':' + (r < 10 ? '0' + r : r); };
 
       const vid = document.getElementById('ytVideo');
+      const aud = document.getElementById('ytAudio');
+      let isAdaptive = false;
+      let adaptiveAudioUrl = '';
+      let fallbackTried = false;
       const overlay = document.getElementById('ytpOverlay');
       const spinner = document.getElementById('ytpSpinner');
+      function setMediaTime(t) {
+        vid.currentTime = t;
+        if (isAdaptive && aud.readyState >= 1) { try { aud.currentTime = t; } catch (_) {} }
+      }
+      function playBoth() {
+        const pv = vid.play();
+        if (pv && pv.catch) {
+          pv.catch(() => {
+            vid.muted = true;
+            vid.play().then(() => { setTimeout(() => { if (!isAdaptive) vid.muted = false; }, 120); }).catch(() => {});
+          });
+        }
+        if (isAdaptive && adaptiveAudioUrl) {
+          vid.muted = true;
+          try { if (Math.abs((aud.currentTime || 0) - (vid.currentTime || 0)) > 0.25) aud.currentTime = vid.currentTime || 0; } catch (_) {}
+          aud.playbackRate = vid.playbackRate || 1;
+          aud.play().catch(() => {});
+        } else {
+          vid.muted = false;
+          aud.pause();
+        }
+      }
+      function pauseBoth() {
+        vid.pause();
+        aud.pause();
+      }
       let hideTimer = null;
 
       function showControlsTemp() {
@@ -387,10 +418,10 @@
         const relX = (e.clientX - rect.left) / rect.width;
         if (now - lastTap < 280) {
           if (relX < 0.35) {
-            vid.currentTime = Math.max(0, (vid.currentTime || 0) - 10);
+            setMediaTime(Math.max(0, (vid.currentTime || 0) - 10));
             const b = document.getElementById('seekLeftBadge'); b.classList.add('show'); setTimeout(() => b.classList.remove('show'), 650);
           } else if (relX > 0.65) {
-            vid.currentTime = Math.min(vid.duration || 9999, (vid.currentTime || 0) + 10);
+            setMediaTime(Math.min(vid.duration || 9999, (vid.currentTime || 0) + 10));
             const b = document.getElementById('seekRightBadge'); b.classList.add('show'); setTimeout(() => b.classList.remove('show'), 650);
           }
           lastTap = 0;
@@ -437,9 +468,9 @@
       };
 
       window.parrotMusicAction = (cmd) => {
-        if (cmd === 'play') vid.play().catch(() => {});
-        else if (cmd === 'pause') vid.pause();
-        else if (cmd === 'toggle') { if (vid.paused) vid.play().catch(() => {}); else vid.pause(); }
+        if (cmd === 'play') playBoth();
+        else if (cmd === 'pause') pauseBoth();
+        else if (cmd === 'toggle') { if (vid.paused) playBoth(); else pauseBoth(); }
         else if (cmd === 'next') playNext();
         else if (cmd === 'prev') playPrev();
         setTimeout(syncNowPlaying, 120);
@@ -462,8 +493,18 @@
           b.textContent = q.label;
           b.onclick = () => {
             const t = vid.currentTime || 0;
+            isAdaptive = !!q.is_adaptive;
+            adaptiveAudioUrl = (info && info.audio_url) || '';
+            if (isAdaptive && adaptiveAudioUrl) {
+              vid.muted = true;
+              if (aud.src !== adaptiveAudioUrl) { aud.src = adaptiveAudioUrl; aud.load(); }
+            } else {
+              vid.muted = false;
+              aud.pause();
+            }
             vid.src = q.url;
-            vid.onloadedmetadata = () => { vid.currentTime = t; vid.play().catch(() => {}); };
+            vid.load();
+            vid.onloadedmetadata = () => { setMediaTime(t); playBoth(); };
             document.getElementById('ytpQualChip').textContent = q.label;
             row.querySelectorAll('button').forEach(x => x.className = 'pill dark');
             b.className = 'pill white';
@@ -474,7 +515,17 @@
         });
         if (info && info.audio_url) {
           const ab = document.createElement('button'); ab.className = 'pill dark'; ab.textContent = 'Solo Audio HQ';
-          ab.onclick = () => { const t = vid.currentTime || 0; vid.src = info.audio_url; vid.onloadedmetadata = () => { vid.currentTime = t; vid.play().catch(() => {}); }; document.getElementById('ytpQualChip').textContent = 'Audio HQ'; closeAllSheets(); };
+          ab.onclick = () => {
+            const t = vid.currentTime || 0;
+            isAdaptive = false;
+            aud.pause();
+            vid.muted = false;
+            vid.src = info.audio_url;
+            vid.load();
+            vid.onloadedmetadata = () => { vid.currentTime = t; vid.play().catch(() => {}); };
+            document.getElementById('ytpQualChip').textContent = 'Audio HQ';
+            closeAllSheets();
+          };
           row.appendChild(ab);
         }
       }
@@ -484,9 +535,10 @@
         st.cur = item;
         st.history = [item, ...st.history.filter(x => x.id !== item.id)].slice(0, 50);
         save();
+        fallbackTried = false;
 
-        // Unlock video element synchronously inside the user tap gesture so autoplay NEVER stalls!
-        try { vid.pause(); vid.muted = false; vid.poster = item.thumbnail || ''; } catch (_) {}
+        // Unlock video & audio elements synchronously inside user tap gesture
+        try { pauseBoth(); vid.muted = false; vid.poster = item.thumbnail || ''; } catch (_) {}
 
         document.getElementById('feedSection').style.display = 'none';
         document.getElementById('watchView').classList.add('open');
@@ -502,24 +554,26 @@
         document.getElementById('ytpPlayIco').innerHTML = '<polygon points="8 5 19 12 8 19 8 5"/>';
         showControlsTemp();
 
-        const startVideoSrc = (srcUrl) => {
+        const startVideoSrc = (srcUrl, adaptive, audioUrl) => {
+          isAdaptive = !!adaptive && !!audioUrl;
+          adaptiveAudioUrl = audioUrl || '';
+          if (isAdaptive) {
+            vid.muted = true;
+            aud.src = adaptiveAudioUrl;
+            aud.load();
+          } else {
+            vid.muted = false;
+            aud.pause();
+            aud.removeAttribute('src');
+          }
           vid.src = srcUrl;
           vid.load();
-          const tryPlay = () => {
-            const p = vid.play();
-            if (p && p.catch) {
-              p.catch(() => {
-                vid.muted = true;
-                vid.play().then(() => { setTimeout(() => { vid.muted = false; }, 120); }).catch(() => {});
-              });
-            }
-          };
           vid.oncanplay = () => {
             vid.oncanplay = null;
-            if (st.dj && st.djCue > 0 && vid.duration > st.djCue + 20) vid.currentTime = st.djCue;
-            tryPlay();
+            if (st.dj && st.djCue > 0 && vid.duration > st.djCue + 20) setMediaTime(st.djCue);
+            playBoth();
           };
-          tryPlay();
+          playBoth();
         };
 
         try {
@@ -528,10 +582,12 @@
           st.streamInfo = info;
           renderQualityOptions(info);
           const srcUrl = info.video_url || info.audio_url || `/api/proxy?id=${encodeURIComponent(item.id)}&kind=video`;
-          document.getElementById('ytpQualChip').textContent = (info.qualities && info.qualities[0] && info.qualities[0].label) || 'Auto';
-          startVideoSrc(srcUrl);
+          const useAdaptive = !!info.is_adaptive && !!info.video_url && !!info.audio_url;
+          const activeQ = (info.qualities || []).find(q => q.url === srcUrl) || (info.qualities && info.qualities[0]);
+          document.getElementById('ytpQualChip').textContent = (activeQ && activeQ.label) || 'Auto';
+          startVideoSrc(srcUrl, useAdaptive, info.audio_url || `/api/proxy?id=${encodeURIComponent(item.id)}&kind=audio`);
         } catch (_) {
-          startVideoSrc(`/api/proxy?id=${encodeURIComponent(item.id)}&kind=video`);
+          startVideoSrc(`/api/proxy?id=${encodeURIComponent(item.id)}&kind=video`, false, '');
         }
         syncNowPlaying();
 
@@ -545,16 +601,44 @@
       }
 
       function playNext() { if (!st.queue.length) return; st.idx = (st.idx + 1) % st.queue.length; openWatch(st.queue[st.idx], null); }
-      function playPrev() { if (!st.queue.length) return; if (vid.currentTime > 4) { vid.currentTime = 0; return; } st.idx = (st.idx - 1 + st.queue.length) % st.queue.length; openWatch(st.queue[st.idx], null); }
+      function playPrev() { if (!st.queue.length) return; if (vid.currentTime > 4) { setMediaTime(0); return; } st.idx = (st.idx - 1 + st.queue.length) % st.queue.length; openWatch(st.queue[st.idx], null); }
 
-      vid.addEventListener('playing', () => { spinner.classList.remove('show'); syncNowPlaying(); showControlsTemp(); });
-      vid.addEventListener('waiting', () => spinner.classList.add('show'));
-      vid.addEventListener('pause', () => { syncNowPlaying(); overlay.classList.remove('hidden'); });
-      vid.addEventListener('ended', playNext);
+      vid.addEventListener('playing', () => {
+        spinner.classList.remove('show');
+        if (isAdaptive && aud.paused && !vid.paused) {
+          try { if (Math.abs((aud.currentTime || 0) - (vid.currentTime || 0)) > 0.25) aud.currentTime = vid.currentTime || 0; } catch (_) {}
+          aud.play().catch(() => {});
+        }
+        syncNowPlaying();
+        showControlsTemp();
+      });
+      vid.addEventListener('waiting', () => { spinner.classList.add('show'); if (isAdaptive) aud.pause(); });
+      vid.addEventListener('pause', () => { if (isAdaptive) aud.pause(); syncNowPlaying(); overlay.classList.remove('hidden'); });
+      vid.addEventListener('ended', () => { aud.pause(); playNext(); });
+      vid.addEventListener('error', () => {
+        if (!fallbackTried && st.cur) {
+          fallbackTried = true;
+          const proxyVid = `/api/proxy?id=${encodeURIComponent(st.cur.id)}&kind=video`;
+          const proxyAud = `/api/proxy?id=${encodeURIComponent(st.cur.id)}&kind=audio`;
+          if (isAdaptive) {
+            aud.src = proxyAud; aud.load();
+          }
+          vid.src = proxyVid; vid.load();
+          playBoth();
+        } else {
+          spinner.classList.remove('show');
+          toast('No se pudo cargar este video, intentando siguiente...');
+        }
+      });
       vid.addEventListener('timeupdate', () => {
         const c = vid.currentTime || 0, du = vid.duration || 0;
         document.getElementById('ytpTime').textContent = `${fmt(c)} / ${fmt(du)}`;
         if (du > 0) document.getElementById('ytpScrub').value = (c / du) * 100;
+        if (isAdaptive && !vid.paused && aud.readyState >= 2) {
+          const drift = Math.abs((aud.currentTime || 0) - c);
+          if (drift > 0.35) { try { aud.currentTime = c; } catch (_) {} }
+          if (aud.paused) aud.play().catch(() => {});
+        }
       });
       setInterval(() => { if (st.cur && !vid.paused) syncNowPlaying(); }, 5000);
 
@@ -648,7 +732,7 @@
       document.getElementById('ytpNext').onclick = playNext;
       document.getElementById('ytpPrev').onclick = playPrev;
       document.getElementById('ytpMinBtn').onclick = minimizeToFeed;
-      document.getElementById('ytpScrub').oninput = (e) => { if (vid.duration) vid.currentTime = (parseFloat(e.target.value) / 100) * vid.duration; };
+      document.getElementById('ytpScrub').oninput = (e) => { if (vid.duration) setMediaTime((parseFloat(e.target.value) / 100) * vid.duration); };
       document.getElementById('ytpFsBtn').onclick = () => {
         const box = document.getElementById('ytpBox');
         if (!document.fullscreenElement) box.requestFullscreen && box.requestFullscreen().catch(() => {});
@@ -695,7 +779,7 @@
       [document.getElementById('ytpGearBtn'), document.getElementById('wSettingsBtn'), document.getElementById('openGearHeader'), document.getElementById('railGearBtn'), document.getElementById('mobGearBtn')].forEach(b => b && (b.onclick = () => { syncGear(); document.getElementById('gearSheet').classList.add('open'); }));
       document.querySelectorAll('[data-close-sheet]').forEach(b => b.onclick = closeAllSheets);
       document.querySelectorAll('.sheet-bg').forEach(bg => bg.addEventListener('click', (e) => { if (e.target === bg) closeAllSheets(); }));
-      document.querySelectorAll('#speedRow button').forEach(b => b.onclick = () => { vid.playbackRate = parseFloat(b.dataset.spd); document.querySelectorAll('#speedRow button').forEach(x => x.className = 'pill dark'); b.className = 'pill white'; toast('Velocidad ' + b.textContent); });
+      document.querySelectorAll('#speedRow button').forEach(b => b.onclick = () => { const sp = parseFloat(b.dataset.spd); vid.playbackRate = sp; aud.playbackRate = sp; document.querySelectorAll('#speedRow button').forEach(x => x.className = 'pill dark'); b.className = 'pill white'; toast('Velocidad ' + b.textContent); });
       document.querySelectorAll('#qButtons button').forEach(b => b.onclick = () => { st.quality = b.dataset.q; save(); syncGear(); });
       document.getElementById('djBtn').onclick = () => { st.dj = !st.dj; save(); syncGear(); };
       document.getElementById('djCue').oninput = (e) => { st.djCue = parseInt(e.target.value, 10); save(); syncGear(); };

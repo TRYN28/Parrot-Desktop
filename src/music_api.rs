@@ -21,7 +21,24 @@ static YOUTUBE_HTML: &str = include_str!("../assets/player_youtube.html");
 static YTMUSIC_HTML: &str = include_str!("../assets/player_ytmusic.html");
 static SPOTIFY_HTML: &str = include_str!("../assets/player_spotify.html");
 static STREAM_CACHE: OnceLock<Mutex<HashMap<String, (String, Instant)>>> = OnceLock::new();
+static STREAM_INFO_CACHE: OnceLock<Mutex<HashMap<String, (Value, Instant)>>> = OnceLock::new();
+static YT_SESSION_CACHE: OnceLock<Mutex<Option<(String, String, Instant)>>> = OnceLock::new();
 static ACCOUNT_SYNC_STORE: OnceLock<Mutex<HashMap<String, Value>>> = OnceLock::new();
+
+fn stream_info_cache() -> &'static Mutex<HashMap<String, (Value, Instant)>> {
+    STREAM_INFO_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn yt_session_cache() -> &'static Mutex<Option<(String, String, Instant)>> {
+    YT_SESSION_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn proxy_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(30))
+        .build()
+}
 
 fn account_store() -> &'static Mutex<HashMap<String, Value>> {
     ACCOUNT_SYNC_STORE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -530,145 +547,368 @@ pub fn search_official_tracks(raw_query: &str, mode: &str) -> Vec<MusicTrack> {
     out
 }
 
+fn fetch_yt_session(video_id: &str, force_refresh: bool) -> (String, String) {
+    if !force_refresh {
+        if let Ok(guard) = yt_session_cache().lock() {
+            if let Some((ref ck, ref vd, ts)) = *guard {
+                if ts.elapsed() < Duration::from_secs(1200) && !vd.is_empty() {
+                    return (ck.clone(), vd.clone());
+                }
+            }
+        }
+    }
+    let watch_url = format!(
+        "https://www.youtube.com/watch?v={}&bpctr=9999999999&has_verified=1",
+        if video_id.len() == 11 { video_id } else { "dQw4w9WgXcQ" }
+    );
+    let mut cookies = vec!["PREF=hl=en&tz=UTC".to_string(), "SOCS=CAI".to_string()];
+    let mut visitor_data = String::new();
+    if let Ok(resp) = proxy_agent()
+        .get(&watch_url)
+        .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
+        .set("Accept-Language", "en-US,en;q=0.9")
+        .set("Cookie", "PREF=hl=en&tz=UTC; SOCS=CAI")
+        .call()
+    {
+        for raw_ck in resp.all("set-cookie") {
+            if let Some(pair) = raw_ck.split(';').next() {
+                let p = pair.trim();
+                if !p.is_empty() && p.contains('=') {
+                    cookies.push(p.to_string());
+                }
+            }
+        }
+        if let Ok(html) = resp.into_string() {
+            if let Some(pos) = html.find("\"VISITOR_DATA\":\"") {
+                let rest = &html[pos + 16..];
+                if let Some(end) = rest.find('"') {
+                    visitor_data = rest[..end].to_string();
+                }
+            }
+        }
+    }
+    let cookie_hdr = cookies.join("; ");
+    if !visitor_data.is_empty() {
+        if let Ok(mut guard) = yt_session_cache().lock() {
+            *guard = Some((cookie_hdr.clone(), visitor_data.clone(), Instant::now()));
+        }
+    }
+    (cookie_hdr, visitor_data)
+}
+
+fn call_visionos_player(video_id: &str, cookie_hdr: &str, visitor_data: &str) -> Option<Value> {
+    let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+    let payload = json!({
+        "context": {
+            "client": {
+                "clientName": "VISIONOS",
+                "clientVersion": "1.02",
+                "deviceMake": "Apple",
+                "deviceModel": "RealityDevice17,1",
+                "userAgent": ua,
+                "osName": "visionOS",
+                "osVersion": "26.5.23O471",
+                "hl": "en",
+                "timeZone": "UTC",
+                "utcOffsetMinutes": 0
+            }
+        },
+        "videoId": video_id,
+        "playbackContext": {
+            "contentPlaybackContext": {
+                "html5Preference": "HTML5_PREF_WANTS"
+            }
+        },
+        "contentCheckOk": true,
+        "racyCheckOk": true
+    });
+    let mut req = proxy_agent()
+        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .set("Content-Type", "application/json")
+        .set("User-Agent", ua)
+        .set("X-Youtube-Client-Name", "101")
+        .set("X-Youtube-Client-Version", "1.02")
+        .set("Origin", "https://www.youtube.com");
+    if !visitor_data.is_empty() {
+        req = req.set("X-Goog-Visitor-Id", visitor_data);
+    }
+    if !cookie_hdr.is_empty() {
+        req = req.set("Cookie", cookie_hdr);
+    }
+    let resp = req.send_json(payload).ok()?;
+    let root: Value = resp.into_json().ok()?;
+    if root["playabilityStatus"]["status"].as_str() == Some("OK") {
+        Some(root)
+    } else {
+        None
+    }
+}
+
+fn call_android_vr_player(video_id: &str, cookie_hdr: &str, visitor_data: &str) -> Option<Value> {
+    let payload = json!({
+        "videoId": video_id,
+        "context": {
+            "client": {
+                "clientName": "ANDROID_VR",
+                "clientVersion": "1.60.19",
+                "deviceMake": "Oculus",
+                "deviceModel": "Quest 3",
+                "osName": "Android",
+                "osVersion": "12L",
+                "androidSdkVersion": 32,
+                "hl": "es",
+                "gl": "US"
+            }
+        },
+        "contentCheckOk": true,
+        "racyCheckOk": true
+    });
+    let mut req = proxy_agent()
+        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .set("Content-Type", "application/json")
+        .set("User-Agent", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; en_US; Quest 3; Build/SQ3A.220605.009.A1) gzip");
+    if !visitor_data.is_empty() {
+        req = req.set("X-Goog-Visitor-Id", visitor_data);
+    }
+    if !cookie_hdr.is_empty() {
+        req = req.set("Cookie", cookie_hdr);
+    }
+    let resp = req.send_json(payload).ok()?;
+    let root: Value = resp.into_json().ok()?;
+    if root["playabilityStatus"]["status"].as_str() == Some("OK") {
+        Some(root)
+    } else {
+        None
+    }
+}
+
+fn parse_streaming_data(video_id: &str, root: &Value) -> Option<Value> {
+    let sd = &root["streamingData"];
+    let mut muxed_qualities: Vec<(u64, String, String)> = Vec::new();
+    if let Some(arr) = sd["formats"].as_array() {
+        for f in arr {
+            if let Some(u) = f["url"].as_str() {
+                let h = f["height"].as_u64().unwrap_or(360);
+                let lbl = f["qualityLabel"].as_str().map(|s| s.to_string()).unwrap_or_else(|| format!("{h}p"));
+                muxed_qualities.push((h, lbl, u.to_string()));
+            }
+        }
+    }
+
+    let mut adaptive_mp4_by_h: HashMap<u64, (String, String, u64)> = HashMap::new();
+    let mut best_audio_mp4: Option<(u64, String)> = None;
+    let mut best_audio_any: Option<(u64, String)> = None;
+
+    if let Some(arr) = sd["adaptiveFormats"].as_array() {
+        for f in arr {
+            let Some(u) = f["url"].as_str() else { continue };
+            let mime = f["mimeType"].as_str().unwrap_or("");
+            let br = f["bitrate"].as_u64().unwrap_or(0);
+            if mime.starts_with("audio/mp4") {
+                if best_audio_mp4.as_ref().map(|(b, _)| br > *b).unwrap_or(true) {
+                    best_audio_mp4 = Some((br, u.to_string()));
+                }
+            } else if mime.starts_with("audio/") {
+                if best_audio_any.as_ref().map(|(b, _)| br > *b).unwrap_or(true) {
+                    best_audio_any = Some((br, u.to_string()));
+                }
+            } else if mime.starts_with("video/mp4") {
+                let h = f["height"].as_u64().unwrap_or(0);
+                if h == 0 || h > 1080 {
+                    continue;
+                }
+                // Strongly prefer H.264 (avc1) over AV1 (av01) for 100% WebView2 hardware compatibility
+                let is_avc = mime.contains("avc1");
+                let lbl = f["qualityLabel"].as_str().map(|s| s.to_string()).unwrap_or_else(|| format!("{h}p"));
+                let score = br + if is_avc { 1_000_000_000 } else { 0 };
+                let replace = match adaptive_mp4_by_h.get(&h) {
+                    Some((_, _, prev_sc)) => score > *prev_sc,
+                    None => true,
+                };
+                if replace {
+                    adaptive_mp4_by_h.insert(h, (lbl, u.to_string(), score));
+                }
+            }
+        }
+    }
+
+    let best_audio = best_audio_mp4
+        .or(best_audio_any)
+        .map(|(_, u)| u)
+        .unwrap_or_default();
+
+    let mut qualities: Vec<Value> = Vec::new();
+    let mut seen_h: std::collections::HashSet<u64> = std::collections::HashSet::new();
+
+    // Add adaptive H.264 HD qualities (1080p, 720p, 480p, 360p, 240p)
+    let mut adaptive_list: Vec<(u64, String, String)> = adaptive_mp4_by_h
+        .into_iter()
+        .map(|(h, (lbl, u, _))| (h, lbl, u))
+        .collect();
+    adaptive_list.sort_by(|a, b| b.0.cmp(&a.0));
+
+    // Add muxed formats first for their heights (e.g. 360p progressive)
+    muxed_qualities.sort_by(|a, b| b.0.cmp(&a.0));
+    for (h, lbl, u) in &muxed_qualities {
+        seen_h.insert(*h);
+        qualities.push(json!({ "label": lbl, "height": h, "url": u, "is_adaptive": false }));
+    }
+    if !best_audio.is_empty() {
+        for (h, lbl, u) in &adaptive_list {
+            if !seen_h.contains(h) {
+                seen_h.insert(*h);
+                qualities.push(json!({ "label": lbl, "height": h, "url": u, "is_adaptive": true }));
+            }
+        }
+    }
+    qualities.sort_by(|a, b| b["height"].as_u64().unwrap_or(0).cmp(&a["height"].as_u64().unwrap_or(0)));
+
+    // Choose default playback stream: prefer 720p/480p/360p adaptive H.264 if no muxed, or muxed 360p if present
+    let (best_video, is_adaptive) = if let Some((_, _, u)) = muxed_qualities.first() {
+        (u.clone(), false)
+    } else if !best_audio.is_empty() {
+        let pick = adaptive_list
+            .iter()
+            .find(|(h, _, _)| *h <= 720 && *h >= 360)
+            .or_else(|| adaptive_list.first());
+        if let Some((_, _, u)) = pick {
+            (u.clone(), true)
+        } else {
+            (String::new(), false)
+        }
+    } else {
+        (String::new(), false)
+    };
+
+    if best_video.is_empty() && best_audio.is_empty() {
+        return None;
+    }
+
+    // Populate STREAM_CACHE so /api/proxy is an instant 0ms hit
+    if let Ok(mut map) = cache_map().lock() {
+        if !best_video.is_empty() {
+            map.insert(format!("{video_id}:video"), (best_video.clone(), Instant::now()));
+        }
+        if !best_audio.is_empty() {
+            map.insert(format!("{video_id}:audio"), (best_audio.clone(), Instant::now()));
+        } else if !best_video.is_empty() {
+            map.insert(format!("{video_id}:audio"), (best_video.clone(), Instant::now()));
+        }
+    }
+
+    Some(json!({
+        "ok": true,
+        "video_url": best_video,
+        "audio_url": best_audio,
+        "is_adaptive": is_adaptive,
+        "qualities": qualities
+    }))
+}
+
 fn resolve_stream_info(video_id: &str) -> Value {
     if video_id.len() != 11 {
         return json!({ "ok": false });
     }
-    let payload = json!({
-        "videoId": video_id,
-        "context": {
-            "client": {
-                "clientName": "ANDROID_VR",
-                "clientVersion": "1.60.19",
-                "deviceMake": "Oculus",
-                "deviceModel": "Quest 3",
-                "osName": "Android",
-                "osVersion": "12L",
-                "androidSdkVersion": 32,
-                "hl": "es",
-                "gl": "US"
+    if let Ok(guard) = stream_info_cache().lock() {
+        if let Some((val, ts)) = guard.get(video_id) {
+            if ts.elapsed() < Duration::from_secs(900) {
+                return val.clone();
             }
-        },
-        "contentCheckOk": true,
-        "racyCheckOk": true
-    });
-    if let Ok(resp) = ureq::post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-        .set("Content-Type", "application/json")
-        .set("User-Agent", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; en_US; Quest 3; Build/SQ3A.220605.009.A1) gzip")
-        .timeout(Duration::from_secs(6))
-        .send_json(payload)
-    {
-        if let Ok(root) = resp.into_json::<Value>() {
-            let sd = &root["streamingData"];
-            let mut qualities: Vec<Value> = Vec::new();
-            let mut best_video = String::new();
-            let mut best_h = 0u64;
-            if let Some(arr) = sd["formats"].as_array() {
-                for f in arr {
-                    if let Some(u) = f["url"].as_str() {
-                        let h = f["height"].as_u64().unwrap_or(360);
-                        let lbl = f["qualityLabel"].as_str().map(|s| s.to_string()).unwrap_or_else(|| format!("{h}p"));
-                        qualities.push(json!({ "label": lbl, "height": h, "url": u }));
-                        if h >= best_h {
-                            best_h = h;
-                            best_video = u.to_string();
-                        }
+        }
+    }
+
+    // 1. Try VISIONOS with cached session cookies + visitorData (~250ms, works without LOGIN_REQUIRED)
+    let (ck, vd) = fetch_yt_session(video_id, false);
+    if let Some(root) = call_visionos_player(video_id, &ck, &vd) {
+        if let Some(info) = parse_streaming_data(video_id, &root) {
+            if let Ok(mut guard) = stream_info_cache().lock() {
+                guard.insert(video_id.to_string(), (info.clone(), Instant::now()));
+            }
+            return info;
+        }
+    }
+
+    // 2. Refresh session once and retry VISIONOS + ANDROID_VR
+    let (ck2, vd2) = fetch_yt_session(video_id, true);
+    for root_opt in [
+        call_visionos_player(video_id, &ck2, &vd2),
+        call_android_vr_player(video_id, &ck2, &vd2),
+    ] {
+        if let Some(root) = root_opt {
+            if let Some(info) = parse_streaming_data(video_id, &root) {
+                if let Ok(mut guard) = stream_info_cache().lock() {
+                    guard.insert(video_id.to_string(), (info.clone(), Instant::now()));
+                }
+                return info;
+            }
+        }
+    }
+
+    // 3. Fallback to bundled yt-dlp.exe (requesting both adaptive H.264 video + m4a audio)
+    if let Some(ytdlp) = find_tool("yt-dlp.exe") {
+        let watch_url = format!("https://www.youtube.com/watch?v={video_id}");
+        let mut cmd = Command::new(&ytdlp);
+        cmd.args([
+            "-g",
+            "--no-warnings",
+            "--no-playlist",
+            "-f",
+            "bestvideo[ext=mp4][vcodec^=avc1][height<=720]+bestaudio[ext=m4a]/best[ext=mp4]/bestaudio[ext=m4a]/bestaudio",
+            &watch_url,
+        ]);
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                let urls: Vec<String> = String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| l.starts_with("http://") || l.starts_with("https://"))
+                    .collect();
+                if urls.len() >= 2 {
+                    if let Ok(mut map) = cache_map().lock() {
+                        map.insert(format!("{video_id}:video"), (urls[0].clone(), Instant::now()));
+                        map.insert(format!("{video_id}:audio"), (urls[1].clone(), Instant::now()));
                     }
+                    let info = json!({
+                        "ok": true,
+                        "video_url": urls[0],
+                        "audio_url": urls[1],
+                        "is_adaptive": true,
+                        "qualities": [{ "label": "720p HD", "height": 720, "url": urls[0], "is_adaptive": true }]
+                    });
+                    if let Ok(mut guard) = stream_info_cache().lock() {
+                        guard.insert(video_id.to_string(), (info.clone(), Instant::now()));
+                    }
+                    return info;
+                } else if urls.len() == 1 {
+                    if let Ok(mut map) = cache_map().lock() {
+                        map.insert(format!("{video_id}:video"), (urls[0].clone(), Instant::now()));
+                        map.insert(format!("{video_id}:audio"), (urls[0].clone(), Instant::now()));
+                    }
+                    let info = json!({
+                        "ok": true,
+                        "video_url": urls[0],
+                        "audio_url": urls[0],
+                        "is_adaptive": false,
+                        "qualities": [{ "label": "Auto", "height": 360, "url": urls[0], "is_adaptive": false }]
+                    });
+                    if let Ok(mut guard) = stream_info_cache().lock() {
+                        guard.insert(video_id.to_string(), (info.clone(), Instant::now()));
+                    }
+                    return info;
                 }
             }
-            qualities.sort_by(|a, b| b["height"].as_u64().unwrap_or(0).cmp(&a["height"].as_u64().unwrap_or(0)));
-            let best_audio = sd["adaptiveFormats"]
-                .as_array()
-                .and_then(|arr| {
-                    arr.iter()
-                        .filter(|f| f["url"].as_str().is_some() && f["mimeType"].as_str().unwrap_or("").starts_with("audio/"))
-                        .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0))
-                        .and_then(|f| f["url"].as_str())
-                })
-                .unwrap_or("")
-                .to_string();
-            if !best_video.is_empty() || !best_audio.is_empty() {
-                return json!({
-                    "ok": true,
-                    "video_url": best_video,
-                    "audio_url": best_audio,
-                    "qualities": qualities
-                });
-            }
         }
     }
+
     json!({
-        "ok": true,
+        "ok": false,
         "video_url": format!("/api/proxy?id={video_id}&kind=video"),
         "audio_url": format!("/api/proxy?id={video_id}&kind=audio"),
-        "qualities": [{ "label": "Auto", "height": 720, "url": format!("/api/proxy?id={video_id}&kind=video") }]
+        "is_adaptive": false,
+        "qualities": []
     })
-}
-
-fn resolve_innertube_vr_stream(video_id: &str, kind: &str) -> Option<String> {
-    let payload = json!({
-        "videoId": video_id,
-        "context": {
-            "client": {
-                "clientName": "ANDROID_VR",
-                "clientVersion": "1.60.19",
-                "deviceMake": "Oculus",
-                "deviceModel": "Quest 3",
-                "osName": "Android",
-                "osVersion": "12L",
-                "androidSdkVersion": 32,
-                "hl": "es",
-                "gl": "US"
-            }
-        },
-        "contentCheckOk": true,
-        "racyCheckOk": true
-    });
-    let resp = ureq::post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-        .set("Content-Type", "application/json")
-        .set("User-Agent", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; en_US; Quest 3; Build/SQ3A.220605.009.A1) gzip")
-        .timeout(Duration::from_secs(7))
-        .send_json(payload)
-        .ok()?;
-    let root: Value = resp.into_json().ok()?;
-    let sd = &root["streamingData"];
-    if kind == "video" {
-        if let Some(arr) = sd["formats"].as_array() {
-            let best = arr
-                .iter()
-                .filter(|f| f["url"].as_str().is_some())
-                .max_by_key(|f| f["height"].as_u64().unwrap_or(0));
-            if let Some(u) = best.and_then(|f| f["url"].as_str()) {
-                return Some(u.to_string());
-            }
-        }
-    }
-    if let Some(arr) = sd["adaptiveFormats"].as_array() {
-        let best_mp4 = arr
-            .iter()
-            .filter(|f| {
-                f["url"].as_str().is_some()
-                    && f["mimeType"].as_str().unwrap_or("").starts_with("audio/mp4")
-            })
-            .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0));
-        if let Some(u) = best_mp4.and_then(|f| f["url"].as_str()) {
-            return Some(u.to_string());
-        }
-        let best_any = arr
-            .iter()
-            .filter(|f| {
-                f["url"].as_str().is_some()
-                    && f["mimeType"].as_str().unwrap_or("").starts_with("audio/")
-            })
-            .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0));
-        if let Some(u) = best_any.and_then(|f| f["url"].as_str()) {
-            return Some(u.to_string());
-        }
-    }
-    sd["formats"]
-        .as_array()
-        .and_then(|a| a.iter().find_map(|f| f["url"].as_str()))
-        .map(|s| s.to_string())
 }
 
 fn resolve_stream_url(video_id: &str, kind: &str) -> Option<String> {
@@ -685,36 +925,25 @@ fn resolve_stream_url(video_id: &str, kind: &str) -> Option<String> {
         }
     }
 
-    // 1. Ultra-fast direct InnerTube ANDROID_VR resolution (~250ms, works without yt-dlp)
-    if let Some(url) = resolve_innertube_vr_stream(video_id, kind) {
-        cache_map().lock().unwrap().insert(key, (url.clone(), Instant::now()));
-        return Some(url);
+    // Use unified VISIONOS + ANDROID_VR + yt-dlp resolver (populates STREAM_CACHE for both video & audio)
+    let info = resolve_stream_info(video_id);
+    if kind == "video" {
+        if let Some(u) = info["video_url"].as_str() {
+            if u.starts_with("http") {
+                return Some(u.to_string());
+            }
+        }
+    } else if let Some(u) = info["audio_url"].as_str() {
+        if u.starts_with("http") {
+            return Some(u.to_string());
+        }
     }
-
-    // 2. Fallback to bundled yt-dlp.exe
-    let ytdlp = find_tool("yt-dlp.exe")?;
-    let watch_url = format!("https://www.youtube.com/watch?v={video_id}");
-    let fmt = if kind == "video" {
-        "best[ext=mp4][height<=720]/best[ext=mp4]/best"
-    } else {
-        "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best"
-    };
-    let mut cmd = Command::new(ytdlp);
-    cmd.args(["-g", "--no-warnings", "--no-playlist", "-f", fmt, &watch_url]);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let out = cmd.output().ok()?;
-    if !out.status.success() {
-        return None;
+    if let Some(u) = info["video_url"].as_str() {
+        if u.starts_with("http") {
+            return Some(u.to_string());
+        }
     }
-    let url = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(|l| l.trim())
-        .find(|l| l.starts_with("http://") || l.starts_with("https://"))?
-        .to_string();
-
-    cache_map().lock().unwrap().insert(key, (url.clone(), Instant::now()));
-    Some(url)
+    None
 }
 
 fn fetch_lyrics(title: &str, artist: &str) -> Value {
@@ -812,20 +1041,48 @@ fn send_http(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u
     let _ = stream.flush();
 }
 
-fn handle_proxy(stream: &mut TcpStream, video_id: &str, kind: &str, range_hdr: Option<&str>) {
-    let Some(upstream) = resolve_stream_url(video_id, kind) else {
-        send_http(stream, "502 Bad Gateway", "text/plain", b"Could not resolve stream");
-        return;
+fn handle_proxy(stream: &mut TcpStream, video_id: &str, kind: &str, range_hdr: Option<&str>, is_head: bool) {
+    let mut upstream = match resolve_stream_url(video_id, kind) {
+        Some(u) => u,
+        None => {
+            send_http(stream, "502 Bad Gateway", "text/plain", b"Could not resolve stream");
+            return;
+        }
     };
-    let mut req = ureq::get(&upstream)
-        .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36")
-        .timeout(Duration::from_secs(20));
-    if let Some(r) = range_hdr {
-        req = req.set("Range", r);
-    }
-    let Ok(resp) = req.call() else {
-        send_http(stream, "502 Bad Gateway", "text/plain", b"Upstream stream error");
-        return;
+    let agent = proxy_agent();
+    let call_upstream = |url: &str| {
+        let mut req = agent
+            .get(url)
+            .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
+        if let Some(r) = range_hdr {
+            req = req.set("Range", r);
+        }
+        req.call()
+    };
+    let resp = match call_upstream(&upstream) {
+        Ok(r) => r,
+        Err(_) => {
+            // Invalidate expired stream cache and retry once
+            if let Ok(mut map) = cache_map().lock() {
+                map.remove(&format!("{video_id}:{kind}"));
+            }
+            if let Ok(mut smap) = stream_info_cache().lock() {
+                smap.remove(video_id);
+            }
+            if let Some(u2) = resolve_stream_url(video_id, kind) {
+                upstream = u2;
+                match call_upstream(&upstream) {
+                    Ok(r) => r,
+                    Err(_) => {
+                        send_http(stream, "502 Bad Gateway", "text/plain", b"Upstream stream error");
+                        return;
+                    }
+                }
+            } else {
+                send_http(stream, "502 Bad Gateway", "text/plain", b"Upstream stream error");
+                return;
+            }
+        }
     };
     let status_code = resp.status();
     let status_line = if status_code == 206 { "206 Partial Content" } else { "200 OK" };
@@ -841,6 +1098,10 @@ fn handle_proxy(stream: &mut TcpStream, video_id: &str, kind: &str, range_hdr: O
     }
     hdr.push_str("\r\n");
     if stream.write_all(hdr.as_bytes()).is_err() {
+        return;
+    }
+    if is_head {
+        let _ = stream.flush();
         return;
     }
     let mut reader = resp.into_reader();
@@ -958,7 +1219,7 @@ fn handle_client(mut stream: TcpStream, discord_state: Arc<Mutex<DiscordListenSt
         "/api/proxy" => {
             let id = params.get("id").cloned().unwrap_or_default();
             let kind = params.get("kind").map(|s| s.as_str()).unwrap_or("audio");
-            handle_proxy(&mut stream, &id, kind, range_hdr.as_deref());
+            handle_proxy(&mut stream, &id, kind, range_hdr.as_deref(), method == "HEAD");
         }
         "/api/lyrics" => {
             let t = params.get("title").cloned().unwrap_or_default();

@@ -409,9 +409,18 @@
         }
         nxtD().el.pause();
         const d = curD();
-        d.el.src = `/api/proxy?id=${encodeURIComponent(tr.id)}&kind=audio`;
+        if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
         d.g.gain.setValueAtTime(1, ctx.currentTime);
         d.f.frequency.setValueAtTime(20000, ctx.currentTime);
+        d.el.src = `/api/proxy?id=${encodeURIComponent(tr.id)}&kind=audio`;
+        d.el.load();
+        d.el.oncanplay = () => { d.el.oncanplay = null; d.el.play().then(syncNow).catch(() => {}); };
+        d.el.onerror = () => {
+          d.el.onerror = null;
+          fetch(`/api/stream_info?id=${encodeURIComponent(tr.id)}`).then(r => r.json()).then(info => {
+            if (info && info.audio_url) { d.el.src = info.audio_url; d.el.load(); d.el.play().then(syncNow).catch(() => {}); }
+          }).catch(() => {});
+        };
         d.el.play().then(syncNow).catch(() => {});
         syncNow();
       }
