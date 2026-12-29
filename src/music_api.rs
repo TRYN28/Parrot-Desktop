@@ -459,6 +459,81 @@ pub fn search_official_tracks(raw_query: &str, mode: &str) -> Vec<MusicTrack> {
     out
 }
 
+fn resolve_stream_info(video_id: &str) -> Value {
+    if video_id.len() != 11 {
+        return json!({ "ok": false });
+    }
+    let payload = json!({
+        "videoId": video_id,
+        "context": {
+            "client": {
+                "clientName": "ANDROID_VR",
+                "clientVersion": "1.60.19",
+                "deviceMake": "Oculus",
+                "deviceModel": "Quest 3",
+                "osName": "Android",
+                "osVersion": "12L",
+                "androidSdkVersion": 32,
+                "hl": "es",
+                "gl": "US"
+            }
+        },
+        "contentCheckOk": true,
+        "racyCheckOk": true
+    });
+    if let Ok(resp) = ureq::post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .set("Content-Type", "application/json")
+        .set("User-Agent", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; en_US; Quest 3; Build/SQ3A.220605.009.A1) gzip")
+        .timeout(Duration::from_secs(6))
+        .send_json(payload)
+    {
+        if let Ok(root) = resp.into_json::<Value>() {
+            let sd = &root["streamingData"];
+            let mut qualities: Vec<Value> = Vec::new();
+            let mut best_video = String::new();
+            let mut best_h = 0u64;
+            if let Some(arr) = sd["formats"].as_array() {
+                for f in arr {
+                    if let Some(u) = f["url"].as_str() {
+                        let h = f["height"].as_u64().unwrap_or(360);
+                        let lbl = f["qualityLabel"].as_str().map(|s| s.to_string()).unwrap_or_else(|| format!("{h}p"));
+                        qualities.push(json!({ "label": lbl, "height": h, "url": u }));
+                        if h >= best_h {
+                            best_h = h;
+                            best_video = u.to_string();
+                        }
+                    }
+                }
+            }
+            qualities.sort_by(|a, b| b["height"].as_u64().unwrap_or(0).cmp(&a["height"].as_u64().unwrap_or(0)));
+            let best_audio = sd["adaptiveFormats"]
+                .as_array()
+                .and_then(|arr| {
+                    arr.iter()
+                        .filter(|f| f["url"].as_str().is_some() && f["mimeType"].as_str().unwrap_or("").starts_with("audio/"))
+                        .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0))
+                        .and_then(|f| f["url"].as_str())
+                })
+                .unwrap_or("")
+                .to_string();
+            if !best_video.is_empty() || !best_audio.is_empty() {
+                return json!({
+                    "ok": true,
+                    "video_url": best_video,
+                    "audio_url": best_audio,
+                    "qualities": qualities
+                });
+            }
+        }
+    }
+    json!({
+        "ok": true,
+        "video_url": format!("/api/proxy?id={video_id}&kind=video"),
+        "audio_url": format!("/api/proxy?id={video_id}&kind=audio"),
+        "qualities": [{ "label": "Auto", "height": 720, "url": format!("/api/proxy?id={video_id}&kind=video") }]
+    })
+}
+
 fn resolve_innertube_vr_stream(video_id: &str, kind: &str) -> Option<String> {
     let payload = json!({
         "videoId": video_id,
@@ -801,6 +876,12 @@ fn handle_client(mut stream: TcpStream, discord_state: Arc<Mutex<DiscordListenSt
                 "chill": chill.into_iter().take(8).collect::<Vec<_>>()
             }))
             .unwrap_or_default();
+            send_http(&mut stream, "200 OK", "application/json; charset=utf-8", &out);
+        }
+        "/api/stream_info" => {
+            let id = params.get("id").cloned().unwrap_or_default();
+            let info = resolve_stream_info(&id);
+            let out = serde_json::to_vec(&info).unwrap_or_default();
             send_http(&mut stream, "200 OK", "application/json; charset=utf-8", &out);
         }
         "/api/proxy" => {

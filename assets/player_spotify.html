@@ -23,8 +23,11 @@
     button { cursor: pointer; }
     img, svg { display: block; flex-shrink: 0; }
 
-    .pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .15s ease, filter .15s ease; white-space: nowrap; }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes popIn { from { opacity: 0; transform: scale(.94) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+    .pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .18s cubic-bezier(.22,1,.36,1), filter .16s ease; white-space: nowrap; }
     .pill:hover { transform: scale(1.03); filter: brightness(1.06); }
+    .pill:active { transform: scale(.94); }
     .pill.dark { background-color: #242424; color: #fff; }
     .pill.white { background-color: #fff; color: #050505; }
     .pill.green { background-color: var(--green); color: #050505; }
@@ -114,7 +117,7 @@
 
     .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.74); backdrop-filter: blur(8px); display: none; place-items: center; z-index: 80; padding: 16px; }
     .modal-bg.open { display: grid; }
-    .modal-card { width: min(560px, 100%); max-height: 86dvh; overflow-y: auto; background: #181818; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+    .modal-card { width: min(560px, 100%); max-height: 86dvh; overflow-y: auto; background: #181818; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 14px; animation: popIn .24s cubic-bezier(.22,1,.36,1); }
     .set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 600; }
     .eq-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; text-align: center; font-size: 11px; color: var(--muted); }
     .toast { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); background: var(--green); color: #050505; padding: 9px 18px; border-radius: 999px; font-size: 13px; font-weight: 800; opacity: 0; pointer-events: none; transition: opacity .2s ease; z-index: 95; }
@@ -318,6 +321,18 @@
         }
         fetch('/api/now_playing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: st.cur.share_url || `https://open.spotify.com/`, title: st.cur.title, artist: st.cur.artist, platform: 'Spotify', thumbnail: st.cur.thumbnail, current_time: d.currentTime || 0, duration: d.duration || st.cur.duration_secs || 0, is_playing: playing }) }).catch(() => {});
       }
+
+      window.parrotHandleBack = () => {
+        if (document.getElementById('djModal').classList.contains('open')) {
+          document.getElementById('djModal').classList.remove('open');
+          return true;
+        }
+        if (document.getElementById('searchView').style.display !== 'none') {
+          showHome();
+          return true;
+        }
+        return false;
+      };
 
       window.parrotMusicAction = (cmd) => {
         initAudio(); const d = curD().el;

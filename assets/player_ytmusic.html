@@ -23,8 +23,11 @@
     button { cursor: pointer; }
     img, svg { display: block; flex-shrink: 0; }
 
-    .pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .15s ease, filter .15s ease; white-space: nowrap; }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes popIn { from { opacity: 0; transform: scale(.94) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+    .pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; background-image: var(--gloss); box-shadow: var(--sh); transition: transform .18s cubic-bezier(.22,1,.36,1), filter .16s ease; white-space: nowrap; }
     .pill:hover { transform: translateY(-1px); filter: brightness(1.08); }
+    .pill:active { transform: scale(.94); }
     .pill.dark { background-color: #212121; color: #fff; }
     .pill.white { background-color: #fff; color: #050505; }
     .pill.red { background-color: var(--red); color: #fff; }
@@ -89,7 +92,7 @@
 
     /* Signature YT Music Full Player View (Song / Video + Up Next / Lyrics) */
     .player-page { display: none; grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.9fr); gap: 28px; align-items: start; padding-top: 10px; }
-    .player-page.open { display: grid; }
+    .player-page.open { display: grid; animation: fadeUp .24s cubic-bezier(.22,1,.36,1); }
     .pp-left { display: flex; flex-direction: column; align-items: center; gap: 16px; }
     .sv-toggle { display: inline-flex; background: #191919; padding: 4px; border-radius: 999px; gap: 4px; }
     .pp-stage { width: 100%; max-width: 440px; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: #111; }
@@ -321,6 +324,18 @@
         }
         fetch('/api/now_playing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: `https://music.youtube.com/watch?v=${st.cur.id}`, title: st.cur.title, artist: st.cur.artist, platform: 'YouTube Music', thumbnail: st.cur.thumbnail, current_time: d.currentTime || 0, duration: d.duration || st.cur.duration_secs || 0, is_playing: playing }) }).catch(() => {});
       }
+
+      window.parrotHandleBack = () => {
+        if (document.getElementById('djModal').classList.contains('open')) {
+          document.getElementById('djModal').classList.remove('open');
+          return true;
+        }
+        if (document.getElementById('playerPage').classList.contains('open')) {
+          showHome();
+          return true;
+        }
+        return false;
+      };
 
       window.parrotMusicAction = (cmd) => {
         initAudio(); const d = curD().el;

@@ -1,6 +1,6 @@
 [package]
 name = "parrot_desktop"
-version = "2.18.1"
+version = "2.19.0"
 edition = "2021"
 build = "build.rs"
 
