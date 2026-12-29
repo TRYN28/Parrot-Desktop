@@ -13,13 +13,15 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 fn find_tool(name: &str) -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let p = dir.join(name);
-            if p.exists() {
-                return Some(p);
-            }
-            let dev_p = dir.join("..").join("..").join("assets").join("bin").join(name);
-            if dev_p.exists() {
-                return Some(dev_p);
+            for cand in [
+                dir.join(name),
+                dir.join("assets").join("bin").join(name),
+                dir.join("tools").join(name),
+                dir.join("..").join("..").join("assets").join("bin").join(name),
+            ] {
+                if cand.exists() {
+                    return Some(cand);
+                }
             }
         }
     }
@@ -27,7 +29,22 @@ fn find_tool(name: &str) -> Option<PathBuf> {
     if cwd_p.exists() {
         return Some(cwd_p);
     }
-    Some(PathBuf::from(name))
+    // Check if available in system PATH
+    let mut cmd = Command::new("where.exe");
+    cmd.arg(name);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    if let Ok(out) = cmd.output() {
+        if out.status.success() {
+            if let Some(first) = String::from_utf8_lossy(&out.stdout).lines().next() {
+                let p = PathBuf::from(first.trim());
+                if p.exists() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn has_yt_dlp() -> Option<PathBuf> {
@@ -99,6 +116,7 @@ fn download_with_yt_dlp<F: Fn(DownloadProgressInfo)>(
         "--print".into(),
         "after_move:__PARROT_OUT__:%(filepath)s".into(),
     ];
+    let has_ffmpeg = ffmpeg.as_ref().map(|p| p.exists()).unwrap_or(false);
     if let Some(ref ff) = ffmpeg {
         if ff.exists() {
             if let Some(dir) = ff.parent() {
@@ -109,65 +127,55 @@ fn download_with_yt_dlp<F: Fn(DownloadProgressInfo)>(
     }
 
     if option_id.starts_with("audio_") {
-        args.push("-x".into());
-        if option_id != "audio_wav" {
-            args.push("--embed-thumbnail".into());
+        if has_ffmpeg {
+            args.push("-x".into());
+            if option_id != "audio_wav" {
+                args.push("--embed-thumbnail".into());
+            }
+            match option_id {
+                "audio_min" => {
+                    args.extend(["--audio-format".into(), "mp3".into(), "--audio-quality".into(), "64K".into()]);
+                }
+                "audio_128" => {
+                    args.extend(["--audio-format".into(), "m4a".into(), "--audio-quality".into(), "128K".into()]);
+                }
+                "audio_320" => {
+                    args.extend(["--audio-format".into(), "mp3".into(), "--audio-quality".into(), "320K".into()]);
+                }
+                "audio_opus" => {
+                    args.extend(["--audio-format".into(), "opus".into(), "--audio-quality".into(), "0".into()]);
+                }
+                "audio_flac" => {
+                    args.extend(["--audio-format".into(), "flac".into(), "--audio-quality".into(), "0".into()]);
+                }
+                "audio_wav" => {
+                    args.extend(["--audio-format".into(), "wav".into(), "--audio-quality".into(), "0".into()]);
+                }
+                _ => {
+                    args.extend(["--audio-format".into(), "mp3".into(), "--audio-quality".into(), "0".into()]);
+                }
+            }
         } else {
-            args.push("--write-thumbnail".into());
-        }
-        args.extend([
-            "--write-subs".into(),
-            "--write-auto-subs".into(),
-            "--sub-langs".into(),
-            "es,en".into(),
-            "--convert-subs".into(),
-            "lrc".into(),
-        ]);
-        match option_id {
-            "audio_min" => {
-                args.extend(["--audio-format".into(), "mp3".into(), "--audio-quality".into(), "64K".into()]);
-            }
-            "audio_128" => {
-                args.extend(["--audio-format".into(), "m4a".into(), "--audio-quality".into(), "128K".into()]);
-            }
-            "audio_320" => {
-                args.extend(["--audio-format".into(), "mp3".into(), "--audio-quality".into(), "320K".into()]);
-            }
-            "audio_opus" => {
-                args.extend(["--audio-format".into(), "opus".into(), "--audio-quality".into(), "0".into()]);
-            }
-            "audio_flac" => {
-                args.extend(["--audio-format".into(), "flac".into(), "--audio-quality".into(), "0".into()]);
-            }
-            "audio_wav" => {
-                args.extend(["--audio-format".into(), "wav".into(), "--audio-quality".into(), "0".into()]);
-            }
-            _ => {
-                args.extend(["--audio-format".into(), "mp3".into(), "--audio-quality".into(), "0".into()]);
-            }
+            args.extend(["-f".into(), "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio".into()]);
         }
     } else {
-        let fmt = if option_id == "video_min" {
-            "worstvideo[ext=mp4]+worstaudio[ext=m4a]/worst[ext=mp4]/worst".to_string()
-        } else if option_id == "video_best" {
-            "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best".to_string()
-        } else if let Some(h) = option_id.strip_prefix("video_").and_then(|s| s.parse::<i64>().ok()) {
-            format!("bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best")
+        let fmt = if has_ffmpeg {
+            if option_id == "video_min" {
+                "worstvideo[ext=mp4]+worstaudio[ext=m4a]/worst[ext=mp4]/worst".to_string()
+            } else if option_id == "video_best" {
+                "bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best".to_string()
+            } else if let Some(h) = option_id.strip_prefix("video_").and_then(|s| s.parse::<i64>().ok()) {
+                format!("bestvideo[height<={h}][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best")
+            } else {
+                "bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best".to_string()
+            }
         } else {
-            "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best".to_string()
+            "best[ext=mp4]/bestvideo[ext=mp4][vcodec^=avc1][height<=720]/best".to_string()
         };
-        args.extend([
-            "-f".into(),
-            fmt,
-            "--merge-output-format".into(),
-            "mp4".into(),
-            "--embed-thumbnail".into(),
-            "--write-subs".into(),
-            "--write-auto-subs".into(),
-            "--sub-langs".into(),
-            "es,en".into(),
-            "--embed-subs".into(),
-        ]);
+        args.extend(["-f".into(), fmt]);
+        if has_ffmpeg {
+            args.extend(["--merge-output-format".into(), "mp4".into(), "--embed-thumbnail".into()]);
+        }
     }
     args.push(url.to_string());
 
@@ -342,6 +350,75 @@ pub fn extract_video_id(raw_url: &str) -> Option<String> {
 }
 
 fn query_innertube(video_id: &str) -> Option<Value> {
+    // 1. Primary: VISIONOS with fresh watch session cookies + VISITOR_DATA (bypasses LOGIN_REQUIRED)
+    let watch_url = format!("https://www.youtube.com/watch?v={video_id}&bpctr=9999999999&has_verified=1");
+    let mut cookies = vec!["PREF=hl=en&tz=UTC".to_string(), "SOCS=CAI".to_string()];
+    let mut visitor_data = String::new();
+    if let Ok(wresp) = ureq::get(&watch_url)
+        .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
+        .set("Cookie", "PREF=hl=en&tz=UTC; SOCS=CAI")
+        .call()
+    {
+        for raw_ck in wresp.all("set-cookie") {
+            if let Some(pair) = raw_ck.split(';').next() {
+                let p = pair.trim();
+                if !p.is_empty() && p.contains('=') {
+                    cookies.push(p.to_string());
+                }
+            }
+        }
+        if let Ok(html) = wresp.into_string() {
+            if let Some(pos) = html.find("\"VISITOR_DATA\":\"") {
+                let rest = &html[pos + 16..];
+                if let Some(end) = rest.find('"') {
+                    visitor_data = rest[..end].to_string();
+                }
+            }
+        }
+    }
+    let cookie_hdr = cookies.join("; ");
+    let vision_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+    let vision_payload = json!({
+        "context": {
+            "client": {
+                "clientName": "VISIONOS",
+                "clientVersion": "1.02",
+                "deviceMake": "Apple",
+                "deviceModel": "RealityDevice17,1",
+                "userAgent": vision_ua,
+                "osName": "visionOS",
+                "osVersion": "26.5.23O471",
+                "hl": "en",
+                "timeZone": "UTC",
+                "utcOffsetMinutes": 0
+            }
+        },
+        "videoId": video_id,
+        "playbackContext": { "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS" } },
+        "contentCheckOk": true,
+        "racyCheckOk": true
+    });
+    let mut vreq = ureq::post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .set("Content-Type", "application/json")
+        .set("User-Agent", vision_ua)
+        .set("X-Youtube-Client-Name", "101")
+        .set("X-Youtube-Client-Version", "1.02")
+        .set("Origin", "https://www.youtube.com")
+        .set("Cookie", &cookie_hdr);
+    if !visitor_data.is_empty() {
+        vreq = vreq.set("X-Goog-Visitor-Id", &visitor_data);
+    }
+    if let Ok(r) = vreq.send_json(vision_payload) {
+        if let Ok(v) = r.into_json::<Value>() {
+            let has_url = v["streamingData"]["formats"].as_array().map(|a| a.iter().any(|f| f["url"].is_string())).unwrap_or(false)
+                || v["streamingData"]["adaptiveFormats"].as_array().map(|a| a.iter().any(|f| f["url"].is_string())).unwrap_or(false);
+            if has_url {
+                return Some(v);
+            }
+        }
+    }
+
+    // 2. Secondary: ANDROID_VR / ANDROID / IOS with session
     let clients = [
         ("ANDROID_VR", "1.60.19", "28", VR_UA),
         ("ANDROID", "19.09.37", "3", "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip"),
@@ -359,15 +436,17 @@ fn query_innertube(video_id: &str) -> Option<Value> {
                 }
             }
         });
-        let resp = ureq::post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        let mut req = ureq::post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
             .set("Content-Type", "application/json")
             .set("User-Agent", ua)
             .set("X-YouTube-Client-Name", id_header)
             .set("X-YouTube-Client-Version", version)
             .set("Origin", "https://www.youtube.com")
-            .send_json(payload);
-
-        if let Ok(r) = resp {
+            .set("Cookie", &cookie_hdr);
+        if !visitor_data.is_empty() {
+            req = req.set("X-Goog-Visitor-Id", &visitor_data);
+        }
+        if let Ok(r) = req.send_json(payload) {
             if let Ok(v) = r.into_json::<Value>() {
                 let has_url = v["streamingData"]["formats"]
                     .as_array()
@@ -483,7 +562,7 @@ pub fn fetch_youtube_formats_with_fallback(
             title: String::new(),
             audio_options: vec![],
             video_options: vec![],
-            error: Some("Reproduce un segundo el video o inténtalo de nuevo.".into()),
+            error: Some("No se pudo analizar este video en este momento. Inténtalo de nuevo.".into()),
         };
     }
 
@@ -617,18 +696,26 @@ pub fn download_youtube_media_with_fallback<F: Fn(DownloadProgressInfo)>(
     if let Some(ytdlp) = has_yt_dlp() {
         let ffmpeg = find_tool("ffmpeg.exe");
         let out_tmpl = downloads_dir.join("%(title).90s.%(ext)s").to_string_lossy().to_string();
+        let has_ff = ffmpeg.as_ref().map(|p| p.exists()).unwrap_or(false);
         let mut args: Vec<String> = vec![
             "--no-warnings".into(), "--no-playlist".into(), "--windows-filenames".into(), "--no-overwrites".into(),
-            "--extractor-args".into(), "youtube:player_client=android_vr,tv,default".into(),
             "-o".into(), out_tmpl, "--print".into(), "after_move:__PARROT_OUT__:%(filepath)s".into(),
         ];
         if let Some(ref ff) = ffmpeg {
-            if let Some(dir) = ff.parent() { args.extend(["--ffmpeg-location".into(), dir.to_string_lossy().to_string()]); }
+            if ff.exists() {
+                if let Some(dir) = ff.parent() { args.extend(["--ffmpeg-location".into(), dir.to_string_lossy().to_string()]); }
+            }
         }
         if option_id.starts_with("audio_") {
-            args.extend(["-x".into(), "--audio-format".into(), if option_id == "audio_wav" { "wav" } else if option_id == "audio_flac" { "flac" } else if option_id == "audio_opus" { "opus" } else if option_id == "audio_128" { "m4a" } else { "mp3" }.into()]);
-        } else {
+            if has_ff {
+                args.extend(["-x".into(), "--audio-format".into(), if option_id == "audio_wav" { "wav" } else if option_id == "audio_flac" { "flac" } else if option_id == "audio_opus" { "opus" } else if option_id == "audio_128" { "m4a" } else { "mp3" }.into()]);
+            } else {
+                args.extend(["-f".into(), "bestaudio[ext=m4a]/bestaudio".into()]);
+            }
+        } else if has_ff {
             args.extend(["-f".into(), "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best".into(), "--merge-output-format".into(), "mp4".into()]);
+        } else {
+            args.extend(["-f".into(), "best[ext=mp4]/bestvideo[ext=mp4][height<=720]/best".into()]);
         }
         args.push(url.to_string());
         let mut cmd = Command::new(ytdlp);
@@ -719,20 +806,20 @@ pub fn download_youtube_media_with_fallback<F: Fn(DownloadProgressInfo)>(
     } else if let Some((cap_title, cap_audio, cap_video)) = captured {
         let (cu, ex) = if option_id.starts_with("audio_") {
             if cap_audio.is_empty() {
-                return Err("Reproduce un segundo la canción para capturar el audio.".into());
+                return Err("No se pudo extraer el flujo de audio directo para este enlace.".into());
             }
             let ex = if cap_audio.contains("mime=audio%2Fwebm") || cap_audio.contains("mime=audio/webm") { "webm" } else { "m4a" };
             (cap_audio, ex)
         } else {
             let cu = if !cap_video.is_empty() { cap_video } else { cap_audio };
             if cu.is_empty() {
-                return Err("Reproduce un segundo el video para capturar el flujo.".into());
+                return Err("No se pudo extraer el flujo de video directo para este enlace.".into());
             }
             (cu, "mp4")
         };
-        (if cap_title.is_empty() { "AdDock_Media".into() } else { cap_title }, cu, ex, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        (if cap_title.is_empty() { "AdDock_Media".into() } else { cap_title }, cu, ex, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
     } else {
-        return Err("Reproduce un segundo el video o inténtalo de nuevo.".into());
+        return Err("No se pudo resolver el enlace multimedia en este momento. Inténtalo de nuevo.".into());
     };
 
     let safe_title: String = raw_title
