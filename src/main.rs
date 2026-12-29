@@ -328,6 +328,16 @@ fn resolve_input(raw: &str, engine: &str) -> String {
     if trimmed.is_empty() {
         return search_home(engine).to_string();
     }
+    let low = trimmed.to_lowercase();
+    if low == "parrot://youtube" || low == "parrot://yt" {
+        return format!("http://127.0.0.1:{}/player?mode=youtube", music_api::MUSIC_SERVER_PORT);
+    }
+    if low == "parrot://ytmusic" || low == "parrot://youtubemusic" {
+        return format!("http://127.0.0.1:{}/player?mode=ytmusic", music_api::MUSIC_SERVER_PORT);
+    }
+    if low == "parrot://spotify" {
+        return format!("http://127.0.0.1:{}/player?mode=spotify", music_api::MUSIC_SERVER_PORT);
+    }
     if trimmed.starts_with("http://") || trimmed.starts_with("https://") || trimmed.starts_with("about:") {
         return trimmed.to_string();
     }
@@ -5372,7 +5382,20 @@ fn main() {
                                 _ => "ytmusic",
                             };
                             let url = format!("http://127.0.0.1:{}/player?mode={m}", music_api::MUSIC_SERVER_PORT);
-                            let _ = proxy.send_event(UserEvent::ExternalOpenUrl(url));
+                            let existing_id = {
+                                let st = state.lock().unwrap();
+                                st.tabs.iter().find(|t| t.url == url).map(|t| t.id.clone())
+                            };
+                            if let Some(eid) = existing_id {
+                                let mut st = state.lock().unwrap();
+                                st.active_tab_id = eid;
+                                st.overlay = "none".into();
+                                st.menu_open = false;
+                                drop(st);
+                                let _ = proxy.send_event(UserEvent::SyncUi);
+                            } else {
+                                let _ = proxy.send_event(UserEvent::ExternalOpenUrl(url));
+                            }
                         }
                         "discord_set_rpc" => {
                             let en = v["enabled"].as_bool().unwrap_or(true);

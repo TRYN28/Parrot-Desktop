@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
-  <title>Parrot YouTube</title>
+  <title>YouTube integrado</title>
   <style>
     :root {
       --bg: #0f0f0f;
@@ -118,6 +118,21 @@
     .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: #fff; color: #0f0f0f; padding: 9px 18px; border-radius: 999px; font-size: 13px; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity .2s ease; z-index: 95; }
     .toast.show { opacity: 1; }
 
+    /* Windows Desktop Widescreen & Android Landscape Adaptation */
+    @media (min-width: 1200px) {
+      .yt-shell { grid-template-columns: 232px minmax(0, 1fr); }
+      .vid-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px 18px; }
+      .watch-view.open { grid-template-columns: minmax(0, 1.8fr) 390px; gap: 26px; }
+      .yt-body { padding: 10px 28px 92px; }
+    }
+    @media (max-height: 520px) and (orientation: landscape) {
+      .yt-header { height: 46px; padding: 0 12px; }
+      .yt-shell { grid-template-columns: 1fr; height: calc(100dvh - 46px - 44px); }
+      .yt-rail { display: none; }
+      .mob-nav { display: grid; grid-template-columns: repeat(4, 1fr); height: 44px; background: #0f0f0f; align-items: center; }
+      .watch-view.open { grid-template-columns: minmax(0, 1.35fr) minmax(220px, 0.85fr); gap: 14px; }
+      .watch-player-box { max-height: calc(100dvh - 130px); }
+    }
     .mob-nav { display: none; }
     @media (max-width: 880px) {
       .yt-shell { grid-template-columns: 1fr; height: calc(100dvh - 56px - 54px); }

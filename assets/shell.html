@@ -3936,7 +3936,14 @@
     window.onParrotState = function (nextState) {
       S = nextState;
       document.body.classList.toggle('dark', !!S.is_dark);
-      if (document.activeElement !== omnibox) omnibox.value = (S.active_url === 'parrot://newtab') ? '' : (S.active_url || '');
+      function formatParrotDisplayUrl(u) {
+        if (!u || u === 'parrot://newtab') return '';
+        if (u.includes('127.0.0.1:47825/player?mode=youtube')) return 'parrot://youtube';
+        if (u.includes('127.0.0.1:47825/player?mode=ytmusic')) return 'parrot://ytmusic';
+        if (u.includes('127.0.0.1:47825/player?mode=spotify')) return 'parrot://spotify';
+        return u;
+      }
+      if (document.activeElement !== omnibox) omnibox.value = formatParrotDisplayUrl(S.active_url || '');
       const splitChip = document.getElementById('btnSplitChip');
       if (splitChip) splitChip.style.display = S.split_tab_id ? 'inline-flex' : 'none';
       document.getElementById('btnAdDockToolbar').style.display = S.show_default_ext_icon ? 'grid' : 'none';

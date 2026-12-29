@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
-  <title>Parrot Spotify</title>
+  <title>Spotify integrado</title>
   <style>
     :root {
       --bg: #000000;
@@ -120,6 +120,20 @@
     .toast { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); background: var(--green); color: #050505; padding: 9px 18px; border-radius: 999px; font-size: 13px; font-weight: 800; opacity: 0; pointer-events: none; transition: opacity .2s ease; z-index: 95; }
     .toast.show { opacity: 1; }
 
+    /* Windows Desktop Widescreen & Android Landscape Adaptation */
+    @media (min-width: 1280px) {
+      .sp-grid { grid-template-columns: 280px minmax(0, 1fr) 320px; gap: 10px; padding: 0 10px; }
+      .sp-quick { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+      .sp-shelf { grid-template-columns: repeat(auto-fill, minmax(172px, 1fr)); gap: 16px; }
+    }
+    @media (max-height: 520px) and (orientation: landscape) {
+      .sp-top { height: 48px; padding: 4px 10px; }
+      .sp-grid { grid-template-columns: 200px minmax(0, 1fr); height: calc(100dvh - 48px - 62px); }
+      #leftPanel { display: flex; }
+      #rightPanel { display: none; }
+      .mob-nav { display: none !important; }
+      .sp-bar { height: 62px; }
+    }
     .mob-nav { display: none; }
     @media (max-width: 1040px) { .sp-grid { grid-template-columns: 230px minmax(0, 1fr); } #rightPanel { display: none; } }
     @media (max-width: 780px) {

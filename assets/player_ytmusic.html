@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
-  <title>Parrot YouTube Music</title>
+  <title>YouTube Music integrado</title>
   <style>
     :root {
       --bg: #030303;
@@ -125,6 +125,21 @@
     .toast { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); background: #fff; color: #050505; padding: 9px 18px; border-radius: 999px; font-size: 13px; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity .2s ease; z-index: 95; }
     .toast.show { opacity: 1; }
 
+    /* Windows Desktop Widescreen & Android Landscape Adaptation */
+    @media (min-width: 1200px) {
+      .ytm-shell { grid-template-columns: 240px minmax(0, 1fr); }
+      .ytm-scroll { padding: 8px 34px 32px; }
+      .quick-picks { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 22px; }
+      .player-page.open { grid-template-columns: minmax(0, 1.15fr) 440px; gap: 36px; max-width: 1320px; margin-inline: auto; }
+    }
+    @media (max-height: 520px) and (orientation: landscape) {
+      .ytm-shell { grid-template-columns: 180px minmax(0, 1fr); height: calc(100dvh - 60px); }
+      .ytm-rail { display: flex; padding: 8px 6px; }
+      .mob-nav { display: none !important; }
+      .ytm-bar { height: 60px; }
+      .pp-stage { max-width: 240px; }
+      .player-page.open { grid-template-columns: 280px minmax(0, 1fr); gap: 18px; }
+    }
     .mob-nav { display: none; }
     @media (max-width: 860px) {
       .ytm-shell { grid-template-columns: 1fr; height: calc(100dvh - 70px - 54px); }
