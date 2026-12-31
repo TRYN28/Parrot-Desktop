@@ -32,7 +32,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2Deferral, ICoreWebView2NewWindowRequestedEventArgs,
 };
 use webview2_com::{
-    take_pwstr, NewWindowRequestedEventHandler, WindowCloseRequestedEventHandler,
+    take_pwstr, ContainsFullScreenElementChangedEventHandler, NewWindowRequestedEventHandler,
+    WindowCloseRequestedEventHandler,
 };
 use windows::core::PWSTR;
 use windows::Win32::System::WinRT::EventRegistrationToken;
@@ -87,6 +88,7 @@ enum UserEvent {
     SariAttachProgress(String),
     SariAttachmentsAdded(Vec<sari_ai::SariAttachment>),
     ToggleFullscreen,
+    WebFullscreenChanged(bool),
     ToggleBgAudio,
     TogglePip,
     TabMediaMeta {
@@ -1629,6 +1631,24 @@ fn create_tab_webview(
                         })),
                         &mut tok_close,
                     );
+                    let proxy_fs = proxy.clone();
+                    let mut tok_fs = EventRegistrationToken::default();
+                    let _ = core.add_ContainsFullScreenElementChanged(
+                        &ContainsFullScreenElementChangedEventHandler::create(Box::new(
+                            move |wv_opt, _| {
+                                if let Some(wv_core) = wv_opt {
+                                    let mut is_fs = windows::Win32::Foundation::BOOL(0);
+                                    if wv_core.ContainsFullScreenElement(&mut is_fs).is_ok() {
+                                        let _ = proxy_fs.send_event(
+                                            UserEvent::WebFullscreenChanged(is_fs.as_bool()),
+                                        );
+                                    }
+                                }
+                                Ok(())
+                            },
+                        )),
+                        &mut tok_fs,
+                    );
                 }
             }
             wv
@@ -1864,7 +1884,7 @@ fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect, Rect) {
     } else {
         (state.top_h.max(84.0) * scale).round() as u32
     };
-    let sidebar_w = if state.persisted.vertical_tabs && !full_shell {
+    let sidebar_w = if state.persisted.vertical_tabs && !full_shell && !state.is_fullscreen {
         (224.0 * scale).round() as u32
     } else {
         0
@@ -1874,7 +1894,13 @@ fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect, Rect) {
         position: PhysicalPosition::new(0i32, 0i32).into(),
         size: PhysicalSize::new(
             phys.width,
-            if full_shell || state.persisted.vertical_tabs { phys.height } else { top_h },
+            if state.is_fullscreen && !full_shell {
+                0
+            } else if full_shell || state.persisted.vertical_tabs {
+                phys.height
+            } else {
+                top_h
+            },
         )
         .into(),
     };
@@ -2612,6 +2638,33 @@ fn main() {
                     {
                         let mut st = state.lock().unwrap();
                         st.is_fullscreen = entering;
+                    }
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::WebFullscreenChanged(entering) => {
+                    if entering {
+                        if window.fullscreen().is_none() {
+                            window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                        }
+                    } else if window.fullscreen().is_some() {
+                        window.set_fullscreen(None);
+                    }
+                    {
+                        let mut st = state.lock().unwrap();
+                        st.is_fullscreen = entering;
+                        if entering {
+                            st.menu_open = false;
+                            st.overlay = "none".into();
+                        }
+                    }
+                    let (sr, tr, _) = {
+                        let st = state.lock().unwrap();
+                        layout_bounds(&window, &st)
+                    };
+                    let _ = shell_wv.set_bounds(sr);
+                    let active_id = state.lock().unwrap().active_tab_id.clone();
+                    if let Some(wv) = tab_webviews.get(&active_id) {
+                        let _ = wv.set_bounds(tr);
                     }
                     let _ = proxy.send_event(UserEvent::SyncUi);
                 }

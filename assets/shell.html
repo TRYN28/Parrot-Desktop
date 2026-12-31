@@ -1659,8 +1659,10 @@
       width: 100%;
     }
 
-    .suggest-item:hover {
+    .suggest-item:hover,
+    .suggest-item.active {
       background: var(--surface-muted);
+      box-shadow: inset 3px 0 0 var(--primary);
     }
 
     .prof-head {
@@ -3208,21 +3210,58 @@
     const suggestBox = document.getElementById('omniboxSuggest');
     let __omniSuggestTimer = null;
     let __omniSearchCache = { q: '', items: [] };
+    let __omniItems = [];
+    let __omniSelIdx = -1;
+    let __omniRawTyped = '';
 
     function __hostOf(urlStr) {
       try { return new URL(urlStr).hostname || ''; } catch (_) { return ''; }
     }
 
+    function setOmniboxSelected(idx, updateInput) {
+      __omniSelIdx = idx;
+      const btns = suggestBox.querySelectorAll('.suggest-item');
+      btns.forEach((b, i) => {
+        const active = i === idx;
+        b.classList.toggle('active', active);
+        if (active) b.scrollIntoView({ block: 'nearest' });
+      });
+      if (updateInput) {
+        if (idx >= 0 && idx < __omniItems.length) {
+          omnibox.value = __omniItems[idx].value;
+        } else {
+          omnibox.value = __omniRawTyped;
+        }
+      }
+    }
+
+    function pickOmniboxSuggestion(idx) {
+      const item = __omniItems[idx];
+      if (!item || !item.value) return;
+      omnibox.value = item.value;
+      __omniRawTyped = item.value;
+      __omniSelIdx = -1;
+      suggestBox.classList.remove('open');
+      sendIpc('set_menu_open', { open: false });
+      omnibox.blur();
+      sendIpc('navigate', { input: item.value });
+    }
+
     function renderOmniboxSuggestions() {
       if (!S) return;
-      const raw = omnibox.value.trim();
+      const raw = __omniRawTyped.trim();
       const q = raw.toLowerCase();
-      if (!q) { suggestBox.classList.remove('open'); return; }
+      if (!q) {
+        __omniItems = [];
+        __omniSelIdx = -1;
+        suggestBox.classList.remove('open');
+        return;
+      }
 
       // 2-3 smart search suggestions (Google-style)
       const searchItems = (__omniSearchCache.q.toLowerCase() === q ? __omniSearchCache.items : []).slice(0, 3);
 
-      // Matching URLs from bookmarks & history (deduplicated, up to 4)
+      // Matching URLs from bookmarks & history (deduplicated, up to 5)
       const seen = new Set();
       const urlItems = [];
       for (const x of [...(S.bookmarks || []), ...(S.history || [])]) {
@@ -3231,34 +3270,56 @@
         if ((x.title || '').toLowerCase().includes(q) || u.toLowerCase().includes(q)) {
           seen.add(u);
           urlItems.push(x);
-          if (urlItems.length >= 4) break;
+          if (urlItems.length >= 5) break;
         }
       }
 
       if (!searchItems.length && !urlItems.length) {
+        __omniItems = [];
+        __omniSelIdx = -1;
         suggestBox.classList.remove('open');
         return;
       }
 
-      const lensSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;flex-shrink:0;opacity:.72;"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>`;
-      const searchHtml = searchItems.map(term =>
-        `<button class="suggest-item" onmousedown="event.preventDefault();suggestBox.classList.remove('open');omnibox.blur();sendIpc('navigate',{input:${JSON.stringify(term)}})">` +
-        `<span style="display:flex;align-items:center;gap:9px;min-width:0;flex:1;">${lensSvg}<span style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(term)}</span></span>` +
-        `<span style="color:var(--text-muted);font-size:11px;flex-shrink:0;">Buscar</span></button>`
-      ).join('');
+      __omniItems = [];
+      __omniSelIdx = -1;
+      suggestBox.innerHTML = '';
 
-      const urlHtml = urlItems.map(x => {
+      const lensSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px;flex-shrink:0;opacity:.72;"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>`;
+
+      searchItems.forEach((term) => {
+        const idx = __omniItems.length;
+        __omniItems.push({ value: term, kind: 'search' });
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'suggest-item';
+        btn.innerHTML =
+          `<span style="display:flex;align-items:center;gap:9px;min-width:0;flex:1;">${lensSvg}<span style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(term)}</span></span>` +
+          `<span style="color:var(--text-muted);font-size:11px;flex-shrink:0;">Buscar</span>`;
+        btn.addEventListener('mousedown', (e) => { e.preventDefault(); pickOmniboxSuggestion(idx); });
+        btn.addEventListener('mouseenter', () => setOmniboxSelected(idx, false));
+        suggestBox.appendChild(btn);
+      });
+
+      urlItems.forEach((x) => {
+        const idx = __omniItems.length;
+        __omniItems.push({ value: x.url, kind: 'url' });
         const host = __hostOf(x.url);
         const fav = host ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64` : '';
         const icoHtml = fav
           ? `<img src="${fav}" alt="" style="width:16px;height:16px;border-radius:4px;flex-shrink:0;object-fit:contain;" onerror="this.style.display='none'" />`
           : lensSvg;
-        return `<button class="suggest-item" onmousedown="event.preventDefault();suggestBox.classList.remove('open');omnibox.blur();sendIpc('navigate',{input:'${escapeHtml(x.url)}'})">` +
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'suggest-item';
+        btn.innerHTML =
           `<span style="display:flex;align-items:center;gap:9px;min-width:0;max-width:260px;">${icoHtml}<span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(x.title || host || x.url)}</span></span>` +
-          `<span style="color:var(--text-muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:right;">${escapeHtml(x.url)}</span></button>`;
-      }).join('');
+          `<span style="color:var(--text-muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:right;">${escapeHtml(x.url)}</span>`;
+        btn.addEventListener('mousedown', (e) => { e.preventDefault(); pickOmniboxSuggestion(idx); });
+        btn.addEventListener('mouseenter', () => setOmniboxSelected(idx, false));
+        suggestBox.appendChild(btn);
+      });
 
-      suggestBox.innerHTML = searchHtml + urlHtml;
       suggestBox.classList.add('open');
       sendIpc('set_menu_open', { open: true });
     }
@@ -3268,10 +3329,14 @@
       if (document.activeElement === omnibox) renderOmniboxSuggestions();
     };
 
-    omnibox.addEventListener('focus', () => setTimeout(() => omnibox.select(), 20));
+    omnibox.addEventListener('focus', () => {
+      __omniRawTyped = omnibox.value;
+      setTimeout(() => omnibox.select(), 20);
+    });
     omnibox.addEventListener('input', () => {
       if (!S) return;
-      const raw = omnibox.value.trim();
+      __omniRawTyped = omnibox.value;
+      const raw = __omniRawTyped.trim();
       renderOmniboxSuggestions();
       clearTimeout(__omniSuggestTimer);
       if (raw.length >= 2 && !raw.startsWith('http://') && !raw.startsWith('https://')) {
@@ -3548,12 +3613,34 @@
     }
 
     omnibox.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        suggestBox.classList.remove('open');
-        omnibox.blur();
-        sendIpc('navigate', { input: omnibox.value });
+      const isOpen = suggestBox.classList.contains('open') && __omniItems.length > 0;
+      if (e.key === 'ArrowDown') {
+        if (!isOpen) return;
+        e.preventDefault();
+        const next = __omniSelIdx + 1 >= __omniItems.length ? -1 : __omniSelIdx + 1;
+        setOmniboxSelected(next, true);
+      } else if (e.key === 'ArrowUp') {
+        if (!isOpen) return;
+        e.preventDefault();
+        const prev = __omniSelIdx - 1 < -1 ? __omniItems.length - 1 : __omniSelIdx - 1;
+        setOmniboxSelected(prev, true);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (isOpen && __omniSelIdx >= 0 && __omniItems[__omniSelIdx]) {
+          pickOmniboxSuggestion(__omniSelIdx);
+        } else {
+          const val = omnibox.value;
+          __omniSelIdx = -1;
+          suggestBox.classList.remove('open');
+          sendIpc('set_menu_open', { open: false });
+          omnibox.blur();
+          sendIpc('navigate', { input: val });
+        }
       } else if (e.key === 'Escape') {
+        if (__omniSelIdx >= 0) omnibox.value = __omniRawTyped;
+        __omniSelIdx = -1;
         suggestBox.classList.remove('open');
+        sendIpc('set_menu_open', { open: false });
         omnibox.blur();
       }
     });
