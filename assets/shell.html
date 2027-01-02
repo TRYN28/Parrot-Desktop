@@ -5327,125 +5327,317 @@
       } catch (_) { return ''; }
     }
 
-    window.onSariAssistantReply = function(replyText) {
+    window.onSariUserSpoke = function(spokenText) {
+      const sub = document.getElementById('sariCallSub');
+      if (sub && sariCallActive) {
+        sub.textContent = '“' + spokenText + '” · Sari pensando...';
+      }
+    };
+
+    window.onSariAssistantReply = function(replyText, preTtsB64) {
       if (S && S.sari_messages) sariSyncCurrentThread(S.sari_messages);
       if (sariCallActive) {
         const sub = document.getElementById('sariCallSub');
         if (sub) sub.textContent = replyText.slice(0, 220) + (replyText.length > 220 ? '…' : '');
+        if (preTtsB64) {
+          sariStopAllAudio();
+          try {
+            const aud = new Audio('data:audio/mpeg;base64,' + preTtsB64);
+            sariAudioEl = aud;
+            aud.onended = () => {
+              sariAudioEl = null;
+              const s2 = document.getElementById('sariCallSub');
+              if (s2 && sariCallActive) s2.textContent = 'Te escucho... habla cuando quieras';
+            };
+            aud.onerror = () => { sariAudioEl = null; sariSpeakText(replyText); };
+            aud.play().catch(() => { sariAudioEl = null; sariSpeakText(replyText); });
+            return;
+          } catch (_) {}
+        }
         sariSpeakText(replyText, () => {
-          if (sariCallActive) sariStartMic(true);
+          const s2 = document.getElementById('sariCallSub');
+          if (s2 && sariCallActive) s2.textContent = 'Te escucho... habla cuando quieras';
         });
       }
     };
 
+    // ==================== SARI NATIVE CONTINUOUS 16kHz PCM + VAD ENGINE (ZERO GOOGLE SPEECH RECOGNIZER!) ====================
+    let sariVadNode = null;
+    let sariVadSpeaking = false;
+    let sariVadSpeechChunks = [];
+    let sariVadPreRoll = [];
+    let sariVadSilenceMs = 0;
+    let sariVadSpeechMs = 0;
+    let sariVadBargeMs = 0;
+    let sariVadNoiseFloor = 0.008;
+    let sariDictChunks = [];
+
+    function sariEncodePcm16WavBase64(floatSamples, srcRate) {
+      const targetRate = 16000;
+      const ratio = Math.max(1, srcRate / targetRate);
+      const outLen = Math.floor(floatSamples.length / ratio);
+      if (outLen < 1600) return '';
+      const buf = new ArrayBuffer(44 + outLen * 2);
+      const view = new DataView(buf);
+      const writeStr = (off, str) => { for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)); };
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + outLen * 2, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, targetRate, true);
+      view.setUint32(28, targetRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, outLen * 2, true);
+      let pos = 44;
+      for (let i = 0; i < outLen; i++) {
+        const sIdx = Math.min(floatSamples.length - 1, Math.floor(i * ratio));
+        const s = Math.max(-1, Math.min(1, floatSamples[sIdx]));
+        view.setInt16(pos, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+        pos += 2;
+      }
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      const step = 0x8000;
+      for (let i = 0; i < bytes.length; i += step) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+      }
+      return btoa(bin);
+    }
+
+    function sariMergeFloatChunks(chunks) {
+      let total = 0;
+      for (const c of chunks) total += c.length;
+      const out = new Float32Array(total);
+      let off = 0;
+      for (const c of chunks) { out.set(c, off); off += c.length; }
+      return out;
+    }
+
+    window.onSariDictationReady = function(txt) {
+      sariDictating = false;
+      renderOverlay();
+      if (txt && txt.trim()) {
+        const inp = document.getElementById('sariInput');
+        if (inp) {
+          inp.value = inp.value ? (inp.value.trim() + ' ' + txt.trim()) : txt.trim();
+          inp.focus();
+        }
+      }
+    };
+
     async function sariStartAudioVisualizer(targetId) {
-      try {
-        sariStopAudioVisualizer();
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
-        sariMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        sariAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const src = sariAudioCtx.createMediaStreamSource(sariMicStream);
-        const analyser = sariAudioCtx.createAnalyser();
-        analyser.fftSize = 64;
-        src.connect(analyser);
-        const data = new Uint8Array(analyser.frequencyBinCount);
-        const tick = () => {
-          if (!sariCallActive && !sariDictating) { sariStopAudioVisualizer(); return; }
-          analyser.getByteFrequencyData(data);
-          let sum = 0;
-          for (let i = 0; i < data.length; i++) sum += data[i];
-          const avg = sum / data.length / 255;
-          const orb = document.getElementById(targetId);
-          if (orb) {
-            const sc = 1 + Math.min(0.32, avg * 0.65);
-            orb.style.transform = `scale(${sc.toFixed(3)})`;
-            orb.style.boxShadow = `0 0 ${Math.round(28 + avg * 70)}px rgba(168,85,247,${(0.35 + avg * 0.5).toFixed(2)})`;
-          }
-          sariAnimFrame = requestAnimationFrame(tick);
-        };
-        sariAnimFrame = requestAnimationFrame(tick);
-      } catch (_) {}
+      // Handled directly inside sariEnsureContinuousMic!
     }
 
     function sariStopAudioVisualizer() {
       try { if (sariAnimFrame) cancelAnimationFrame(sariAnimFrame); } catch (_) {}
       sariAnimFrame = null;
+      try { if (sariVadNode) { sariVadNode.disconnect(); sariVadNode.onaudioprocess = null; } } catch (_) {}
+      sariVadNode = null;
       try { if (sariMicStream) sariMicStream.getTracks().forEach(t => t.stop()); } catch (_) {}
       sariMicStream = null;
       try { if (sariAudioCtx) sariAudioCtx.close(); } catch (_) {}
       sariAudioCtx = null;
+      sariListening = false;
+      sariVadSpeaking = false;
+      sariVadSpeechChunks = [];
+      sariVadPreRoll = [];
     }
 
-    function sariStartMic(autoSend) {
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) {
+    async function sariStartMic(autoSend) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         const sub = document.getElementById('sariCallSub');
-        if (sub) sub.textContent = 'Permite el micrófono en Windows para hablar con Sari.';
+        if (sub) sub.textContent = 'Permite acceso al micrófono en Windows para hablar con Sari.';
         return;
       }
-      try { if (sariRec) sariRec.stop(); } catch (_) {}
-      const rec = new SR();
-      rec.lang = 'es-MX';
-      rec.interimResults = true;
-      rec.continuous = false;
-      sariRec = rec;
-      sariListening = true;
       if (!autoSend) {
+        // Chat Dictation mode using Sari's own Whisper engine
+        sariStopAudioVisualizer();
+        sariDictChunks = [];
         sariDictating = true;
         renderOverlay();
-        sariStartAudioVisualizer('sariDictOrb');
-      } else {
-        sariStartAudioVisualizer('sariVoiceOrb');
-      }
-      const callSub = document.getElementById('sariCallSub');
-      if (callSub && sariCallActive) callSub.textContent = 'Te escucho... habla con naturalidad';
-      let finalTx = '';
-      rec.onresult = (ev) => {
-        let tx = '';
-        for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          tx += ev.results[i][0].transcript;
-          if (ev.results[i].isFinal) finalTx += ev.results[i][0].transcript + ' ';
-        }
-        const combined = (finalTx || tx).trim();
-        const inp = document.getElementById('sariInput');
-        if (inp && !sariCallActive) inp.value = combined;
-        const dictLbl = document.getElementById('sariDictText');
-        if (dictLbl) dictLbl.textContent = combined || 'Escuchando tu voz...';
-        if (callSub && sariCallActive) callSub.textContent = combined || 'Escuchándote...';
-      };
-      rec.onend = () => {
-        sariListening = false;
-        const clean = finalTx.trim();
-        if (autoSend && clean) {
-          const camFrame = sariCaptureCameraFrame();
-          sendIpc('sari_send', { text: clean, include_page: sariIncludePage, voice_mode: true, study_mode: sariStudyMode, camera_image: camFrame });
-          if (callSub && sariCallActive) callSub.textContent = 'Sari está respondiendo...';
-        } else if (sariCallActive) {
-          setTimeout(() => { if (sariCallActive && !window.speechSynthesis.speaking) sariStartMic(true); }, 550);
-        } else {
+        try {
+          sariMicStream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
+          });
+          sariAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          const src = sariAudioCtx.createMediaStreamSource(sariMicStream);
+          const proc = sariAudioCtx.createScriptProcessor(4096, 1, 1);
+          sariVadNode = proc;
+          proc.onaudioprocess = (ev) => {
+            if (!sariDictating) return;
+            const ch = ev.inputBuffer.getChannelData(0);
+            sariDictChunks.push(new Float32Array(ch));
+            let sumSq = 0;
+            for (let i = 0; i < ch.length; i++) sumSq += ch[i] * ch[i];
+            const rms = Math.sqrt(sumSq / ch.length);
+            const orb = document.getElementById('sariDictOrb');
+            if (orb) {
+              const sc = 1 + Math.min(0.35, rms * 3.2);
+              orb.style.transform = `scale(${sc.toFixed(3)})`;
+            }
+          };
+          src.connect(proc);
+          proc.connect(sariAudioCtx.destination);
+        } catch (_) {
           sariDictating = false;
-          sariStopAudioVisualizer();
           renderOverlay();
-          const inp = document.getElementById('sariInput');
-          if (inp && clean) inp.value = clean;
         }
-      };
-      rec.onerror = () => {
-        sariListening = false;
-        if (!sariCallActive) { sariDictating = false; sariStopAudioVisualizer(); renderOverlay(); }
-      };
-      try { rec.start(); } catch (_) {}
+        return;
+      }
+
+      // Live Call Continuous Always-On VAD Mode!
+      if (sariListening && sariMicStream && sariAudioCtx) return;
+      sariStopAudioVisualizer();
+      try {
+        sariMicStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
+        });
+        sariAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const sampleRate = sariAudioCtx.sampleRate || 48000;
+        const src = sariAudioCtx.createMediaStreamSource(sariMicStream);
+        const proc = sariAudioCtx.createScriptProcessor(2048, 1, 1);
+        sariVadNode = proc;
+        sariListening = true;
+        sariVadSpeaking = false;
+        sariVadSpeechChunks = [];
+        sariVadPreRoll = [];
+        sariVadSilenceMs = 0;
+        sariVadSpeechMs = 0;
+        sariVadBargeMs = 0;
+        sariVadNoiseFloor = 0.009;
+        const maxPreRollChunks = Math.max(4, Math.ceil((0.34 * sampleRate) / 2048));
+
+        proc.onaudioprocess = (ev) => {
+          if (!sariCallActive) return;
+          const ch = ev.inputBuffer.getChannelData(0);
+          const chunkMs = (ch.length / sampleRate) * 1000;
+          let sumSq = 0;
+          for (let i = 0; i < ch.length; i++) sumSq += ch[i] * ch[i];
+          const rms = Math.sqrt(sumSq / ch.length);
+
+          // Animate call orb smoothly at 60fps
+          const orb = document.getElementById('sariVoiceOrb');
+          if (orb) {
+            const sc = 1 + Math.min(0.36, rms * 3.6);
+            orb.style.transform = `scale(${sc.toFixed(3)})`;
+            orb.style.boxShadow = `0 0 ${Math.round(30 + Math.min(1, rms * 6) * 68)}px rgba(168,85,247,${(0.36 + Math.min(0.5, rms * 3)).toFixed(2)})`;
+          }
+
+          const sariIsTalking = !!(sariAudioEl && !sariAudioEl.paused) || !!(window.speechSynthesis && window.speechSynthesis.speaking);
+          // Natural Barge-In: if user speaks clearly while Sari is talking, interrupt Sari immediately and listen!
+          if (sariIsTalking) {
+            if (rms > Math.max(0.038, sariVadNoiseFloor * 3.6)) {
+              sariVadBargeMs += chunkMs;
+              if (sariVadBargeMs >= 260) {
+                sariStopAllAudio();
+                sariVadBargeMs = 0;
+                sariVadSpeaking = true;
+                sariVadSpeechChunks = sariVadPreRoll.slice();
+                sariVadSpeechChunks.push(new Float32Array(ch));
+                sariVadSpeechMs = chunkMs;
+                sariVadSilenceMs = 0;
+                const sub = document.getElementById('sariCallSub');
+                if (sub) sub.textContent = 'Escuchándote...';
+              }
+            } else {
+              sariVadBargeMs = 0;
+            }
+            return;
+          }
+
+          if (!sariVadSpeaking) {
+            sariVadNoiseFloor = sariVadNoiseFloor * 0.96 + Math.min(rms, 0.025) * 0.04;
+          }
+          const threshold = Math.max(0.015, sariVadNoiseFloor * 2.35);
+
+          if (rms >= threshold) {
+            if (!sariVadSpeaking) {
+              sariVadSpeaking = true;
+              sariVadSpeechChunks = sariVadPreRoll.slice();
+              sariVadSpeechMs = 0;
+              const sub = document.getElementById('sariCallSub');
+              if (sub) sub.textContent = 'Escuchándote...';
+            }
+            sariVadSpeechChunks.push(new Float32Array(ch));
+            sariVadSpeechMs += chunkMs;
+            sariVadSilenceMs = 0;
+            // Cap single utterance at 18s so long monologues still dispatch cleanly
+            if (sariVadSpeechMs >= 18000) {
+              const merged = sariMergeFloatChunks(sariVadSpeechChunks);
+              sariVadSpeaking = false;
+              sariVadSpeechChunks = [];
+              sariVadSpeechMs = 0;
+              sariVadSilenceMs = 0;
+              const wavB64 = sariEncodePcm16WavBase64(merged, sampleRate);
+              if (wavB64) {
+                const sub = document.getElementById('sariCallSub');
+                if (sub) sub.textContent = 'Procesando tu voz...';
+                sendIpc('sari_transcribe_wav', { wav_b64: wavB64, auto_send: true, include_page: sariIncludePage, study_mode: sariStudyMode, camera_image: sariCaptureCameraFrame() });
+              }
+            }
+          } else {
+            sariVadPreRoll.push(new Float32Array(ch));
+            if (sariVadPreRoll.length > maxPreRollChunks) sariVadPreRoll.shift();
+            if (sariVadSpeaking) {
+              sariVadSpeechChunks.push(new Float32Array(ch));
+              sariVadSilenceMs += chunkMs;
+              // Fast conversational turn-taking: 580ms of silence ends utterance!
+              if (sariVadSilenceMs >= 580) {
+                const totalMs = sariVadSpeechMs;
+                const merged = sariMergeFloatChunks(sariVadSpeechChunks);
+                sariVadSpeaking = false;
+                sariVadSpeechChunks = [];
+                sariVadSpeechMs = 0;
+                sariVadSilenceMs = 0;
+                if (totalMs >= 260) {
+                  const wavB64 = sariEncodePcm16WavBase64(merged, sampleRate);
+                  if (wavB64) {
+                    const sub = document.getElementById('sariCallSub');
+                    if (sub) sub.textContent = 'Sari está respondiendo...';
+                    sendIpc('sari_transcribe_wav', { wav_b64: wavB64, auto_send: true, include_page: sariIncludePage, study_mode: sariStudyMode, camera_image: sariCaptureCameraFrame() });
+                  }
+                } else {
+                  const sub = document.getElementById('sariCallSub');
+                  if (sub) sub.textContent = 'Te escucho... habla con naturalidad';
+                }
+              }
+            }
+          }
+        };
+        src.connect(proc);
+        proc.connect(sariAudioCtx.destination);
+      } catch (_) {
+        const sub = document.getElementById('sariCallSub');
+        if (sub) sub.textContent = 'Permite acceso al micrófono para conversar con Sari.';
+      }
     }
 
     function sariStopDictation(cancel) {
-      sariDictating = false;
-      try { if (sariRec) sariRec.stop(); } catch (_) {}
+      const sampleRate = (sariAudioCtx && sariAudioCtx.sampleRate) || 48000;
+      const chunks = sariDictChunks.slice();
+      sariDictChunks = [];
       sariStopAudioVisualizer();
-      if (cancel) {
-        const inp = document.getElementById('sariInput');
-        if (inp) inp.value = '';
+      if (cancel || !chunks.length) {
+        sariDictating = false;
+        renderOverlay();
+        return;
       }
-      renderOverlay();
+      const lbl = document.getElementById('sariDictText');
+      if (lbl) lbl.textContent = 'Transcribiendo con el motor de Sari...';
+      const merged = sariMergeFloatChunks(chunks);
+      const wavB64 = sariEncodePcm16WavBase64(merged, sampleRate);
+      if (!wavB64) {
+        sariDictating = false;
+        renderOverlay();
+        return;
+      }
+      sendIpc('sari_transcribe_wav', { wav_b64: wavB64, auto_send: false });
     }
 
     function sariToggleStudyMode() {
@@ -5467,15 +5659,13 @@
       if (sariCallActive) {
         if (window.speechSynthesis) window.speechSynthesis.cancel();
         renderOverlay();
-        sariStartAudioVisualizer('sariVoiceOrb');
+        // Open continuous always-on VAD microphone immediately!
+        sariStartMic(true);
         const greet = sariStudyMode
           ? '¡Hola! Soy Sari en Modo Estudio. Mándame tu documento minimizando la llamada o dime qué tema vamos a repasar hoy.'
           : '¡Hola! Soy Sari, qué gusto escucharte. Dime, ¿en qué te ayudo hoy?';
-        sariSpeakText(greet, () => {
-          if (sariCallActive) sariStartMic(true);
-        });
+        sariSpeakText(greet);
       } else {
-        try { if (sariRec) sariRec.stop(); } catch (_) {}
         sariStopAllAudio();
         sariStopCamera();
         sariStopAudioVisualizer();
@@ -5524,9 +5714,12 @@
                 <button onclick="sariToggleStudyMode()" style="border:none;border-radius:99px;padding:7px 14px;font-size:12px;font-weight:700;cursor:pointer;background:${sariStudyMode ? '#7C3AED' : bgPill};color:${sariStudyMode ? '#fff' : txtMain};">🎓 Modo Estudio${sariStudyMode ? ': Activo' : ''}</button>
                 <button onclick="sariCallMinimized=true;renderOverlay()" title="Minimizar llamada para enviar archivos o links en el chat" style="border:none;border-radius:99px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;background:${bgPill};color:${txtMain};">▾ Minimizar al chat</button>
                 <select class="field" style="width:auto;padding:6px 10px;font-size:12px;border-radius:99px;background:${bgPill};color:${txtMain};border:none;" onchange="sendIpc('sari_set_persona',{persona:this.value})">
-                  <option value="femenina" ${persona === 'femenina' ? 'selected' : ''}>Voz Femenina</option>
-                  <option value="masculina" ${persona === 'masculina' ? 'selected' : ''}>Voz Masculina</option>
-                  <option value="neutral" ${persona === 'neutral' ? 'selected' : ''}>Voz Neutral</option>
+                  <option value="femenina" ${persona === 'femenina' || persona === 'dalia' ? 'selected' : ''}>Voz: Dalia (Femenina Natural)</option>
+                  <option value="salome" ${persona === 'salome' ? 'selected' : ''}>Voz: Salomé (Femenina Suave)</option>
+                  <option value="camila" ${persona === 'camila' ? 'selected' : ''}>Voz: Camila (Femenina Expresiva)</option>
+                  <option value="masculina" ${persona === 'masculina' || persona === 'jorge' ? 'selected' : ''}>Voz: Jorge (Masculina Natural)</option>
+                  <option value="alvaro" ${persona === 'alvaro' ? 'selected' : ''}>Voz: Álvaro (Masculina Profunda)</option>
+                  <option value="neutral" ${persona === 'neutral' || persona === 'paloma' ? 'selected' : ''}>Voz: Paloma (Neutral Estudio)</option>
                 </select>
               </div>
             </div>
@@ -5657,9 +5850,12 @@
 
             <div style="border-top:1px solid ${borderSub};padding-top:10px;display:flex;flex-direction:column;gap:8px;">
               <select class="field" style="width:100%;padding:7px 10px;font-size:12px;border-radius:10px;background:${bgHover};color:${txtMain};border:none;" onchange="sendIpc('sari_set_persona',{persona:this.value})">
-                <option value="femenina" ${persona === 'femenina' ? 'selected' : ''}>Voz: Femenina natural</option>
-                <option value="masculina" ${persona === 'masculina' ? 'selected' : ''}>Voz: Masculina natural</option>
-                <option value="neutral" ${persona === 'neutral' ? 'selected' : ''}>Voz: Neutral natural</option>
+                <option value="femenina" ${persona === 'femenina' || persona === 'dalia' ? 'selected' : ''}>Voz: Dalia (Femenina natural)</option>
+                <option value="salome" ${persona === 'salome' ? 'selected' : ''}>Voz: Salomé (Femenina suave)</option>
+                <option value="camila" ${persona === 'camila' ? 'selected' : ''}>Voz: Camila (Femenina expresiva)</option>
+                <option value="masculina" ${persona === 'masculina' || persona === 'jorge' ? 'selected' : ''}>Voz: Jorge (Masculina natural)</option>
+                <option value="alvaro" ${persona === 'alvaro' ? 'selected' : ''}>Voz: Álvaro (Masculina profunda)</option>
+                <option value="neutral" ${persona === 'neutral' || persona === 'paloma' ? 'selected' : ''}>Voz: Paloma (Neutral estudio)</option>
               </select>
               <div style="display:flex;align-items:center;gap:9px;padding:4px 6px;">
                 <div style="width:28px;height:28px;border-radius:50%;background:#3A6B88;color:#fff;display:grid;place-items:center;font-size:11px;font-weight:700;">${escapeHtml(profileInitial)}</div>

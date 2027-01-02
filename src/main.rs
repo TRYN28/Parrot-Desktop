@@ -9,6 +9,7 @@ mod models;
 mod music_api;
 mod remote;
 mod sari_ai;
+mod sari_voice;
 mod shell_html;
 mod youtube;
 
@@ -82,7 +83,14 @@ enum UserEvent {
     UpdateAvailable(AppUpdateInfo),
     UpdateCheckStatus(String),
     UpdateProgress(Option<(u32, String)>),
-    SariReplyReady(Result<sari_ai::SariReply, String>),
+    SariReplyReady(Result<sari_ai::SariReply, String>, Option<String>),
+    SariDictationReady(String),
+    SariVoiceCallUtterance {
+        text: String,
+        include_page: bool,
+        study_mode: bool,
+        camera_img: Option<String>,
+    },
     SariWorkProgress(String, Vec<sari_ai::SariWorkStep>, u32),
     SariTtsReady(Option<String>),
     SariAttachProgress(String),
@@ -109,6 +117,14 @@ enum UserEvent {
         req_id: u64,
         parent_tab_id: String,
         url: String,
+    },
+    OpenLinkInParrotTab {
+        parent_tab_id: String,
+        url: String,
+    },
+    VerifyPopupLoaded {
+        tab_id: String,
+        fallback_url: String,
     },
     TabWindowCloseRequested(String),
     ListenTogetherSync {
@@ -435,6 +451,50 @@ fn check_windows_default_browser() -> bool {
     }
 }
 
+unsafe fn is_oauth_or_dialog_popup(
+    uri: &str,
+    args: &ICoreWebView2NewWindowRequestedEventArgs,
+) -> bool {
+    let trimmed = uri.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("about:blank") {
+        return true;
+    }
+    let low = trimmed.to_lowercase();
+    let oauth_markers = [
+        "accounts.google.com/o/oauth2",
+        "accounts.google.com/gsi/",
+        "accounts.google.com/signin/oauth",
+        "login.microsoftonline.com",
+        "login.live.com/oauth",
+        "discord.com/oauth2",
+        "discord.com/api/oauth2",
+        "appleid.apple.com/auth",
+        "facebook.com/dialog/oauth",
+        "github.com/login/oauth",
+        "api.twitter.com/oauth",
+        "x.com/i/oauth2",
+        "paypal.com/checkoutnow",
+        "/oauth2/authorize",
+        "/oauth/authorize",
+        "response_type=code",
+        "response_type=token",
+    ];
+    if oauth_markers.iter().any(|m| low.contains(m)) {
+        return true;
+    }
+    // Check if JS explicitly requested a sized popup dialog without browser toolbar
+    if let Ok(wf) = args.WindowFeatures() {
+        let mut has_size = windows::Win32::Foundation::BOOL(0);
+        let mut show_tb = windows::Win32::Foundation::BOOL(1);
+        let _ = wf.HasSize(&mut has_size);
+        let _ = wf.ShouldDisplayToolbar(&mut show_tb);
+        if has_size.as_bool() && !show_tb.as_bool() {
+            return true;
+        }
+    }
+    false
+}
+
 fn create_tab_webview(
     window: &Window,
     tab: &BrowserTab,
@@ -442,6 +502,18 @@ fn create_tab_webview(
     paths: &AppPaths,
     proxy: EventLoopProxy<UserEvent>,
     bounds: Rect,
+) -> Option<WebView> {
+    create_tab_webview_ext(window, tab, ua, paths, proxy, bounds, false)
+}
+
+fn create_tab_webview_ext(
+    window: &Window,
+    tab: &BrowserTab,
+    ua: &str,
+    paths: &AppPaths,
+    proxy: EventLoopProxy<UserEvent>,
+    bounds: Rect,
+    skip_initial_url: bool,
 ) -> Option<WebView> {
     let tab_id = tab.id.clone();
     let tab_id_nav = tab.id.clone();
@@ -1421,8 +1493,11 @@ fn create_tab_webview(
 
     let downloads_dir = paths.downloads_dir.clone();
     let proxy_dl_done = proxy.clone();
-    WebViewBuilder::new()
-        .with_url(&tab.url)
+    let mut builder = WebViewBuilder::new();
+    if !skip_initial_url && !tab.url.trim().is_empty() {
+        builder = builder.with_url(&tab.url);
+    }
+    builder
         .with_incognito(tab.is_incognito)
         .with_background_color((247, 246, 243, 255))
         .with_user_agent(ua)
@@ -1602,6 +1677,16 @@ fn create_tab_webview(
                             let mut uri_ptr = PWSTR::null();
                             let _ = args.Uri(&mut uri_ptr);
                             let uri = take_pwstr(uri_ptr);
+                            // Normal target="_blank" & multi-account links (e.g. Google Drive /drive/u/1):
+                            // NEVER hold a NewWindowRequested deferral across WebView creation (prevents renderer site-instance deadlock!).
+                            if !is_oauth_or_dialog_popup(&uri, &args) && !uri.trim().is_empty() {
+                                let _ = args.SetHandled(true);
+                                let _ = proxy_pop.send_event(UserEvent::OpenLinkInParrotTab {
+                                    parent_tab_id: parent_tid.clone(),
+                                    url: uri,
+                                });
+                                return Ok(());
+                            }
                             if let Ok(deferral) = args.GetDeferral() {
                                 let req_id = POPUP_REQ_SEQ.fetch_add(1, Ordering::Relaxed);
                                 PENDING_POPUPS.with(|cell| {
@@ -1615,7 +1700,10 @@ fn create_tab_webview(
                             } else {
                                 let _ = args.SetHandled(true);
                                 if !uri.is_empty() {
-                                    let _ = proxy_pop.send_event(UserEvent::ExternalOpenUrl(uri));
+                                    let _ = proxy_pop.send_event(UserEvent::OpenLinkInParrotTab {
+                                        parent_tab_id: parent_tid.clone(),
+                                        url: uri,
+                                    });
                                 }
                             }
                             Ok(())
@@ -2574,7 +2662,7 @@ fn main() {
                     drop(st);
                     let _ = proxy.send_event(UserEvent::SyncUi);
                 }
-                UserEvent::SariReplyReady(res) => {
+                UserEvent::SariReplyReady(res, pre_tts_b64) => {
                     let mut st = state.lock().unwrap();
                     st.sari_loading = false;
                     st.sari_status.clear();
@@ -2598,8 +2686,12 @@ fn main() {
                                 execute_sari_desktop_action(act, &proxy);
                             }
                             let spoken_js = serde_json::to_string(&spoken).unwrap_or_else(|_| "\"\"".into());
+                            let tts_js = match pre_tts_b64 {
+                                Some(ref b) => serde_json::to_string(b).unwrap_or_else(|_| "null".into()),
+                                None => "null".into(),
+                            };
                             let _ = shell_wv.evaluate_script(&format!(
-                                "if(window.onSariAssistantReply)window.onSariAssistantReply({spoken_js});"
+                                "if(window.onSariAssistantReply)window.onSariAssistantReply({spoken_js},{tts_js});"
                             ));
                         }
                         Err(err) => {
@@ -2614,6 +2706,73 @@ fn main() {
                         }
                     }
                     let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::SariDictationReady(txt) => {
+                    let js_arg = serde_json::to_string(&txt).unwrap_or_else(|_| "\"\"".into());
+                    let _ = shell_wv.evaluate_script(&format!(
+                        "if(window.onSariDictationReady)window.onSariDictationReady({js_arg});"
+                    ));
+                }
+                UserEvent::SariVoiceCallUtterance { text, include_page, study_mode, camera_img } => {
+                    let prompt = text.trim().to_string();
+                    if !prompt.is_empty() {
+                        let js_sub = serde_json::to_string(&prompt).unwrap_or_else(|_| "\"\"".into());
+                        let _ = shell_wv.evaluate_script(&format!(
+                            "if(window.onSariUserSpoke)window.onSariUserSpoke({js_sub});"
+                        ));
+                        let (hist_snap, atts_snap, persona, page_ctx) = {
+                            let mut st = state.lock().unwrap();
+                            let att_names: Vec<String> = st.sari_attachments.iter().map(|a| a.name.clone()).collect();
+                            let atts = std::mem::take(&mut st.sari_attachments);
+                            let hist = st.sari_messages.clone();
+                            st.sari_messages.push(sari_ai::SariMessage {
+                                role: "user".into(),
+                                content: prompt.clone(),
+                                attachments: att_names,
+                                generated_files: vec![],
+                                work_steps: vec![],
+                                total_ms: 0,
+                            });
+                            st.sari_loading = true;
+                            st.sari_status = "Respondiendo en llamada...".into();
+                            st.sari_live_steps.clear();
+                            st.sari_eta_secs = 2;
+                            st.sari_work_started_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                            let pctx = if include_page {
+                                let active = st.tabs.iter().find(|t| t.id == st.active_tab_id);
+                                active.map(|t| format!("Título: {}\nURL: {}", t.title, t.url)).unwrap_or_default()
+                            } else {
+                                String::new()
+                            };
+                            (hist, atts, st.sari_persona.clone(), pctx)
+                        };
+                        let _ = proxy.send_event(UserEvent::SyncUi);
+                        let p = proxy.clone();
+                        let p_prog = proxy.clone();
+                        let out_dir = paths.downloads_dir.join("Sari");
+                        std::thread::spawn(move || {
+                            let res = sari_ai::chat_with_sari(
+                                &hist_snap,
+                                &prompt,
+                                &persona,
+                                &page_ctx,
+                                &atts_snap,
+                                &out_dir,
+                                true,
+                                study_mode,
+                                camera_img.as_deref(),
+                                |lbl, steps, eta| {
+                                    let _ = p_prog.send_event(UserEvent::SariWorkProgress(lbl, steps, eta));
+                                },
+                            );
+                            let pre_tts = res
+                                .as_ref()
+                                .ok()
+                                .and_then(|r| sari_ai::synthesize_sari_voice_mp3(&r.text, &persona))
+                                .map(|bytes| base64_encode(&bytes));
+                            let _ = p.send_event(UserEvent::SariReplyReady(res, pre_tts));
+                        });
+                    }
                 }
                 UserEvent::SariTtsReady(b64_opt) => {
                     let arg = match b64_opt {
@@ -2919,10 +3078,8 @@ fn main() {
                         let (_, tr, _) = layout_bounds(&window, &st);
                         (ua, tr, st.persisted.text_zoom)
                     };
-                    // Create child WebView on about:blank so SetNewWindow links window.opener & navigates cleanly
-                    let mut blank_tab = new_tab.clone();
-                    blank_tab.url = "about:blank".to_string();
-                    if let Some(wv) = create_tab_webview(&window, &blank_tab, &ua, &paths, proxy.clone(), tr) {
+                    // Create child WebView WITHOUT initial Navigate("about:blank") so SetNewWindow links window.opener & navigates cleanly!
+                    if let Some(wv) = create_tab_webview_ext(&window, &new_tab, &ua, &paths, proxy.clone(), tr, true) {
                         let _ = wv.zoom(zoom as f64 / 100.0);
                         for (tid, existing) in tab_webviews.iter() {
                             let _ = existing.set_visible(tid == &new_id);
@@ -2946,6 +3103,18 @@ fn main() {
                         }
                         tab_webviews.insert(new_id.clone(), wv);
                         popup_parents.insert(new_id.clone(), parent_tab_id);
+                        if display_url.starts_with("http://") || display_url.starts_with("https://") {
+                            let p_chk = proxy.clone();
+                            let tid_chk = new_id.clone();
+                            let fb_chk = display_url.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_millis(650));
+                                let _ = p_chk.send_event(UserEvent::VerifyPopupLoaded {
+                                    tab_id: tid_chk,
+                                    fallback_url: fb_chk,
+                                });
+                            });
+                        }
                     } else if let Some((args, deferral)) = pending {
                         unsafe {
                             let _ = args.SetHandled(true);
@@ -2955,6 +3124,82 @@ fn main() {
                     window.set_minimized(false);
                     window.set_focus();
                     let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::OpenLinkInParrotTab { parent_tab_id, url } => {
+                    let clean_url = url.trim().to_string();
+                    if clean_url.is_empty() {
+                        return;
+                    }
+                    let new_id = format!(
+                        "tab-{}",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis())
+                            .unwrap_or(0)
+                    );
+                    let is_incognito = {
+                        let st = state.lock().unwrap();
+                        st.tabs
+                            .iter()
+                            .find(|t| t.id == parent_tab_id)
+                            .map(|t| t.is_incognito)
+                            .unwrap_or(false)
+                    };
+                    let new_tab = BrowserTab {
+                        id: new_id.clone(),
+                        title: clean_url.clone(),
+                        url: clean_url.clone(),
+                        is_incognito,
+                        is_desktop: false,
+                        is_loading: true,
+                        is_pinned: false,
+                        is_muted: false,
+                        is_playing_audio: false,
+                        favicon: String::new(),
+                        group_id: None,
+                        is_sleeping: false,
+                    };
+                    let (ua, sr, tr, zoom) = {
+                        let mut st = state.lock().unwrap();
+                        st.tabs.push(new_tab.clone());
+                        st.active_tab_id = new_id.clone();
+                        st.overlay = "none".into();
+                        st.menu_open = false;
+                        let ua = ua_string(&st.persisted.ua_profile, &clean_url, false).to_string();
+                        let (sr, tr, _) = layout_bounds(&window, &st);
+                        (ua, sr, tr, st.persisted.text_zoom)
+                    };
+                    let _ = shell_wv.set_bounds(sr);
+                    if let Some(wv) = create_tab_webview(&window, &new_tab, &ua, &paths, proxy.clone(), tr) {
+                        let _ = wv.zoom(zoom as f64 / 100.0);
+                        for (tid, existing) in tab_webviews.iter() {
+                            let _ = existing.set_visible(tid == &new_id);
+                        }
+                        let _ = wv.set_visible(true);
+                        tab_webviews.insert(new_id.clone(), wv);
+                        popup_parents.insert(new_id.clone(), parent_tab_id);
+                    }
+                    window.set_minimized(false);
+                    window.set_focus();
+                    let _ = proxy.send_event(UserEvent::SyncUi);
+                }
+                UserEvent::VerifyPopupLoaded { tab_id, fallback_url } => {
+                    if let Some(wv) = tab_webviews.get(&tab_id) {
+                        let needs_fallback = unsafe {
+                            wv.controller()
+                                .CoreWebView2()
+                                .ok()
+                                .and_then(|c| {
+                                    let mut s_ptr = PWSTR::null();
+                                    c.Source(&mut s_ptr).ok().map(|_| take_pwstr(s_ptr))
+                                })
+                                .map(|src| src.trim().is_empty() || src == "about:blank")
+                                .unwrap_or(false)
+                        };
+                        if needs_fallback {
+                            let _ = wv.load_url(&fallback_url);
+                        }
+                    }
                 }
                 UserEvent::TabWindowCloseRequested(close_tid) => {
                     let parent_opt = popup_parents.remove(&close_tid);
@@ -3985,25 +4230,53 @@ fn main() {
                         }
                         "navigate" => {
                             let input = v["input"].as_str().unwrap_or("");
-                            let (tab_opt, resolved, ua, tr, zoom) = {
+                            let (tab_opt, resolved, ua, sr, tr, zoom, split_id) = {
                                 let mut st = state.lock().unwrap();
                                 let resolved = resolve_input(input, &st.persisted.search_engine);
                                 let tid = st.active_tab_id.clone();
+                                st.overlay = "none".into();
+                                st.menu_open = false;
                                 if let Some(t) = st.tabs.iter_mut().find(|t| t.id == tid) {
                                     t.url = resolved.clone();
                                     t.title = resolved.clone();
+                                    t.is_loading = !resolved.starts_with("parrot://");
+                                    t.is_sleeping = false;
                                 }
                                 let tab_opt = st.tabs.iter().find(|t| t.id == tid).cloned();
-                                let (_, tr, _) = layout_bounds(&window, &st);
+                                let (sr, tr, _) = layout_bounds(&window, &st);
                                 let ua = ua_string(&st.persisted.ua_profile, &resolved, false).to_string();
                                 let zoom = st.persisted.text_zoom;
-                                (tab_opt, resolved, ua, tr, zoom)
+                                (tab_opt, resolved, ua, sr, tr, zoom, st.split_tab_id.clone())
                             };
+                            let _ = shell_wv.set_bounds(sr);
                             if let Some(tab) = tab_opt {
-                                if let Some(wv) = tab_webviews.get(&tab.id) {
+                                let is_internal = resolved == "parrot://settings"
+                                    || resolved == "parrot://newtab"
+                                    || resolved == "parrot://downloads"
+                                    || resolved == "parrot://sari";
+                                if is_internal {
+                                    for (_, existing) in tab_webviews.iter() {
+                                        let _ = existing.set_visible(false);
+                                    }
+                                } else if let Some(wv) = tab_webviews.get(&tab.id) {
+                                    for (tid, existing) in tab_webviews.iter() {
+                                        let vis = tid == &tab.id || split_id.as_deref() == Some(tid.as_str());
+                                        let _ = existing.set_visible(vis);
+                                    }
+                                    let _ = wv.set_bounds(tr);
+                                    unsafe {
+                                        if let Ok(core) = wv.controller().CoreWebView2() {
+                                            let _ = core.Stop();
+                                        }
+                                    }
                                     let _ = wv.load_url(&resolved);
                                 } else if let Some(wv) = create_tab_webview(&window, &tab, &ua, &paths, proxy.clone(), tr) {
                                     let _ = wv.zoom(zoom as f64 / 100.0);
+                                    for (tid, existing) in tab_webviews.iter() {
+                                        let vis = split_id.as_deref() == Some(tid.as_str());
+                                        let _ = existing.set_visible(vis);
+                                    }
+                                    let _ = wv.set_visible(true);
                                     tab_webviews.insert(tab.id, wv);
                                 }
                             }
@@ -5578,6 +5851,35 @@ fn main() {
                                 let _ = p.send_event(UserEvent::SariTtsReady(b64));
                             });
                         }
+                        "sari_transcribe_wav" => {
+                            let wav_b64 = v["wav_b64"].as_str().unwrap_or("").to_string();
+                            let auto_send = v["auto_send"].as_bool().unwrap_or(false);
+                            let include_page = v["include_page"].as_bool().unwrap_or(false);
+                            let study_mode = v["study_mode"].as_bool().unwrap_or(false);
+                            let camera_img = v["camera_image"].as_str().map(|s| s.to_string()).filter(|s| !s.is_empty());
+                            let p = proxy.clone();
+                            std::thread::spawn(move || {
+                                let Some(wav_bytes) = sari_voice::decode_b64(&wav_b64) else {
+                                    if !auto_send {
+                                        let _ = p.send_event(UserEvent::SariDictationReady(String::new()));
+                                    }
+                                    return;
+                                };
+                                let txt = sari_voice::transcribe_sari_wav(&wav_bytes).unwrap_or_default();
+                                if auto_send {
+                                    if !txt.trim().is_empty() {
+                                        let _ = p.send_event(UserEvent::SariVoiceCallUtterance {
+                                            text: txt,
+                                            include_page,
+                                            study_mode,
+                                            camera_img,
+                                        });
+                                    }
+                                } else {
+                                    let _ = p.send_event(UserEvent::SariDictationReady(txt));
+                                }
+                            });
+                        }
                         "fetch_omnibox_suggestions" => {
                             let q = v["q"].as_str().unwrap_or("").trim().to_string();
                             if !q.is_empty() && q.len() <= 120 {
@@ -5821,7 +6123,15 @@ fn main() {
                                             let _ = p_prog.send_event(UserEvent::SariWorkProgress(lbl, steps, eta));
                                         },
                                     );
-                                    let _ = p.send_event(UserEvent::SariReplyReady(res));
+                                    let pre_tts = if voice_mode {
+                                        res.as_ref()
+                                            .ok()
+                                            .and_then(|r| sari_ai::synthesize_sari_voice_mp3(&r.text, &persona))
+                                            .map(|bytes| base64_encode(&bytes))
+                                    } else {
+                                        None
+                                    };
+                                    let _ = p.send_event(UserEvent::SariReplyReady(res, pre_tts));
                                 });
                             }
                         }

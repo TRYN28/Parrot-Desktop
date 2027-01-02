@@ -1,6 +1,6 @@
 [package]
 name = "parrot_desktop"
-version = "2.20.5"
+version = "2.21.0"
 edition = "2021"
 build = "build.rs"
 
@@ -18,6 +18,9 @@ open = "5"
 windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Foundation"] }
 webview2-com = "0.33"
 windows = { version = "0.58", features = ["Win32_Foundation", "Win32_System_WinRT"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
+rustls-pki-types = "1"
+webpki-roots = "0.26"
 
 [build-dependencies]
 winresource = "0.1"
