@@ -551,6 +551,7 @@ fn create_tab_webview_ext(
     let proxy_dl = proxy.clone();
     let ext_script = extensions::build_content_script_bundle(&paths.extensions_dir, &tab.url);
     let native_ab_script = adblock_native::build_native_adblock_js(&load_persisted(&paths.state_file), &tab.url);
+    let streaming_ram_script = ram_optimizer::STREAMING_RAM_OPTIMIZER_JS;
     let saved_y = if restore_scroll_y.is_finite() && restore_scroll_y > 1.0 { restore_scroll_y } else { 0.0 };
     let init_js = format!(
         r#"
@@ -1567,6 +1568,7 @@ fn create_tab_webview_ext(
             }}
           }} catch(e){{}}
         }})();
+        {streaming_ram_script}
         {native_ab_script}
         {ext_script}
         "#
@@ -2818,8 +2820,8 @@ fn main() {
                                     continue;
                                 }
                                 let last_ms = st.tab_last_active_ms.get(id).copied().unwrap_or(0);
-                                // Evict inactive tabs after 4s idle (12s when minimized) for constant O(1) RAM!
-                                let grace_ms = if id == &active_id && is_min { 12_000 } else { 4_000 };
+                                // Evict inactive tabs after 2.5s idle (10s when minimized) for constant O(1) RAM even with 50-60 YouTube tabs!
+                                let grace_ms = if id == &active_id && is_min { 10_000 } else { 2_500 };
                                 if now.saturating_sub(last_ms) >= grace_ms {
                                     evict_ids.push(id.clone());
                                 } else if let Some(wv) = tab_webviews.get(id) {
