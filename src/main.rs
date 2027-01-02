@@ -2768,7 +2768,7 @@ fn main() {
                         if let Some(wv) = tab_webviews.get(&tab_id) {
                             ram_optimizer::set_webview_memory_low(wv);
                         }
-                        ram_optimizer::trim_parrot_tree_working_set_async(wv2_browser_pid, 1600, false);
+                        ram_optimizer::trim_helpers_only_async(wv2_browser_pid);
                     }
                     if changed {
                         let _ = proxy.send_event(UserEvent::SyncUi);
@@ -2848,7 +2848,7 @@ fn main() {
                     if evicted_any || is_min {
                         ram_optimizer::trim_parrot_tree_working_set_async(wv2_browser_pid, 60, false);
                     } else {
-                        ram_optimizer::trim_if_over_budget_async(wv2_browser_pid, 80.0);
+                        ram_optimizer::trim_helpers_only_async(wv2_browser_pid);
                     }
                     if evicted_any || refresh_settings_ui {
                         let _ = proxy.send_event(UserEvent::SyncUi);
