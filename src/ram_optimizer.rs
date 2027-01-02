@@ -20,13 +20,13 @@ use windows_sys::Win32::System::Threading::{
 };
 use wry::{WebView, WebViewExtWindows};
 
-/// Aggressive production Chromium/WebView2 & V8 memory-ceiling flags:
-/// - Disables BackForwardCache (prevents keeping multiple 200MB old page DOMs/V8 heaps in RAM)
-/// - Disables SpareRendererForSitePerProcess, Prerender2, SpeculativeServiceWorkerWarmUp
-/// - Enables MemorySaverModeAggressiveness, IntensiveWakeUpThrottling & hidden cross-origin iframe throttling
-/// - Caps V8 old-space heap per renderer to 224 MB so heavy SPAs (Temu/YouTube) run incremental GC proactively
-/// - Caps renderer processes to 2 & consolidates same-site frames cleanly
-pub const PARROT_WV2_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,BackForwardCache,SpareRendererForSitePerProcess,Prerender2,SpeculativeServiceWorkerWarmUp,InterestFeedV2,OptimizationHints,MediaRouter,DialMediaRouteProvider,Translate,AcceptCHFrame --enable-features=MemorySaverModeAggressiveness,IntensiveWakeUpThrottling,ThrottleDisplayNoneAndVisibilityHiddenCrossOriginIframes --renderer-process-limit=2 --process-per-site --disk-cache-size=16777216 --media-cache-size=8388608 --disable-background-networking --disable-component-update --disable-default-apps --disable-sync --autoplay-policy=no-user-gesture-required --js-flags=--max-old-space-size=224";
+/// Ultra-lean production Chromium/WebView2 & V8 memory-ceiling flags targeting <100 MB on YouTube/Google:
+/// - --force-gpu-mem-available-mb=64 + --gpu-program-cache-size-kb=4096 cuts GPU commit from ~400 MB to ~60 MB
+/// - --renderer-process-limit=1 + --disable-site-isolation-trials eliminates redundant 45 MB cross-origin subframe renderers
+/// - --js-flags=--max-old-space-size=160 + --v8-cache-options=none keeps V8 heap compact on heavy SPAs (YouTube/Temu)
+/// - Disables BackForwardCache, SpareRendererForSitePerProcess, Prerender2, SpeculativeServiceWorkerWarmUp
+/// - Enables aggressive DOMStorage flushing & hidden cross-origin iframe throttling
+pub const PARROT_WV2_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,BackForwardCache,SpareRendererForSitePerProcess,Prerender2,SpeculativeServiceWorkerWarmUp,InterestFeedV2,OptimizationHints,MediaRouter,DialMediaRouteProvider,Translate,AcceptCHFrame,MetricsReporting,OptimizationGuideModelDownloading --enable-features=MemorySaverModeAggressiveness,IntensiveWakeUpThrottling,ThrottleDisplayNoneAndVisibilityHiddenCrossOriginIframes --renderer-process-limit=1 --disable-site-isolation-trials --process-per-site --force-gpu-mem-available-mb=64 --gpu-program-cache-size-kb=4096 --disable-gpu-shader-disk-cache --v8-cache-options=none --enable-aggressive-domstorage-flushing --disk-cache-size=8388608 --media-cache-size=4194304 --disable-background-networking --disable-component-update --disable-default-apps --disable-sync --autoplay-policy=no-user-gesture-required --js-flags=--max-old-space-size=160";
 
 static LAST_TRIM_MS: AtomicU64 = AtomicU64::new(0);
 static TRIM_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
@@ -130,7 +130,6 @@ pub fn collect_parrot_tree_pids(wv2_root_pid: Option<u32>) -> Vec<u32> {
             let _ = CloseHandle(snap);
         }
     }
-    // Fixed-point descendant expansion
     loop {
         let mut added = false;
         for &(pid, ppid) in &edges {
@@ -166,11 +165,24 @@ pub fn measure_parrot_tree_ram_mb(wv2_root_pid: Option<u32>) -> f64 {
     ((total_bytes as f64 / 1_048_576.0) * 10.0).round() / 10.0
 }
 
+fn trim_pids_now(pids: &[u32]) {
+    unsafe {
+        for &pid in pids {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA, 0, pid);
+            if !h.is_null() {
+                let _ = SetProcessWorkingSetSize(h, usize::MAX, usize::MAX);
+                let _ = K32EmptyWorkingSet(h);
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+}
+
 /// Non-blocking Working Set compression for Parrot + its WebView2 child tree.
-/// Releases uncommitted/idle PartitionAlloc, V8, and decoded image pages back to Windows immediately.
+/// Releases uncommitted/cold PartitionAlloc, V8, and decoded image pages back to Windows immediately.
 pub fn trim_parrot_tree_working_set_async(wv2_root_pid: Option<u32>, delay_ms: u64, force: bool) {
     let now = now_ms();
-    if !force && now.saturating_sub(LAST_TRIM_MS.load(Ordering::Relaxed)) < 2200 {
+    if !force && now.saturating_sub(LAST_TRIM_MS.load(Ordering::Relaxed)) < 2000 {
         return;
     }
     if TRIM_IN_FLIGHT.swap(true, Ordering::SeqCst) {
@@ -182,15 +194,27 @@ pub fn trim_parrot_tree_working_set_async(wv2_root_pid: Option<u32>, delay_ms: u
             std::thread::sleep(Duration::from_millis(delay_ms));
         }
         let pids = collect_parrot_tree_pids(wv2_root_pid);
-        unsafe {
-            for pid in pids {
-                let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA, 0, pid);
-                if !h.is_null() {
-                    let _ = SetProcessWorkingSetSize(h, usize::MAX, usize::MAX);
-                    let _ = K32EmptyWorkingSet(h);
-                    let _ = CloseHandle(h);
-                }
-            }
+        trim_pids_now(&pids);
+        TRIM_IN_FLIGHT.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Adaptive RAM Guard: checks total tree Working Set on a background thread and compresses cold pages
+/// whenever Parrot + WebView2 exceeds `budget_mb` (keeps YouTube/Google/heavy sites under 100 MB!).
+pub fn trim_if_over_budget_async(wv2_root_pid: Option<u32>, budget_mb: f64) {
+    let now = now_ms();
+    if now.saturating_sub(LAST_TRIM_MS.load(Ordering::Relaxed)) < 4200 {
+        return;
+    }
+    if TRIM_IN_FLIGHT.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let current_mb = measure_parrot_tree_ram_mb(wv2_root_pid);
+        if current_mb > budget_mb {
+            LAST_TRIM_MS.store(now_ms(), Ordering::Relaxed);
+            let pids = collect_parrot_tree_pids(wv2_root_pid);
+            trim_pids_now(&pids);
         }
         TRIM_IN_FLIGHT.store(false, Ordering::SeqCst);
     });

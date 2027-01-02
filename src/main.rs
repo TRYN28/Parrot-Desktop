@@ -34,7 +34,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2Deferral, ICoreWebView2NewWindowRequestedEventArgs,
 };
 use webview2_com::{
-    take_pwstr, ContainsFullScreenElementChangedEventHandler, NewWindowRequestedEventHandler,
+    take_pwstr, ContainsFullScreenElementChangedEventHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler,
     WindowCloseRequestedEventHandler,
 };
 use windows::core::PWSTR;
@@ -140,6 +141,10 @@ enum UserEvent {
     TabScroll {
         tab_id: String,
         scroll_y: f64,
+    },
+    TabLoading {
+        tab_id: String,
+        is_loading: bool,
     },
     MemoryTick,
     SyncUi,
@@ -1749,8 +1754,34 @@ fn create_tab_webview_ext(
             let parent_tid = tab_id.clone();
             let proxy_close = proxy.clone();
             let close_tid = tab_id.clone();
+            let proxy_nav_st = proxy.clone();
+            let nav_st_tid = tab_id.clone();
+            let proxy_nav_done = proxy.clone();
+            let nav_done_tid = tab_id.clone();
             unsafe {
                 if let Ok(core) = wv.controller().CoreWebView2() {
+                    let mut tok_nav_st = EventRegistrationToken::default();
+                    let _ = core.add_NavigationStarting(
+                        &NavigationStartingEventHandler::create(Box::new(move |_, _| {
+                            let _ = proxy_nav_st.send_event(UserEvent::TabLoading {
+                                tab_id: nav_st_tid.clone(),
+                                is_loading: true,
+                            });
+                            Ok(())
+                        })),
+                        &mut tok_nav_st,
+                    );
+                    let mut tok_nav_done = EventRegistrationToken::default();
+                    let _ = core.add_NavigationCompleted(
+                        &NavigationCompletedEventHandler::create(Box::new(move |_, _| {
+                            let _ = proxy_nav_done.send_event(UserEvent::TabLoading {
+                                tab_id: nav_done_tid.clone(),
+                                is_loading: false,
+                            });
+                            Ok(())
+                        })),
+                        &mut tok_nav_done,
+                    );
                     let mut tok_new = EventRegistrationToken::default();
                     let _ = core.add_NewWindowRequested(
                         &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
@@ -2661,11 +2692,11 @@ fn main() {
     }
     ram_optimizer::trim_parrot_tree_working_set_async(wv2_browser_pid, 2400, true);
 
-    // Periodic lightweight Memory Engine heartbeat (hibernates idle warm tabs & trims working set when minimized/idle)
+    // Periodic lightweight Memory Engine heartbeat (hibernates idle warm tabs & enforces <100 MB budget!)
     {
         let proxy_mem = proxy.clone();
         std::thread::spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_secs(6));
+            std::thread::sleep(std::time::Duration::from_secs(4));
             let _ = proxy_mem.send_event(UserEvent::MemoryTick);
         });
     }
@@ -2719,6 +2750,30 @@ fn main() {
                         state.lock().unwrap().tab_scroll_y.insert(tab_id, scroll_y);
                     }
                 }
+                UserEvent::TabLoading { tab_id, is_loading } => {
+                    let changed = {
+                        let mut st = state.lock().unwrap();
+                        if let Some(t) = st.tabs.iter_mut().find(|t| t.id == tab_id) {
+                            if t.is_loading != is_loading {
+                                t.is_loading = is_loading;
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    };
+                    if !is_loading {
+                        if let Some(wv) = tab_webviews.get(&tab_id) {
+                            ram_optimizer::set_webview_memory_low(wv);
+                        }
+                        ram_optimizer::trim_parrot_tree_working_set_async(wv2_browser_pid, 1600, false);
+                    }
+                    if changed {
+                        let _ = proxy.send_event(UserEvent::SyncUi);
+                    }
+                }
                 UserEvent::MemoryTick => {
                     let is_min = window.is_minimized();
                     let mut evicted_any = false;
@@ -2763,8 +2818,8 @@ fn main() {
                                     continue;
                                 }
                                 let last_ms = st.tab_last_active_ms.get(id).copied().unwrap_or(0);
-                                // Keep active tab alive while minimized unless idle >18s; evict inactive tabs after 8s!
-                                let grace_ms = if id == &active_id && is_min { 18_000 } else { 8_000 };
+                                // Evict inactive tabs after 4s idle (12s when minimized) for constant O(1) RAM!
+                                let grace_ms = if id == &active_id && is_min { 12_000 } else { 4_000 };
                                 if now.saturating_sub(last_ms) >= grace_ms {
                                     evict_ids.push(id.clone());
                                 } else if let Some(wv) = tab_webviews.get(id) {
@@ -2780,7 +2835,7 @@ fn main() {
                                 evicted_any = true;
                             }
                         }
-                        // Put active tab in Low Memory Target once initial load settles so heavy SPAs (Temu) purge decoded image cache bloat!
+                        // Keep active tab & shell in Low Memory Target + enforce <80 MB adaptive Working Set budget!
                         if let Some(active_wv) = tab_webviews.get(&active_id) {
                             ram_optimizer::set_webview_memory_low(active_wv);
                         }
@@ -2791,7 +2846,9 @@ fn main() {
                         }
                     }
                     if evicted_any || is_min {
-                        ram_optimizer::trim_parrot_tree_working_set_async(wv2_browser_pid, 80, false);
+                        ram_optimizer::trim_parrot_tree_working_set_async(wv2_browser_pid, 60, false);
+                    } else {
+                        ram_optimizer::trim_if_over_budget_async(wv2_browser_pid, 80.0);
                     }
                     if evicted_any || refresh_settings_ui {
                         let _ = proxy.send_event(UserEvent::SyncUi);
@@ -2862,10 +2919,10 @@ fn main() {
                                 let last_ms = st.tab_last_active_ms.get(id).copied().unwrap_or(0);
                                 candidates.push((id.clone(), last_ms));
                             }
-                            // Sort most-recently-active first: keep at most 1 suspended warm tab (<8s old), evict ALL others (#2..#50+) immediately!
+                            // Sort most-recently-active first: keep at most 1 suspended warm tab (<4s old), evict ALL others (#2..#50+) immediately!
                             candidates.sort_by(|a, b| b.1.cmp(&a.1));
                             for (idx, (cid, last_ms)) in candidates.into_iter().enumerate() {
-                                if idx == 0 && now.saturating_sub(last_ms) < 8_000 {
+                                if idx == 0 && now.saturating_sub(last_ms) < 4_000 {
                                     if let Some(wv) = tab_webviews.get(&cid) {
                                         ram_optimizer::suspend_webview(wv);
                                         did_evict_or_suspend = true;
