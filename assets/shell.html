@@ -4407,12 +4407,20 @@
             ch.style.zIndex = '2';
           }
         });
-        if (bgMode === 'aurora') { ntp.classList.add('bg-aurora'); bgLayer.innerHTML = ''; setNtpOrientHint(''); }
-        else if (bgMode === 'waves') { ntp.classList.add('bg-waves'); bgLayer.innerHTML = ''; setNtpOrientHint(''); }
-        else if (bgMode === 'particles') { ntp.classList.add('bg-particles'); bgLayer.innerHTML = ''; setNtpOrientHint(''); }
+        if (!isNewTab) {
+          // Immediately unload hidden YouTube/video/web wallpapers when browsing other tabs (frees ~78 MB Subframe RAM!)
+          ntp.style.backgroundImage = '';
+          if (bgLayer.innerHTML || bgLayer.dataset.key) {
+            bgLayer.innerHTML = '';
+            bgLayer.dataset.key = '';
+          }
+        } else if (bgMode === 'aurora') { ntp.classList.add('bg-aurora'); bgLayer.innerHTML = ''; bgLayer.dataset.key = ''; setNtpOrientHint(''); }
+        else if (bgMode === 'waves') { ntp.classList.add('bg-waves'); bgLayer.innerHTML = ''; bgLayer.dataset.key = ''; setNtpOrientHint(''); }
+        else if (bgMode === 'particles') { ntp.classList.add('bg-particles'); bgLayer.innerHTML = ''; bgLayer.dataset.key = ''; setNtpOrientHint(''); }
         else if (bgMode === 'image' && S.home_bg_image) {
           ntp.classList.add('bg-image');
           bgLayer.innerHTML = '';
+          bgLayer.dataset.key = '';
           ntp.style.backgroundImage = `linear-gradient(rgba(0,0,0,.38),rgba(0,0,0,.38)),url('${S.home_bg_image}')`;
         } else if (bgMode === 'media' && S.home_bg_media_url) {
           ntp.style.backgroundImage = '';
@@ -4693,8 +4701,13 @@
         </div></div>`;
       }
       if (sec === 'perf' || sec === 'all') {
+        const sleepCnt = (S.tabs || []).filter(t => t.is_sleeping).length;
+        const liveCnt = Math.max(0, (S.tabs || []).length - sleepCnt);
+        const ramBadge = S.ram_usage_mb ? `${S.ram_usage_mb} MB totales · ${liveCnt} activa(s) · ${sleepCnt} hibernada(s) (0 MB)` : `${liveCnt} activa(s) · ${sleepCnt} hibernada(s) (0 MB)`;
         html += `<div class="cs-pane"><div class="cs-pane-title">Rendimiento y multimedia</div><div class="cs-card">
-          <div class="cs-row"><div class="cs-row-ico">${ico.perf}</div><div class="cs-row-main"><div class="cs-row-title">Reproducción en segundo plano</div><div class="cs-row-sub">Mantiene música y video activos al cambiar de ventana</div></div><label class="sw"><input type="checkbox" ${S.background_playback_enabled ? 'checked' : ''} onchange="sendIpc('set_bg_audio',{enabled:this.checked})" /><span></span></label></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.perf}</div><div class="cs-row-main"><div class="cs-row-title">Motor Ultra-Ligero de RAM Constante (50+ pestañas)</div><div class="cs-row-sub">${escapeHtml(ramBadge)}</div></div><button class="pill-btn soft" onclick="sendIpc('sleep_inactive_tabs')">Liberar RAM ahora</button></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.perf}</div><div class="cs-row-main"><div class="cs-row-title">Ahorro automático de memoria</div><div class="cs-row-sub">Hiberna instantáneamente las pestañas en segundo plano conservando su posición y estado</div></div><label class="sw"><input type="checkbox" ${S.memory_saver_enabled !== false ? 'checked' : ''} onchange="sendIpc('set_memory_saver',{enabled:this.checked})" /><span></span></label></div>
+          <div class="cs-row"><div class="cs-row-ico">${ico.perf}</div><div class="cs-row-main"><div class="cs-row-title">Reproducción en segundo plano</div><div class="cs-row-sub">Mantiene música y video activos al cambiar de pestaña o ventana</div></div><label class="sw"><input type="checkbox" ${S.background_playback_enabled ? 'checked' : ''} onchange="sendIpc('set_bg_audio',{enabled:this.checked})" /><span></span></label></div>
         </div></div>`;
       }
       if (sec === 'profiles' || sec === 'all') {

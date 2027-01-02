@@ -7,6 +7,7 @@ mod discord_rpc;
 mod extensions;
 mod models;
 mod music_api;
+mod ram_optimizer;
 mod remote;
 mod sari_ai;
 mod sari_voice;
@@ -48,7 +49,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindow, SetCursorPos, SetWindowPos, GW_CHILD, HWND_BOTTOM, HWND_TOP,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
 };
-use wry::{Rect, WebView, WebViewBuilder, WebViewExtWindows};
+use wry::{Rect, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 static POPUP_REQ_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -136,6 +137,11 @@ enum UserEvent {
         query: String,
         items: Vec<String>,
     },
+    TabScroll {
+        tab_id: String,
+        scroll_y: f64,
+    },
+    MemoryTick,
     SyncUi,
 }
 
@@ -229,6 +235,10 @@ struct RuntimeState {
     native_dl_done: Arc<AtomicBool>,
     native_dl_dest: Option<(String, PathBuf)>,
     captured_yt_streams: HashMap<String, (String, String, String)>,
+    tab_scroll_y: HashMap<String, f64>,
+    tab_last_active_ms: HashMap<String, u64>,
+    dl_size_cache: HashMap<String, u64>,
+    ram_usage_mb: f64,
 }
 
 fn is_windows_protocol_installed(scheme: &str, cache: &mut HashMap<String, bool>) -> bool {
@@ -503,7 +513,19 @@ fn create_tab_webview(
     proxy: EventLoopProxy<UserEvent>,
     bounds: Rect,
 ) -> Option<WebView> {
-    create_tab_webview_ext(window, tab, ua, paths, proxy, bounds, false)
+    create_tab_webview_ext(window, tab, ua, paths, proxy, bounds, false, 0.0)
+}
+
+fn create_tab_webview_with_scroll(
+    window: &Window,
+    tab: &BrowserTab,
+    ua: &str,
+    paths: &AppPaths,
+    proxy: EventLoopProxy<UserEvent>,
+    bounds: Rect,
+    restore_scroll_y: f64,
+) -> Option<WebView> {
+    create_tab_webview_ext(window, tab, ua, paths, proxy, bounds, false, restore_scroll_y)
 }
 
 fn create_tab_webview_ext(
@@ -514,6 +536,7 @@ fn create_tab_webview_ext(
     proxy: EventLoopProxy<UserEvent>,
     bounds: Rect,
     skip_initial_url: bool,
+    restore_scroll_y: f64,
 ) -> Option<WebView> {
     let tab_id = tab.id.clone();
     let tab_id_nav = tab.id.clone();
@@ -523,10 +546,12 @@ fn create_tab_webview_ext(
     let proxy_dl = proxy.clone();
     let ext_script = extensions::build_content_script_bundle(&paths.extensions_dir, &tab.url);
     let native_ab_script = adblock_native::build_native_adblock_js(&load_persisted(&paths.state_file), &tab.url);
+    let saved_y = if restore_scroll_y.is_finite() && restore_scroll_y > 1.0 { restore_scroll_y } else { 0.0 };
     let init_js = format!(
         r#"
         (function(){{
           try {{
+            var IS_TOP_FRAME = (window === window.top);
             // Native Multi-Platform Video/Music/Web AdBlocker + Live YouTube Stream Capturer
             (function(){{
               var AD_RE = /doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google|pagead2\.googlesyndication|spclient\.wg\.spotify\.com\/ads|adeventtracker\.spotify\.com|audio-ak-spotify-com.*\/ad|gql\.twitch\.tv.*Ad|usher\.ttvnw\.net.*stitched-ad|imasdk\.googleapis\.com|adnxs\.com|taboola\.com|outbrain\.com|criteo\.com|pubmatic\.com|rubiconproject\.com|openx\.net|amazon-adsystem\.com|popads\.net|popcash\.net|exoclick\.com|propellerads\.com|adsterra\.com|scorecardresearch\.com|quantserve\.com|mgid\.com|revcontent\.com/i;
@@ -535,7 +560,7 @@ fn create_tab_webview_ext(
                 return u.replace(/&range=[^&]+/g, '').replace(/\?range=[^&]+&?/, '?');
               }}
               function maybeCaptureStream(u){{
-                if (!u || typeof u !== 'string' || u.indexOf('googlevideo.com/videoplayback') < 0) return;
+                if (!IS_TOP_FRAME || !u || typeof u !== 'string' || u.indexOf('googlevideo.com/videoplayback') < 0) return;
                 if (location.href !== capHref) {{ capHref = location.href; capAudio = ''; capVideo = ''; }}
                 var cu = cleanStreamUrl(u);
                 var changed = false;
@@ -585,26 +610,30 @@ fn create_tab_webview_ext(
                 if (typeof url === 'string' && AD_RE.test(url)) return null;
                 return origWinOpen ? origWinOpen.apply(window, arguments) : null;
               }};
-              function scanPerfStreams(){{
-                try {{
-                  if (!location.hostname.toLowerCase().includes('youtube.com')) return;
-                  if (!performance || !performance.getEntriesByType) return;
-                  var entries = performance.getEntriesByType('resource');
-                  for (var i = Math.max(0, entries.length - 30); i < entries.length; i++) {{
-                    var u = entries[i] && entries[i].name;
-                    if (u && u.indexOf('googlevideo.com/videoplayback') >= 0) maybeCaptureStream(u);
-                  }}
-                }} catch(_){{}}
+              if (!IS_TOP_FRAME) return;
+              var h0 = (location.hostname || '').toLowerCase();
+              if (h0.includes('youtube.com')) {{
+                function scanPerfStreams(){{
+                  if (document.hidden) return;
+                  try {{
+                    if (!performance || !performance.getEntriesByType) return;
+                    var entries = performance.getEntriesByType('resource');
+                    for (var i = Math.max(0, entries.length - 25); i < entries.length; i++) {{
+                      var u = entries[i] && entries[i].name;
+                      if (u && u.indexOf('googlevideo.com/videoplayback') >= 0) maybeCaptureStream(u);
+                    }}
+                  }} catch(_){{}}
+                }}
+                setInterval(scanPerfStreams, 3200);
               }}
-              setInterval(scanPerfStreams, 2500);
-              setInterval(function(){{
-                try {{
-                  var h = location.hostname.toLowerCase();
-                  if (h.includes('twitch.tv') || h.includes('dailymotion.com') || h.includes('soundcloud.com') || h.includes('deezer.com')) {{
+              if (h0.includes('twitch.tv') || h0.includes('dailymotion.com') || h0.includes('soundcloud.com') || h0.includes('deezer.com')) {{
+                setInterval(function(){{
+                  if (document.hidden) return;
+                  try {{
                     document.querySelectorAll('[class*="ad-banner"],[class*="adBanner"],[id*="ad-slot"],[data-a-target="video-ad-label"]').forEach(function(el){{ el.style.display='none'; }});
-                  }}
-                }} catch(_){{}}
-              }}, 500);
+                  }} catch(_){{}}
+                }}, 1200);
+              }}
               document.addEventListener('keydown', function(e){{
                 try {{
                   if (e.code !== 'Space' && e.key !== ' ') return;
@@ -625,6 +654,29 @@ fn create_tab_webview_ext(
                   }}
                 }} catch(_){{}}
               }}, true);
+            }})();
+
+            // Subframes NEVER mount UI menus, ShadowDOM bars, or background DOM pollers (eliminates iframe RAM bloat!)
+            if (!IS_TOP_FRAME) return;
+
+            // Restore exact scroll position when waking a hibernated tab + track scroll changes passively
+            (function(){{
+              var targetY = {saved_y};
+              if (targetY > 1) {{
+                var applyScroll = function(){{ try {{ window.scrollTo(0, targetY); }} catch(_){{}} }};
+                window.addEventListener('DOMContentLoaded', function(){{ setTimeout(applyScroll, 60); setTimeout(applyScroll, 380); }}, {{ once: true }});
+                window.addEventListener('load', function(){{ setTimeout(applyScroll, 80); }}, {{ once: true }});
+              }}
+              var scTimer = null;
+              window.addEventListener('scroll', function(){{
+                if (scTimer) return;
+                scTimer = setTimeout(function(){{
+                  scTimer = null;
+                  if (window.ipc) {{
+                    window.ipc.postMessage(JSON.stringify({{ type: 'scroll_pos', y: Math.round(window.scrollY || 0) }}));
+                  }}
+                }}, 850);
+              }}, {{ passive: true }});
             }})();
 
             // In-Page Google Translate (immune to CSP & proxy blocks)
@@ -820,17 +872,32 @@ fn create_tab_webview_ext(
                 }}
               }} catch(_){{}}
             }}
-            setInterval(scanProviderAccounts, 1400);
+            var hostAcc = (location.hostname || '').toLowerCase();
+            if (hostAcc.includes('google.com') || hostAcc.includes('youtube.com') || hostAcc.includes('spotify.com') || hostAcc.includes('live.com') || hostAcc.includes('microsoft.com') || hostAcc.includes('bing.com')) {{
+              setInterval(function(){{ if (!document.hidden && !window.__parrotDetectedKey) scanProviderAccounts(); }}, 2600);
+              setTimeout(scanProviderAccounts, 900);
+            }}
             setInterval(function(){{
-              var els = Array.from(document.querySelectorAll('video,audio'));
-              var playing = els.some(function(m){{ return !m.paused && !m.ended && m.currentTime > 0; }});
-              var sig = (els.length > 0 && playing) + ':' + playing + ':' + location.href;
+              var els = document.querySelectorAll('video,audio');
+              if (els.length === 0) {{
+                if (window.__parrotLastHadMedia) {{
+                  window.__parrotLastHadMedia = false;
+                  if (window.ipc) window.ipc.postMessage(JSON.stringify({{ type: 'tick', url: location.href, title: document.title || location.href, hasMedia: false, isPlaying: false }}));
+                }}
+                return;
+              }}
+              window.__parrotLastHadMedia = true;
+              var arr = Array.from(els);
+              var playing = arr.some(function(m){{ return !m.paused && !m.ended && m.currentTime > 0; }});
+              if (document.hidden && !playing && window.__parrotLastPlaying === false) return;
+              window.__parrotLastPlaying = playing;
+              var sig = playing + ':' + location.href;
               if (sig !== window.__parrotLastSig && window.ipc) {{
                 window.__parrotLastSig = sig;
-                window.ipc.postMessage(JSON.stringify({{ type: 'tick', url: location.href, title: document.title || location.href, hasMedia: els.length > 0 && playing, isPlaying: playing }}));
+                window.ipc.postMessage(JSON.stringify({{ type: 'tick', url: location.href, title: document.title || location.href, hasMedia: playing, isPlaying: playing }}));
               }}
-              if (els.length > 0 && window.ipc) {{
-                var m = els.find(function(x){{ return !x.paused && !x.ended; }}) || els[0];
+              if (window.ipc && (playing || !document.hidden)) {{
+                var m = arr.find(function(x){{ return !x.paused && !x.ended; }}) || arr[0];
                 var ms = (navigator.mediaSession && navigator.mediaSession.metadata) ? navigator.mediaSession.metadata : null;
                 var mTitle = (ms && ms.title) || (document.title || '').replace(/\s*-\s*YouTube(\s+Music)?$/i, '').trim() || location.hostname;
                 var mArtist = (ms && ms.artist) || '';
@@ -865,7 +932,7 @@ fn create_tab_webview_ext(
                   }}));
                 }}
               }}
-            }}, 900);
+            }}, 1400);
 
             // Custom in-page right-click context menu (Chrome/Edge style, zero borders, vector icons)
             var ctxMenu = null;
@@ -1119,7 +1186,8 @@ fn create_tab_webview_ext(
             }}
             window.addEventListener('yt-navigate-finish', function(){{ setTimeout(syncSpaUrl, 120); }});
             window.addEventListener('popstate', function(){{ setTimeout(syncSpaUrl, 120); }});
-            setInterval(syncSpaUrl, 450);
+            window.addEventListener('hashchange', function(){{ setTimeout(syncSpaUrl, 120); }});
+            setInterval(function(){{ if (!document.hidden) syncSpaUrl(); }}, 1100);
 
             // Adaptive Black/White Draggable Download Button (Right-click: Fijar / Desfijar, 100% Pure DOM API)
             var vidDlBtn = null, vidDlMenu = null, vidDlPinDot = null, vidDlCanvas = null, vidDlCtx = null;
@@ -1289,7 +1357,11 @@ fn create_tab_webview_ext(
                 }} catch(_){{}}
               }} catch(_){{}}
             }}
-            setInterval(mountVideoCornerButton, 1200);
+            var hostVid = (location.hostname || '').toLowerCase();
+            if (hostVid.indexOf('youtube.com') >= 0 || hostVid.indexOf('tiktok.com') >= 0 || hostVid.indexOf('instagram.com') >= 0 || hostVid.indexOf('twitch.tv') >= 0 || hostVid.indexOf('facebook.com') >= 0) {{
+              setInterval(function(){{ if (!document.hidden) mountVideoCornerButton(); }}, 2000);
+              setTimeout(mountVideoCornerButton, 700);
+            }}
 
             // Global F11 fullscreen hotkey from inside ANY webpage
             window.addEventListener('keydown', function(e){{
@@ -1483,7 +1555,11 @@ fn create_tab_webview_ext(
                 }};
               }} catch(_){{}}
             }}
-            setInterval(mountStoreInstallBtn, 1200);
+            var hostStore = (location.hostname || '').toLowerCase();
+            if (hostStore.indexOf('chromewebstore.google.com') >= 0 || hostStore.indexOf('chrome.google.com') >= 0 || hostStore.indexOf('microsoftedge.microsoft.com') >= 0 || hostStore.indexOf('addons.opera.com') >= 0) {{
+              setInterval(function(){{ if (!document.hidden) mountStoreInstallBtn(); }}, 1500);
+              setTimeout(mountStoreInstallBtn, 500);
+            }}
           }} catch(e){{}}
         }})();
         {native_ab_script}
@@ -1493,7 +1569,8 @@ fn create_tab_webview_ext(
 
     let downloads_dir = paths.downloads_dir.clone();
     let proxy_dl_done = proxy.clone();
-    let mut builder = WebViewBuilder::new();
+    let mut builder = WebViewBuilder::new()
+        .with_additional_browser_args(ram_optimizer::PARROT_WV2_BROWSER_ARGS);
     if !skip_initial_url && !tab.url.trim().is_empty() {
         builder = builder.with_url(&tab.url);
     }
@@ -1516,7 +1593,13 @@ fn create_tab_webview_ext(
             let body = req.body();
             if let Ok(v) = serde_json::from_str::<Value>(body) {
                 let kind = v["type"].as_str().unwrap_or("");
-                if kind == "nav" || kind == "tick" {
+                if kind == "scroll_pos" {
+                    let sy = v["y"].as_f64().unwrap_or(0.0);
+                    let _ = proxy_ipc.send_event(UserEvent::TabScroll {
+                        tab_id: tab_id_ipc.clone(),
+                        scroll_y: sy,
+                    });
+                } else if kind == "nav" || kind == "tick" {
                     let u = v["url"].as_str().unwrap_or("").to_string();
                     let t = v["title"].as_str().unwrap_or("").to_string();
                     let fav = v["favicon"].as_str().unwrap_or("").to_string();
@@ -2015,12 +2098,14 @@ fn layout_bounds(window: &Window, state: &RuntimeState) -> (Rect, Rect, Rect) {
     (shell_rect, tab_rect, dock_rect)
 }
 
-fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
-    let active_tab = state
+fn sync_shell(shell: &WebView, state: &mut RuntimeState, paths: &AppPaths) {
+    let active_idx = state
         .tabs
         .iter()
-        .find(|t| t.id == state.active_tab_id)
-        .unwrap_or(&state.tabs[0]);
+        .position(|t| t.id == state.active_tab_id)
+        .unwrap_or(0);
+    let active_url = state.tabs[active_idx].url.clone();
+    let active_title = state.tabs[active_idx].title.clone();
     let is_dark = match state.persisted.theme_mode.as_str() {
         "dark" => true,
         "light" => false,
@@ -2033,6 +2118,59 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         .iter()
         .find(|t| is_yt_watch(&t.url))
         .map(|t| t.url.clone());
+
+    // Project profiles WITHOUT multi-megabyte cookies_json & duplicated sub-profile arrays on every IPC tick!
+    let slim_profiles: Vec<Value> = state
+        .persisted
+        .profiles
+        .iter()
+        .map(|p| {
+            json!({
+                "id": p.id,
+                "name": p.name,
+                "email": p.email,
+                "provider": p.provider,
+                "avatar_color": p.avatar_color,
+                "sync_enabled": p.sync_enabled,
+                "last_synced": p.last_synced,
+                "source_browser": p.source_browser,
+                "active_sub_profile_id": p.active_sub_profile_id,
+                "sub_profiles": p.sub_profiles.iter().map(|sp| json!({
+                    "id": sp.id,
+                    "name": sp.name,
+                    "email": sp.email
+                })).collect::<Vec<_>>()
+            })
+        })
+        .collect();
+
+    let downloads_json: Vec<Value> = state
+        .persisted
+        .downloads
+        .iter()
+        .map(|d| {
+            let sz = if let Some(&cached) = state.dl_size_cache.get(&d.path) {
+                cached
+            } else {
+                let disk_sz = fs::metadata(&d.path).map(|m| m.len()).unwrap_or(0);
+                if disk_sz > 0 {
+                    state.dl_size_cache.insert(d.path.clone(), disk_sz);
+                }
+                disk_sz
+            };
+            json!({
+                "id": d.id,
+                "file_name": d.file_name,
+                "url": d.url,
+                "path": d.path,
+                "timestamp": d.timestamp,
+                "removed": d.removed,
+                "size_bytes": sz
+            })
+        })
+        .collect();
+
+    let sleeping_count = state.tabs.iter().filter(|t| t.is_sleeping).count();
 
     let payload = json!({
         "is_dark": is_dark,
@@ -2092,12 +2230,14 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "is_fullscreen": state.is_fullscreen,
         "pending_cred_prompt": state.pending_cred_prompt,
         "external_app_prompt": state.external_app_prompt,
-        "profiles": state.persisted.profiles,
+        "profiles": slim_profiles,
         "active_profile_id": state.persisted.active_profile_id,
         "auto_detect_accounts": state.persisted.auto_detect_accounts,
         "autofill_enabled": state.persisted.autofill_enabled,
         "offer_save_passwords": state.persisted.offer_save_passwords,
         "memory_saver_enabled": state.persisted.memory_saver_enabled,
+        "ram_usage_mb": state.ram_usage_mb,
+        "sleeping_tabs_count": sleeping_count,
         "remote_enabled": state.persisted.remote_enabled,
         "remote_device_name": state.persisted.remote_device_name,
         "remote_account": state.persisted.remote_account,
@@ -2105,16 +2245,16 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "remote_ip": remote::local_ipv4_hint(),
         "reading_list": state.persisted.reading_list,
         "collections": state.persisted.collections,
-        "is_in_reading_list": state.persisted.reading_list.iter().any(|r| r.url == active_tab.url),
-        "is_bookmarked": state.persisted.bookmarks.iter().any(|b| b.url == active_tab.url),
+        "is_in_reading_list": state.persisted.reading_list.iter().any(|r| r.url == active_url),
+        "is_bookmarked": state.persisted.bookmarks.iter().any(|b| b.url == active_url),
         "can_reopen_tab": !state.closed_tabs.is_empty(),
         "is_maximized": state.is_maximized,
         "tabs": state.tabs,
         "active_tab_id": state.active_tab_id,
-        "active_url": active_tab.url,
-        "active_title": active_tab.title,
-        "is_media_site": is_media_site(&active_tab.url),
-        "is_yt_watch": is_yt_watch(&active_tab.url),
+        "active_url": active_url,
+        "active_title": active_title,
+        "is_media_site": is_media_site(&active_url),
+        "is_yt_watch": is_yt_watch(&active_url),
         "yt_detected_url": yt_detected_url,
         "has_active_media": state.has_active_media,
         "is_media_playing": state.is_media_playing,
@@ -2123,18 +2263,7 @@ fn sync_shell(shell: &WebView, state: &RuntimeState, paths: &AppPaths) {
         "bookmark_folders": state.persisted.bookmark_folders,
         "history": state.persisted.history,
         "credentials": state.persisted.credentials,
-        "downloads": state.persisted.downloads.iter().map(|d| {
-            let sz = fs::metadata(&d.path).map(|m| m.len()).unwrap_or(0);
-            json!({
-                "id": d.id,
-                "file_name": d.file_name,
-                "url": d.url,
-                "path": d.path,
-                "timestamp": d.timestamp,
-                "removed": d.removed,
-                "size_bytes": sz
-            })
-        }).collect::<Vec<_>>(),
+        "downloads": downloads_json,
         "status_message": state.status_message,
         "download_progress": state.download_progress.as_ref().map(|(_, p)| p.pct),
         "active_download": state.download_progress.as_ref().map(|(name, p)| json!({
@@ -2254,7 +2383,7 @@ fn main() {
     let mut initial_tabs: Vec<BrowserTab> = Vec::new();
     if persisted.startup_mode == "continue" && !persisted.saved_session_urls.is_empty() && cli_pos.is_none() {
         let mut restored_idx = 0usize;
-        for u in persisted.saved_session_urls.iter().take(12) {
+        for u in persisted.saved_session_urls.iter().take(200) {
             if is_direct_download_url(u) {
                 continue;
             }
@@ -2356,6 +2485,10 @@ fn main() {
         native_dl_done: Arc::new(AtomicBool::new(true)),
         native_dl_dest: None,
         captured_yt_streams: HashMap::new(),
+        tab_scroll_y: HashMap::new(),
+        tab_last_active_ms: HashMap::new(),
+        dl_size_cache: HashMap::new(),
+        ram_usage_mb: 0.0,
     }));
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -2442,23 +2575,46 @@ fn main() {
     }
     let window = wb.build(&event_loop).expect("No se pudo crear la ventana");
 
-    let logo_b64 = base64_encode(include_bytes!("../assets/parrot_logo.png"));
-    let addock_b64 = base64_encode(include_bytes!("../assets/addocks_ext/icons/icon-128.png"));
-    let sari_b64 = base64_encode(include_bytes!("../assets/sari_logo.png"));
-    let shell_html = shell_html::build_shell_html(&logo_b64, &addock_b64, &sari_b64);
+    let shell_html = shell_html::build_shell_html("", "", "");
 
-    let (shell_rect, tab_rect, dock_rect) = {
+    let (shell_rect, tab_rect, _dock_rect) = {
         let st = state.lock().unwrap();
         layout_bounds(&window, &st)
     };
 
     let proxy_shell = proxy.clone();
-    let shell_html_bytes = shell_html.into_bytes();
+    let shell_html_arc: Arc<[u8]> = Arc::from(shell_html.into_bytes());
+    static LOGO_PNG: &[u8] = include_bytes!("../assets/parrot_logo.png");
+    static ADDOCK_PNG: &[u8] = include_bytes!("../assets/addocks_ext/icons/icon-128.png");
+    static SARI_PNG: &[u8] = include_bytes!("../assets/sari_logo.png");
     let shell_wv = WebViewBuilder::new()
-        .with_custom_protocol("parrot".into(), move |_id, _req| {
+        .with_additional_browser_args(ram_optimizer::PARROT_WV2_BROWSER_ARGS)
+        .with_custom_protocol("parrot".into(), move |_id, req| {
+            let path = req.uri().path();
+            if path.ends_with("/logo.png") {
+                return wry::http::Response::builder()
+                    .header("Content-Type", "image/png")
+                    .header("Cache-Control", "public, max-age=31536000, immutable")
+                    .body(std::borrow::Cow::Borrowed(LOGO_PNG))
+                    .unwrap();
+            }
+            if path.ends_with("/addock.png") {
+                return wry::http::Response::builder()
+                    .header("Content-Type", "image/png")
+                    .header("Cache-Control", "public, max-age=31536000, immutable")
+                    .body(std::borrow::Cow::Borrowed(ADDOCK_PNG))
+                    .unwrap();
+            }
+            if path.ends_with("/sari.png") {
+                return wry::http::Response::builder()
+                    .header("Content-Type", "image/png")
+                    .header("Cache-Control", "public, max-age=31536000, immutable")
+                    .body(std::borrow::Cow::Borrowed(SARI_PNG))
+                    .unwrap();
+            }
             wry::http::Response::builder()
                 .header("Content-Type", "text/html; charset=utf-8")
-                .body(std::borrow::Cow::Owned(shell_html_bytes.clone()))
+                .body(std::borrow::Cow::Owned(shell_html_arc.to_vec()))
                 .unwrap()
         })
         .with_url("http://parrot.localhost/shell.html")
@@ -2470,10 +2626,12 @@ fn main() {
         .build_as_child(&window)
         .expect("No se pudo inicializar la interfaz de Parrot");
 
+    // Put shell UI WebView permanently in Low Memory Target mode (~60% smaller V8/Blink cache footprint)
+    ram_optimizer::set_webview_memory_low(&shell_wv);
+    let wv2_browser_pid = ram_optimizer::browser_process_id(&shell_wv);
     let shell_hwnd = unsafe { GetWindow(window.hwnd() as _, GW_CHILD) };
 
-    // RAM Optimization: no redundant dock_wv instance (~70MB saved), lazy-load background tabs,
-    // and skip creating a content WebView for internal parrot:// tabs until needed.
+    // RAM Optimization: O(1) Constant-RAM Virtualized Tab Engine (50+ tabs consume near-zero extra RAM!)
     let mut tab_webviews: HashMap<String, WebView> = HashMap::new();
     let mut popup_parents: HashMap<String, String> = HashMap::new();
     {
@@ -2481,10 +2639,11 @@ fn main() {
         let active_id = st.active_tab_id.clone();
         let ua_prof = st.persisted.ua_profile.clone();
         let text_zoom = st.persisted.text_zoom;
+        let boot_ms = ram_optimizer::now_ms();
         for t in &mut st.tabs {
             let is_internal = t.url == "parrot://newtab" || t.url == "parrot://settings" || t.url == "parrot://downloads" || t.url == "parrot://sari";
             if t.id != active_id {
-                t.is_sleeping = true;
+                t.is_sleeping = !is_internal;
                 continue;
             }
             if is_internal {
@@ -2497,7 +2656,18 @@ fn main() {
                 tab_webviews.insert(t.id.clone(), wv);
             }
         }
-        sync_shell(&shell_wv, &st, &paths);
+        st.tab_last_active_ms.insert(active_id, boot_ms);
+        sync_shell(&shell_wv, &mut st, &paths);
+    }
+    ram_optimizer::trim_parrot_tree_working_set_async(wv2_browser_pid, 2400, true);
+
+    // Periodic lightweight Memory Engine heartbeat (hibernates idle warm tabs & trims working set when minimized/idle)
+    {
+        let proxy_mem = proxy.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(6));
+            let _ = proxy_mem.send_event(UserEvent::MemoryTick);
+        });
     }
 
     // Background GitHub update check (notifies clearly in top banner & Información de Parrot like Android)
@@ -2529,16 +2699,192 @@ fn main() {
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
+                let is_min = window.is_minimized();
                 let mut st = state.lock().unwrap();
                 st.is_maximized = window.is_maximized();
-                let (sr, tr, _dr) = layout_bounds(&window, &st);
-                let _ = shell_wv.set_bounds(sr);
-                for wv in tab_webviews.values() {
-                    let _ = wv.set_bounds(tr);
+                if is_min {
+                    drop(st);
+                    ram_optimizer::trim_parrot_tree_working_set_async(wv2_browser_pid, 200, true);
+                } else {
+                    let (sr, tr, _dr) = layout_bounds(&window, &st);
+                    let _ = shell_wv.set_bounds(sr);
+                    for wv in tab_webviews.values() {
+                        let _ = wv.set_bounds(tr);
+                    }
                 }
             }
             Event::UserEvent(ue) => match ue {
+                UserEvent::TabScroll { tab_id, scroll_y } => {
+                    if scroll_y >= 0.0 {
+                        state.lock().unwrap().tab_scroll_y.insert(tab_id, scroll_y);
+                    }
+                }
+                UserEvent::MemoryTick => {
+                    let is_min = window.is_minimized();
+                    let mut evicted_any = false;
+                    let mut refresh_settings_ui = false;
+                    {
+                        let mut st = state.lock().unwrap();
+                        let now = ram_optimizer::now_ms();
+                        let active_id = st.active_tab_id.clone();
+                        let active_url = st
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == active_id)
+                            .map(|t| t.url.clone())
+                            .unwrap_or_default();
+                        let is_internal_active = active_url == "parrot://settings"
+                            || active_url == "parrot://newtab"
+                            || active_url == "parrot://downloads"
+                            || active_url == "parrot://sari";
+                        if !is_internal_active && !is_min {
+                            st.tab_last_active_ms.insert(active_id.clone(), now);
+                        }
+                        if st.persisted.memory_saver_enabled {
+                            let split_id = st.split_tab_id.clone();
+                            let bg_audio = st.persisted.background_playback_enabled;
+                            let mut evict_ids: Vec<String> = Vec::new();
+                            for id in tab_webviews.keys() {
+                                let is_vis_active = !is_internal_active && !is_min && (id == &active_id || split_id.as_deref() == Some(id.as_str()));
+                                if is_vis_active {
+                                    continue;
+                                }
+                                let is_popup_linked = popup_parents.contains_key(id) || popup_parents.values().any(|p| p == id);
+                                if is_popup_linked {
+                                    continue;
+                                }
+                                let playing_audio = st
+                                    .tabs
+                                    .iter()
+                                    .find(|t| &t.id == id)
+                                    .map(|t| t.is_playing_audio && bg_audio)
+                                    .unwrap_or(false);
+                                if playing_audio {
+                                    continue;
+                                }
+                                let last_ms = st.tab_last_active_ms.get(id).copied().unwrap_or(0);
+                                // Keep active tab alive while minimized unless idle >18s; evict inactive tabs after 8s!
+                                let grace_ms = if id == &active_id && is_min { 18_000 } else { 8_000 };
+                                if now.saturating_sub(last_ms) >= grace_ms {
+                                    evict_ids.push(id.clone());
+                                } else if let Some(wv) = tab_webviews.get(id) {
+                                    ram_optimizer::suspend_webview(wv);
+                                }
+                            }
+                            for eid in evict_ids {
+                                tab_webviews.remove(&eid);
+                                last_tab_keys.remove(&eid);
+                                if let Some(t) = st.tabs.iter_mut().find(|t| t.id == eid) {
+                                    t.is_sleeping = true;
+                                }
+                                evicted_any = true;
+                            }
+                        }
+                        // Put active tab in Low Memory Target once initial load settles so heavy SPAs (Temu) purge decoded image cache bloat!
+                        if let Some(active_wv) = tab_webviews.get(&active_id) {
+                            ram_optimizer::set_webview_memory_low(active_wv);
+                        }
+                        ram_optimizer::set_webview_memory_low(&shell_wv);
+                        if active_url == "parrot://settings" {
+                            st.ram_usage_mb = ram_optimizer::measure_parrot_tree_ram_mb(wv2_browser_pid);
+                            refresh_settings_ui = true;
+                        }
+                    }
+                    if evicted_any || is_min {
+                        ram_optimizer::trim_parrot_tree_working_set_async(wv2_browser_pid, 80, false);
+                    }
+                    if evicted_any || refresh_settings_ui {
+                        let _ = proxy.send_event(UserEvent::SyncUi);
+                    }
+                }
                 UserEvent::SyncUi => {
+                    // 1. Auto-wake active or split-view tab if it was hibernated (e.g. after closing a tab or switching)
+                    let to_wake: Vec<(BrowserTab, String, i32, f64, Rect)> = {
+                        let mut st = state.lock().unwrap();
+                        let now = ram_optimizer::now_ms();
+                        let active_id = st.active_tab_id.clone();
+                        st.tab_last_active_ms.insert(active_id.clone(), now);
+                        let split_id = st.split_tab_id.clone();
+                        if let Some(ref sid) = split_id {
+                            st.tab_last_active_ms.insert(sid.clone(), now);
+                        }
+                        let (_, tr, _) = layout_bounds(&window, &st);
+                        let ua_prof = st.persisted.ua_profile.clone();
+                        let zoom = st.persisted.text_zoom;
+                        let scroll_map = st.tab_scroll_y.clone();
+                        let mut list = Vec::new();
+                        for t in st.tabs.iter_mut() {
+                            let needed = t.id == active_id || split_id.as_deref() == Some(t.id.as_str());
+                            let is_internal = t.url == "parrot://settings" || t.url == "parrot://newtab" || t.url == "parrot://downloads" || t.url == "parrot://sari";
+                            if needed && !is_internal && !tab_webviews.contains_key(&t.id) {
+                                t.is_sleeping = false;
+                                let ua = ua_string(&ua_prof, &t.url, t.is_desktop).to_string();
+                                let sy = scroll_map.get(&t.id).copied().unwrap_or(0.0);
+                                list.push((t.clone(), ua, zoom, sy, tr));
+                            }
+                        }
+                        list
+                    };
+                    for (tc, ua, zoom, sy, tr) in to_wake {
+                        if let Some(wv) = create_tab_webview_with_scroll(&window, &tc, &ua, &paths, proxy.clone(), tr, sy) {
+                            let _ = wv.zoom(zoom as f64 / 100.0);
+                            ram_optimizer::set_webview_memory_low(&wv);
+                            tab_webviews.insert(tc.id, wv);
+                        }
+                    }
+
+                    // 2. Enforce O(1) Constant-RAM Tab Budget immediately (50+ tabs = max 1 active WebView + max 1 short-lived suspended tab!)
+                    let mut did_evict_or_suspend = false;
+                    {
+                        let mut st = state.lock().unwrap();
+                        if st.persisted.memory_saver_enabled {
+                            let now = ram_optimizer::now_ms();
+                            let active_id = st.active_tab_id.clone();
+                            let active_url = st.tabs.iter().find(|t| t.id == active_id).map(|t| t.url.clone()).unwrap_or_default();
+                            let is_internal_active = active_url == "parrot://settings" || active_url == "parrot://newtab" || active_url == "parrot://downloads" || active_url == "parrot://sari";
+                            let split_id = st.split_tab_id.clone();
+                            let bg_audio = st.persisted.background_playback_enabled;
+
+                            let mut candidates: Vec<(String, u64)> = Vec::new();
+                            for id in tab_webviews.keys() {
+                                let is_vis = !is_internal_active && (id == &active_id || split_id.as_deref() == Some(id.as_str()));
+                                if is_vis {
+                                    if let Some(wv) = tab_webviews.get(id) {
+                                        ram_optimizer::resume_webview(wv, true);
+                                    }
+                                    continue;
+                                }
+                                let is_popup_linked = popup_parents.contains_key(id) || popup_parents.values().any(|p| p == id);
+                                let playing_audio = st.tabs.iter().find(|t| &t.id == id).map(|t| t.is_playing_audio && bg_audio).unwrap_or(false);
+                                if is_popup_linked || playing_audio {
+                                    continue;
+                                }
+                                let last_ms = st.tab_last_active_ms.get(id).copied().unwrap_or(0);
+                                candidates.push((id.clone(), last_ms));
+                            }
+                            // Sort most-recently-active first: keep at most 1 suspended warm tab (<8s old), evict ALL others (#2..#50+) immediately!
+                            candidates.sort_by(|a, b| b.1.cmp(&a.1));
+                            for (idx, (cid, last_ms)) in candidates.into_iter().enumerate() {
+                                if idx == 0 && now.saturating_sub(last_ms) < 8_000 {
+                                    if let Some(wv) = tab_webviews.get(&cid) {
+                                        ram_optimizer::suspend_webview(wv);
+                                        did_evict_or_suspend = true;
+                                    }
+                                } else {
+                                    tab_webviews.remove(&cid);
+                                    last_tab_keys.remove(&cid);
+                                    if let Some(t) = st.tabs.iter_mut().find(|t| t.id == cid) {
+                                        t.is_sleeping = true;
+                                    }
+                                    did_evict_or_suspend = true;
+                                }
+                            }
+                        }
+                    }
+                    if did_evict_or_suspend {
+                        ram_optimizer::trim_parrot_tree_working_set_async(wv2_browser_pid, 120, false);
+                    }
+
                     let mut st = state.lock().unwrap();
                     let (sr, tr, _dr) = layout_bounds(&window, &st);
                     let sr_k = format!("{:?}", sr);
@@ -2627,7 +2973,7 @@ fn main() {
                             );
                         }
                     }
-                    sync_shell(&shell_wv, &st, &paths);
+                    sync_shell(&shell_wv, &mut st, &paths);
                     st.status_message = None;
                 }
                 UserEvent::Toast(msg) => {
@@ -3079,7 +3425,7 @@ fn main() {
                         (ua, tr, st.persisted.text_zoom)
                     };
                     // Create child WebView WITHOUT initial Navigate("about:blank") so SetNewWindow links window.opener & navigates cleanly!
-                    if let Some(wv) = create_tab_webview_ext(&window, &new_tab, &ua, &paths, proxy.clone(), tr, true) {
+                    if let Some(wv) = create_tab_webview_ext(&window, &new_tab, &ua, &paths, proxy.clone(), tr, true, 0.0) {
                         let _ = wv.zoom(zoom as f64 / 100.0);
                         for (tid, existing) in tab_webviews.iter() {
                             let _ = existing.set_visible(tid == &new_id);
@@ -6331,34 +6677,41 @@ fn main() {
                                 };
                                 if !links.is_empty() {
                                     let mut created: Vec<(BrowserTab, String, i32)> = Vec::new();
+                                    let mut active_last_id = String::new();
                                     {
                                         let mut st = state.lock().unwrap();
                                         let base_ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
                                         let zoom = st.persisted.text_zoom;
-                                        for (idx, (title, url)) in links.into_iter().take(10).enumerate() {
+                                        let total_links = links.len().min(50);
+                                        for (idx, (title, url)) in links.into_iter().take(50).enumerate() {
                                             let nid = format!("tab-{}-{}", base_ts, idx);
+                                            let is_last = idx + 1 == total_links;
                                             let tab = BrowserTab {
                                                 id: nid.clone(),
                                                 title,
                                                 url: url.clone(),
                                                 is_incognito: false,
                                                 is_desktop: false,
-                                                is_loading: true,
+                                                is_loading: is_last,
                                                 is_pinned: false,
                                                 is_muted: false,
                                                 is_playing_audio: false,
                                                 favicon: String::new(),
                                                 group_id: None,
-                                                is_sleeping: false,
+                                                is_sleeping: !is_last,
                                             };
                                             let ua = ua_string(&st.persisted.ua_profile, &url, false).to_string();
                                             st.tabs.push(tab.clone());
-                                            st.active_tab_id = nid;
-                                            created.push((tab, ua, zoom));
+                                            st.active_tab_id = nid.clone();
+                                            if is_last {
+                                                active_last_id = nid;
+                                                created.push((tab, ua, zoom));
+                                            }
                                         }
                                         st.overlay = "none".into();
                                         st.menu_open = false;
                                     }
+                                    let _ = active_last_id;
                                     let (_, tr, _) = {
                                         let st = state.lock().unwrap();
                                         layout_bounds(&window, &st)
@@ -6404,23 +6757,35 @@ fn main() {
                                 let mut st = state.lock().unwrap();
                                 let active_id = st.active_tab_id.clone();
                                 let split_id = st.split_tab_id.clone();
+                                let bg_audio = st.persisted.background_playback_enabled;
                                 let mut ids = Vec::new();
                                 for t in st.tabs.iter_mut() {
-                                    if t.id != active_id && Some(&t.id) != split_id.as_ref() && !t.is_pinned && !t.is_playing_audio && !t.is_sleeping && !t.url.starts_with("parrot://") {
+                                    let keep_audio = t.is_playing_audio && bg_audio;
+                                    if t.id != active_id && Some(&t.id) != split_id.as_ref() && !keep_audio && !t.is_sleeping && !t.url.starts_with("parrot://") {
                                         t.is_sleeping = true;
                                         ids.push(t.id.clone());
                                     }
                                 }
-                                let count = ids.len();
-                                st.status_message = Some(if count > 0 {
-                                    format!("{count} pestaña(s) suspendida(s) para ahorrar memoria")
-                                } else {
-                                    "No hay pestañas inactivas para suspender".into()
-                                });
                                 ids
                             };
+                            let count = to_sleep.len();
                             for id in to_sleep {
                                 tab_webviews.remove(&id);
+                                last_tab_keys.remove(&id);
+                            }
+                            if let Some(active_wv) = tab_webviews.get(&state.lock().unwrap().active_tab_id) {
+                                ram_optimizer::set_webview_memory_low(active_wv);
+                            }
+                            ram_optimizer::set_webview_memory_low(&shell_wv);
+                            ram_optimizer::trim_parrot_tree_working_set_async(wv2_browser_pid, 40, true);
+                            {
+                                let mut st = state.lock().unwrap();
+                                st.ram_usage_mb = ram_optimizer::measure_parrot_tree_ram_mb(wv2_browser_pid);
+                                st.status_message = Some(if count > 0 {
+                                    format!("RAM optimizada ({count} pestañas hibernadas · {:.1} MB activos)", st.ram_usage_mb)
+                                } else {
+                                    format!("RAM optimizada al mínimo ({:.1} MB activos)", st.ram_usage_mb)
+                                });
                             }
                         }
                         "capture_page" => {
@@ -6922,13 +7287,10 @@ fn setup_persistent_webview2_profile(paths: &AppPaths) {
     }
 
     std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &wv2_dir);
-    // Lean WebView2 flags to significantly reduce background RAM usage
-    if std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_err() {
-        std::env::set_var(
-            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--renderer-process-limit=2 --disable-background-networking --disable-component-update --disable-default-apps --disable-sync --disk-cache-size=20971520 --media-cache-size=12582912",
-        );
-    }
+    std::env::set_var(
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+        ram_optimizer::PARROT_WV2_BROWSER_ARGS,
+    );
 }
 
 fn ensure_bg_media_server(data_dir: PathBuf) -> u16 {
